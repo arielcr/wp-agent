@@ -11,7 +11,7 @@ CRITICAL  Fatal error last seen 2 days ago                     [rule: recent-fat
           update or replace that plugin or theme, and deactivate it meanwhile if it breaks the site.
 
 WARNING   Autoloaded options are 2.5 MB                        [rule: autoload-size]
-          WordPress loads autoloaded options on every request. They add up to 2.5 MB, over the 800.0
+          WordPress loads autoloaded options on every request. They add up to 2.5 MB, over the 800
           kB that Site Health warns about.
           Next: Find which plugin owns the largest options.
 

@@ -70,12 +70,12 @@ func TestDBOverview(t *testing.T) {
 		Transients:      3,
 	}, f.Options)
 	assert.Empty(t, f.Missing)
-	assert.Equal(t, "4 tables, 2.0 MB autoloaded", res.Summary)
+	assert.Equal(t, "4 tables, 2 MB autoloaded", res.Summary)
 
 	assert.Contains(t, res.Content, "4 tables with the prefix wp_, 3.8 MB in total")
 	assert.Contains(t, res.Content, "- wp_options: 3.7 MB")
 	assert.Contains(t, res.Content, "tables of another install")
-	assert.Contains(t, res.Content, "5 autoloaded options, 2.0 MB in total")
+	assert.Contains(t, res.Content, "5 autoloaded options, 2 MB in total")
 	assert.Contains(t, res.Content, "list_autoloaded_options")
 	assert.Contains(t, res.Content, "3 transients in the database")
 	assert.Contains(t, res.Content, "external object cache")
@@ -135,8 +135,8 @@ func TestDBOverviewShowsTheTenLargestTables(t *testing.T) {
 	res, err := testSet(t, r).dbOverview().Execute(context.Background(), nil)
 
 	require.NoError(t, err)
-	assert.Equal(t, 1, strings.Count(res.Content, "- wp_t12: 12.0 kB"))
-	assert.Contains(t, res.Content, "- wp_t03: 3.0 kB")
+	assert.Equal(t, 1, strings.Count(res.Content, "- wp_t12: 12 kB"))
+	assert.Contains(t, res.Content, "- wp_t03: 3 kB")
 	assert.NotContains(t, res.Content, "wp_t02")
 	assert.Len(t, res.Facts.Tables.Items, 12, "the facts keep every table")
 }
@@ -213,8 +213,8 @@ func TestDBOverviewKeepsTheOtherHalfWhenOneCommandFails(t *testing.T) {
 		assert.True(t, res.Facts.Missing[0].Failed)
 		assert.Contains(t, res.Facts.Missing[0].Reason, "boom")
 		assert.Contains(t, res.Content, "could not be read")
-		assert.Contains(t, res.Content, "1 autoloaded option, 2.0 kB")
-		assert.Equal(t, "2.0 kB autoloaded", res.Summary)
+		assert.Contains(t, res.Content, "1 autoloaded option, 2 kB")
+		assert.Equal(t, "2 kB autoloaded", res.Summary)
 	})
 	t.Run("options fail", func(t *testing.T) {
 		r := dbRunner(t, `[{"Name":"wp_a","Size":"5 B"}]`, ``).Answer(optionListArg, failed)

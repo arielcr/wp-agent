@@ -19,12 +19,12 @@ func TestAutoloadSize(t *testing.T) {
 		{"small", options(100000, 0), nil},
 		{"exactly 800,000", options(800000, 0), nil},
 		{"800,001", options(800001, 0, big...), &want{
-			domain.SeverityWarning, "Autoloaded options are 800.0 kB",
-			[]string{"800.0 kB, over the 800.0 kB", "The largest: acme_sync_state_01 (300.0 kB), acme_b (100.0 kB), acme_cache_01 (100.0 kB)."},
+			domain.SeverityWarning, "Autoloaded options are 800 kB",
+			[]string{"800 kB, over the 800 kB", "The largest: acme_sync_state_01 (300 kB), acme_b (100 kB), acme_cache_01 (100 kB)."},
 			[]string{"Back up"},
 		}},
 		{"2.4 MB", options(2400000, 0, big...), &want{domain.SeverityWarning, "Autoloaded options are 2.4 MB", nil, nil}},
-		{"no option list", options(900000, 0), &want{domain.SeverityWarning, "Autoloaded options are 900.0 kB", nil, nil}},
+		{"no option list", options(900000, 0), &want{domain.SeverityWarning, "Autoloaded options are 900 kB", nil, nil}},
 	})
 }
 

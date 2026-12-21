@@ -4,6 +4,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
+
 	"github.com/arielcr/wp-agent/internal/domain"
 )
 
@@ -131,9 +133,18 @@ func TestSecurityHeaders(t *testing.T) {
 		{"HSTS does not count on http", with("http://example.com/"), &want{
 			domain.SeverityInfo, "3 security headers missing", []string{"X-Content-Type-Options, X-Frame-Options, Referrer-Policy"}, nil,
 		}},
+		{"HSTS missing alone", with("https://example.com/", all[2:]...), &want{
+			domain.SeverityInfo, "1 security header missing", []string{"Strict-Transport-Security"}, []string{"browsers remember it"},
+		}},
 		{"all present but HSTS, on http", with("http://example.com/", all[2:]...), nil},
 		{"one missing", with("https://example.com/", all[:6]...), &want{
 			domain.SeverityInfo, "1 security header missing", []string{"Referrer-Policy"}, nil,
 		}},
 	})
+	for name, f := range map[string]domain.Facts{
+		"on http":          with("http://example.com/"),
+		"when it is there": with("https://example.com/", all[:6]...),
+	} {
+		assert.NotContains(t, run(t, "security-headers", f)[0].Recommendation, "Strict-Transport-Security", "%s", name)
+	}
 }

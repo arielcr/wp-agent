@@ -138,10 +138,11 @@ func phpVersionMismatch(f domain.Facts) []domain.Finding {
 }
 
 func securityHeaders(f domain.Facts) []domain.Finding {
+	const hsts = "Strict-Transport-Security"
 	https := strings.HasPrefix(f.HomeResponse.URL, "https://")
 	var missing []string
 	for _, name := range domain.SecurityHeaders {
-		if name == "Strict-Transport-Security" && !https {
+		if name == hsts && !https {
 			continue
 		}
 		if len(f.HomePage.Header.Values(name)) == 0 {
@@ -151,9 +152,11 @@ func securityHeaders(f domain.Facts) []domain.Finding {
 	if len(missing) == 0 {
 		return nil
 	}
+	advice := "Add them in the web server's configuration or with a plugin."
+	if slices.Contains(missing, hsts) {
+		advice += " Test " + hsts + " carefully: browsers remember it, so only turn it on when every page works over https."
+	}
 	return []domain.Finding{finding(ruleSecurityHeaders, domain.SeverityInfo,
 		format.Count(len(missing), "security header")+" missing",
-		"The home page response does not send: "+strings.Join(missing, ", ")+".",
-		"Add them in the web server's configuration or with a plugin. Test Strict-Transport-Security carefully: browsers remember it, "+
-			"so only turn it on when every page works over https.")}
+		"The home page response does not send: "+strings.Join(missing, ", ")+".", advice)}
 }

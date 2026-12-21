@@ -57,7 +57,7 @@ Exit codes:
 	f.BoolVar(&opts.noLLM, "no-llm", false, "only run the checks, without a model or an API key")
 	f.Var(&opts.failOn, "fail-on", "lowest severity that makes the exit code 1: info, warning, critical or none")
 	f.BoolVar(&opts.strictReadOnly, "strict-read-only", false, "don't refresh update data and don't load plugins or the theme")
-	f.DurationVar(&opts.timeout, "timeout", 0, "time limit of the audit, such as 90s or 10m (default: limits.timeout in the configuration)")
+	f.DurationVar(&opts.timeout, "timeout", 0, "time limit, counted from when the connection is open, such as 90s or 10m (default: limits.timeout in the configuration)")
 	f.BoolVar(&opts.verbose, "verbose", false, "log what happens to standard error")
 	return cmd
 }

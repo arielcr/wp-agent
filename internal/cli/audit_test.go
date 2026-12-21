@@ -220,6 +220,13 @@ func TestAuditSendsCredentials(t *testing.T) {
 	assert.NotContains(t, stdout+stderr, "example-password")
 }
 
+func TestTimeoutHelpSaysWhenItStarts(t *testing.T) {
+	code, stdout, _ := runCLI(t.Context(), "audit", "--help")
+
+	assert.Equal(t, 0, code)
+	assert.Regexp(t, `--timeout duration +time limit, counted from when the connection is open`, stdout)
+}
+
 func TestUseColor(t *testing.T) {
 	// The null device stands for a terminal: both are character devices.
 	device, err := os.OpenFile(os.DevNull, os.O_WRONLY, 0)

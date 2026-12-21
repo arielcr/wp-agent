@@ -19,8 +19,8 @@ func Count(n int, noun string) string {
 	return fmt.Sprintf("%d %ss", n, noun)
 }
 
-// Bytes returns a size in decimal units with one decimal: "2.4 MB". A size
-// under 1,000 bytes, or a negative one, has no decimal.
+// Bytes returns a size in decimal units, with one decimal unless it is zero:
+// "2.4 MB", "800 kB". A size under 1,000 bytes, or a negative one, is in bytes.
 func Bytes(n int64) string {
 	if n < 1000 {
 		return fmt.Sprintf("%d B", max(n, 0))
@@ -35,5 +35,5 @@ func Bytes(n int64) string {
 			break
 		}
 	}
-	return fmt.Sprintf("%.1f %s", v, unit)
+	return strings.TrimSuffix(fmt.Sprintf("%.1f", v), ".0") + " " + unit
 }

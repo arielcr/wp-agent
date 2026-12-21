@@ -48,7 +48,7 @@ func fullReport() domain.Report {
 		{
 			ID: "autoload-size", RuleID: "autoload-size", Severity: domain.SeverityWarning,
 			Title:          "Autoloaded options are 2.5 MB",
-			Detail:         "WordPress loads autoloaded options on every request. They add up to 2.5 MB, over the 800.0 kB that Site Health warns about.",
+			Detail:         "WordPress loads autoloaded options on every request. They add up to 2.5 MB, over the 800 kB that Site Health warns about.",
 			Recommendation: "Find which plugin owns the largest options.",
 		},
 		{
