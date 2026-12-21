@@ -9,8 +9,8 @@ import (
 // quote turns an argument list into one command line for a POSIX shell. It is
 // the only place where wp-agent builds shell syntax. Every argument goes in
 // single quotes, inside which nothing is special except the quote itself,
-// which is closed, escaped and reopened. A NUL byte can't be sent through a shell, so it is
-// an error.
+// which is closed, escaped and reopened. A NUL byte can't be sent through a
+// shell, so it is an error.
 func quote(argv []string) (string, error) {
 	if len(argv) == 0 {
 		return "", errors.New("the command has no program to run")
