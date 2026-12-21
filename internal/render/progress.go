@@ -7,6 +7,7 @@ import (
 	"github.com/arielcr/wp-agent/internal/agent"
 	"github.com/arielcr/wp-agent/internal/domain"
 	"github.com/arielcr/wp-agent/internal/format"
+	"github.com/arielcr/wp-agent/internal/sanitize"
 )
 
 // toolWidth fits the longest name of a baseline tool.
@@ -21,7 +22,7 @@ func Check(e agent.ToolEvent, color bool) string {
 	}
 	left := e.Name + pad(e.Name, toolWidth)
 	room := maxWidth - len("  x ") - utf8.RuneCountInString(left)
-	return strings.TrimRight("  "+mark+" "+left+format.Cut(oneLine(text), room), " ")
+	return strings.TrimRight("  "+mark+" "+left+sanitize.Cut(oneLine(text), room), " ")
 }
 
 // Baseline returns the progress line that ends the baseline.

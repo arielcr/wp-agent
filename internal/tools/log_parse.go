@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/arielcr/wp-agent/internal/domain"
+	"github.com/arielcr/wp-agent/internal/sanitize"
 )
 
 // Levels of a log entry, from the most to the least serious. The order is the
@@ -491,7 +492,7 @@ func groupEntries(entries []logEntry) []domain.LogGroup {
 	groups := make([]domain.LogGroup, len(order))
 	for i, k := range order {
 		g := byKey[k]
-		g.Message = cutChars(entries[g.latest].first, maxGroupMessage)
+		g.Message = sanitize.Cut(entries[g.latest].first, maxGroupMessage)
 		groups[i] = g.LogGroup
 	}
 	slices.SortStableFunc(groups, func(a, b domain.LogGroup) int {
@@ -502,12 +503,4 @@ func groupEntries(entries []logEntry) []domain.LogGroup {
 			strings.Compare(a.Message, b.Message))
 	})
 	return groups
-}
-
-// cutChars shortens s to n characters, with "..." when it cut something.
-func cutChars(s string, n int) string {
-	if r := []rune(s); len(r) > n {
-		return string(r[:n]) + "..."
-	}
-	return s
 }

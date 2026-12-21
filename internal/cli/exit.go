@@ -59,7 +59,7 @@ func usageError(err error) error { return &exitError{code: exitUsage, err: err} 
 func incompleteError(err error) error { return &exitError{code: exitIncomplete, err: err} }
 
 // finish prints the error that cmd ended with, if any, and returns the exit
-// code of the program. The message can quote what a host said, so it is cleaned.
+// code of the program.
 func finish(stderr io.Writer, cmd *cobra.Command, err error) int {
 	if err == nil {
 		return exitOK
@@ -76,6 +76,7 @@ func finish(stderr io.Writer, cmd *cobra.Command, err error) int {
 	return e.code
 }
 
+// printError prints an error, which can quote what a host said.
 func printError(stderr io.Writer, err error) {
-	_, _ = fmt.Fprintf(stderr, "wp-agent: %s\n", sanitize.Clean(err.Error()))
+	_, _ = fmt.Fprintf(stderr, "wp-agent: %s\n", sanitize.KeepHosts(err.Error()))
 }

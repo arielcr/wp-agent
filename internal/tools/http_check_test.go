@@ -8,7 +8,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-	"unicode/utf8"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -307,7 +306,7 @@ func TestHTTPCheckFollowUpRefusedRedirectIsNamed(t *testing.T) {
 }
 
 func TestHTTPCheckHeaderValuesAreCut(t *testing.T) {
-	long := strings.Repeat("\u00e9", 800) // 1,600 bytes
+	long := strings.Repeat("\u00e9", 1500)
 	h := http.Header{"X-Powered-By": {long}}
 	p := newFakeProber(t)
 	for range 3 {
@@ -316,10 +315,8 @@ func TestHTTPCheckHeaderValuesAreCut(t *testing.T) {
 	res, err := execHTTPCheck(t, p, `{}`)
 	require.NoError(t, err)
 	got := res.Facts.HomePage.Header.Get("X-Powered-By")
-	assert.LessOrEqual(t, len(got), 1000)
-	assert.True(t, utf8.ValidString(got))
-	assert.True(t, strings.HasSuffix(got, "\u2026"))
-	assert.Less(t, len(res.Content), 2000)
+	assert.Equal(t, strings.Repeat("\u00e9", 999)+"\u2026", got)
+	assert.Contains(t, res.Content, "X-Powered-By: "+got+"\n")
 }
 
 func TestHTTPCheckMissingSecurityHeadersOnlyFor200(t *testing.T) {

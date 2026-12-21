@@ -153,10 +153,59 @@ func checkText(t *testing.T, s string) {
 	require.Equal(t, got, sanitize.Text(got), "not idempotent for %q", s)
 }
 
-func TestCleanMasksNothing(t *testing.T) {
-	in := "\x1b]0;title\x07could not connect\r\n\tto \x1b[31mdeploy@example.com\x1b[0m\u202e"
+func TestKeepHosts(t *testing.T) {
+	in := "\x1b]0;title\x07could not connect\r\n\tto \x1b[31mdeploy@example.com\x1b[0m\u202e, password=hunter2"
 
-	assert.Equal(t, "could not connect\n\tto deploy@example.com", sanitize.Clean(in))
+	assert.Equal(t, "could not connect\n\tto deploy@example.com, password=[redacted]", sanitize.KeepHosts(in))
+}
+
+const failedURL = "failed for mysql://root:hunter2hunter2@db/wp" //nolint:gosec // Made up.
+
+func TestCut(t *testing.T) {
+	tests := []struct {
+		name string
+		in   string
+		max  int
+		want string
+	}{
+		{"shorter", "größe", 10, "größe"},
+		{"exactly as long", "größe", 5, "größe"},
+		{"longer", "größer", 5, "größ…"},
+		{"counts characters, not bytes", "日本語テキスト", 4, "日本語…"},
+		{"limit 1", "ab", 1, "…"},
+		{"limit 1, fits", "é", 1, "é"},
+		{"limit 0", "ab", 0, ""},
+		{"negative limit", "ab", -1, ""},
+		{"empty", "", 0, ""},
+		{"URL password crosses the limit", failedURL, 30, "failed for mysql://[redacted]…"},
+		{"quoted secret crosses the limit", `define( 'DB_PASSWORD', 'hunter2 hunter2' );`, 32, `define( 'DB_PASSWORD', '[redact…`},
+		{"fits once it is masked", "password=" + strings.Repeat("s", 100), 20, "password=[redacted]"},
+		{"email address", "mail to jane.doe@example.com", 12, "mail to [em…"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := sanitize.Cut(tt.in, tt.max)
+			assert.Equal(t, tt.want, got)
+			assert.LessOrEqual(t, utf8.RuneCountInString(got), max(tt.max, 0))
+		})
+	}
+	// Wherever the cut falls, no part of the password is left.
+	for n := range len(failedURL) {
+		assert.NotContains(t, sanitize.Cut(failedURL, n), "hun", "cut at %d", n)
+	}
+}
+
+func TestCutKeepHosts(t *testing.T) {
+	in := "deploy@example.com: Permission denied, tried mysql://root:hunter2hunter2@db/wp"
+
+	assert.Equal(t, "deploy@example.com: Permission denied, tried mysql://[re…", sanitize.CutKeepHosts(in, 57))
+	assert.Equal(t, "deploy@example.com: Permission denied, tried mysql://[redacted]@db/wp", sanitize.CutKeepHosts(in, 100))
+}
+
+func TestLimitMasksTheLineItCuts(t *testing.T) {
+	for n := range len(failedURL) {
+		assert.NotContains(t, sanitize.Limit([]string{failedURL}, n), "hun", "cut at %d", n)
+	}
 }
 
 func FuzzText(f *testing.F) {

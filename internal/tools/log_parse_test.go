@@ -227,8 +227,8 @@ func TestGroupMessageIsCapped(t *testing.T) {
 	log := "[19-Dec-2026 10:00:00 UTC] PHP Warning:  " + strings.Repeat("é", 5000) + "\n"
 	groups := groupEntries(entriesOf(log, false))
 	require.Len(t, groups, 1)
-	assert.LessOrEqual(t, len([]rune(groups[0].Message)), maxGroupMessage+len("..."))
-	assert.True(t, strings.HasSuffix(groups[0].Message, "..."))
+	assert.Len(t, []rune(groups[0].Message), maxGroupMessage)
+	assert.True(t, strings.HasSuffix(groups[0].Message, "…"))
 }
 
 func TestGroupingQuotesAndApostrophes(t *testing.T) {

@@ -37,12 +37,3 @@ func Bytes(n int64) string {
 	}
 	return fmt.Sprintf("%.1f %s", v, unit)
 }
-
-// Cut shortens s to at most n characters, the ellipsis included.
-func Cut(s string, n int) string {
-	r := []rune(s)
-	if len(r) <= n {
-		return s
-	}
-	return string(r[:n-1]) + "…"
-}

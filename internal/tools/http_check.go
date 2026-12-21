@@ -9,7 +9,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/arielcr/wp-agent/internal/agent"
 	"github.com/arielcr/wp-agent/internal/domain"
@@ -22,7 +21,7 @@ const (
 	homeRequests = 3
 	// maxHeaderBytes caps the header lines in a tool's content.
 	maxHeaderBytes = 4000
-	// maxHeaderValue caps one header value.
+	// maxHeaderValue caps one header value, in characters.
 	maxHeaderValue = 1000
 )
 
@@ -245,33 +244,11 @@ func writeResponse(b *strings.Builder, res Response, ttfb time.Duration, ttfbLab
 func pickHeaders(h http.Header) http.Header {
 	out := http.Header{}
 	for _, name := range reportedHeaders {
-		if vals := h.Values(name); len(vals) > 0 {
-			out[name] = cutValues(vals)
+		for _, v := range h.Values(name) {
+			out.Add(name, sanitize.Cut(v, maxHeaderValue))
 		}
 	}
 	return out
-}
-
-// cutValues returns copies of header values cut at maxHeaderValue bytes.
-func cutValues(vals []string) []string {
-	out := make([]string, len(vals))
-	for i, v := range vals {
-		out[i] = cutBytes(v, maxHeaderValue)
-	}
-	return out
-}
-
-// cutBytes shortens s to at most n bytes, ellipsis included, on a rune boundary.
-func cutBytes(s string, n int) string {
-	const ellipsis = "…"
-	if len(s) <= n {
-		return s
-	}
-	end := n - len(ellipsis)
-	for end > 0 && !utf8.RuneStart(s[end]) {
-		end--
-	}
-	return s[:end] + ellipsis
 }
 
 // median returns the middle value of ds, or the mean of the two middle ones.

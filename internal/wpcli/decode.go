@@ -5,9 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/arielcr/wp-agent/internal/sanitize"
 )
 
-// maxQuote limits how much of the output an error message repeats.
+// maxQuote limits how much of the output an error message repeats, in characters.
 const maxQuote = 200
 
 // Decode finds the JSON value in the output of a WP-CLI command and decodes
@@ -49,20 +51,15 @@ func Decode[T any](stdout string) (T, error) {
 	if shapeErr != nil {
 		return zero, shapeErr
 	}
-	return zero, fmt.Errorf("wp-cli printed no JSON, first line: %q", firstLine(stdout, maxQuote))
+	return zero, fmt.Errorf("wp-cli printed no JSON, first line: %q", firstLine(stdout))
 }
 
-// firstLine returns the first non-empty line of s, cut to limit characters.
-func firstLine(s string, limit int) string {
+// firstLine returns the first non-empty line of s, masked and cut, for an error.
+func firstLine(s string) string {
 	for _, line := range strings.Split(s, "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" {
-			continue
+		if line = strings.TrimSpace(line); line != "" {
+			return sanitize.Cut(line, maxQuote)
 		}
-		if r := []rune(line); len(r) > limit {
-			return string(r[:limit])
-		}
-		return line
 	}
 	return ""
 }

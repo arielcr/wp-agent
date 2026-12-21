@@ -70,6 +70,7 @@ func TestExecMapsExitCodes(t *testing.T) {
 			name:     "long stderr is cut",
 			out:      Output{ExitCode: 1, Stderr: "Error: " + strings.Repeat("y", 500)},
 			wantKind: domain.KindFailed,
+			wantMsg:  []string{strings.Repeat("y", 300-len("Error: ")-1) + "…"},
 		},
 		{name: "other code", out: Output{ExitCode: 9}, wantKind: domain.KindFailed, wantMsg: []string{"9"}},
 	}

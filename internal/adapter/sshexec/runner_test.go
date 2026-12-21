@@ -643,6 +643,26 @@ esac`)
 	assert.Less(t, len(err.Error()), 900)
 }
 
+// A secret must be masked before the line is cut, and the host stays readable,
+// even when it looks like an email address.
+func TestOpenMasksTheLineItQuotes(t *testing.T) {
+	const secret = "Zq7Xv9Kw3Bt5Nm2Hj8" //nolint:gosec // Made up.
+	for _, mode := range []string{"master", "cmd"} {
+		for _, pad := range []int{0, 240, 250, 255} {
+			s := stubSSH(t, `if [ "$mode" = `+mode+` ]; then
+  printf 'deploy@example.com: %0`+strconv.Itoa(pad)+`d mysql://root:`+secret+`@db/wp' 0 >&2; exit `+map[string]string{"master": "255", "cmd": "1"}[mode]+`
+fi
+exit 0`)
+
+			err := s.r.Open(t.Context())
+
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "deploy@example.com: 0")
+			assert.NotContains(t, err.Error(), secret[:4], "%s, %d", mode, pad)
+		}
+	}
+}
+
 func TestOpenBadConfigurationOptionHint(t *testing.T) {
 	s := stubSSH(t, `if [ "$mode" = master ]; then echo 'command-line: line 0: Bad configuration option: clearallforwardings' >&2; exit 255; fi
 exit 0`)

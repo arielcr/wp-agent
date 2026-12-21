@@ -64,8 +64,7 @@ func TestDecodeQuotesFirstLineTruncated(t *testing.T) {
 	}
 	_, err := wpcli.Decode[[]item](long + "\nmore")
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), long[:200])
-	assert.NotContains(t, err.Error(), long[:201])
+	assert.Contains(t, err.Error(), `"`+long[:199]+`…"`)
 }
 
 func TestDecodeSkipsValuesOfTheWrongShape(t *testing.T) {

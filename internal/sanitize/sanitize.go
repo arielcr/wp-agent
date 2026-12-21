@@ -38,10 +38,10 @@ const quoted = `(?:(')(?:[^'\\\n]|\\.?)*(')?|(")(?:[^"\\\n]|\\.?)*(")?)`
 // first group is the text before the value.
 const quotedRepl = "${1}${2}${4}" + redacted + "${3}${5}"
 
-// maskRules run in order, each over the whole text. A rule must leave its own
+// secretRules run in order, each over the whole text. A rule must leave its own
 // output unchanged, so that Text is idempotent. Rules that a pattern can't
 // express use a function.
-var maskRules = []func(string) string{
+var secretRules = []func(string) string{
 	// define('DB_PASSWORD', 'value')
 	replacer(`(?i)(define\(\s*['"][^'"]*`+defineNames+`[^'"]*['"]\s*,\s*)`+quoted, quotedRepl),
 	// 'AUTH_KEY' => 'value'
@@ -66,10 +66,11 @@ var maskRules = []func(string) string{
 	replacer(`\bAKIA[0-9A-Z]{16}\b`, redacted),
 	// Slack tokens
 	replacer(`\bxox[a-z]-[A-Za-z0-9-]{10,}`, redacted),
-	// Email addresses. The last label has to be letters, so that
-	// vendor/wp-cli@2.12.0 is not taken for one.
-	replacer(`[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}`, "[email]"),
 }
+
+// maskEmails masks email addresses. The last label has to be letters, so that
+// vendor/wp-cli@2.12.0 is not taken for one.
+var maskEmails = replacer(`[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}`, "[email]")
 
 // replacer returns a rule that replaces every match of pattern with repl.
 func replacer(pattern, repl string) func(string) string {
@@ -256,13 +257,42 @@ var (
 // Cleaning runs first so a secret can't be hidden by splitting it with a
 // control character. Text(Text(s)) equals Text(s).
 func Text(s string) string {
-	return mask(Clean(s))
+	return maskEmails(KeepHosts(s))
 }
 
-// Clean only removes terminal escape sequences and control characters. It is
-// for messages to the user that may quote a host, where masking would hide the
-// user's own settings, such as user@host. Tool output goes through Text.
-func Clean(s string) string {
+// KeepHosts is Text for messages about a connection. It doesn't mask email
+// addresses, because user@host looks like one, and the host is what the user
+// has to check when a connection fails.
+func KeepHosts(s string) string {
+	return maskSecrets(clean(s))
+}
+
+// Cut is Text, shortened to at most maxRunes characters. An ellipsis takes the
+// place of what was left out.
+//
+// Untrusted text must never be shortened in another way. A secret that lost its
+// end no longer looks like one, so masking has to come first.
+func Cut(s string, maxRunes int) string {
+	return cut(Text(s), maxRunes)
+}
+
+// CutKeepHosts is KeepHosts, shortened like Cut.
+func CutKeepHosts(s string, maxRunes int) string {
+	return cut(KeepHosts(s), maxRunes)
+}
+
+func cut(s string, maxRunes int) string {
+	r := []rune(s)
+	switch {
+	case len(r) <= maxRunes:
+		return s
+	case maxRunes <= 0:
+		return ""
+	}
+	return string(r[:maxRunes-1]) + ellipsis
+}
+
+func clean(s string) string {
 	s = strings.ToValidUTF8(s, "\uFFFD")
 	s = oscSequence.ReplaceAllString(s, "")
 	s = csiSequence.ReplaceAllString(s, "")
@@ -283,8 +313,8 @@ func Clean(s string) string {
 	}, s)
 }
 
-func mask(s string) string {
-	for _, rule := range maskRules {
+func maskSecrets(s string) string {
+	for _, rule := range secretRules {
 		s = rule(s)
 	}
 	return s
@@ -299,8 +329,8 @@ func omittedNotice(n int) string {
 // The result, notice included, is at most maxBytes, unless maxBytes can't
 // even hold the notice.
 //
-// If not even the first line fits, it is cut on a rune boundary and ends
-// with an ellipsis. It still counts as shown.
+// If not even the first line fits, it is masked like Text, cut on a rune
+// boundary and ends with an ellipsis. It still counts as shown.
 func Limit(lines []string, maxBytes int) string {
 	if len(lines) == 0 {
 		return ""
@@ -341,10 +371,10 @@ func cutFirstLine(lines []string, maxBytes int) string {
 		// The budget can't hold even the shortest useful output.
 		return omittedNotice(len(lines))
 	}
-	line := lines[0]
-	cut := min(room, len(line))
-	for cut > 0 && cut < len(line) && !utf8.RuneStart(line[cut]) {
-		cut--
+	line := Text(lines[0]) // before cutting, as in Cut
+	end := min(room, len(line))
+	for end > 0 && end < len(line) && !utf8.RuneStart(line[end]) {
+		end--
 	}
-	return line[:cut] + ellipsis + notice
+	return line[:end] + ellipsis + notice
 }

@@ -8,6 +8,7 @@ import (
 
 	"github.com/arielcr/wp-agent/internal/adapter/process"
 	"github.com/arielcr/wp-agent/internal/domain"
+	"github.com/arielcr/wp-agent/internal/sanitize"
 	"github.com/arielcr/wp-agent/internal/tools"
 )
 
@@ -53,7 +54,7 @@ func looksLikeSSHFailure(stderr string) bool {
 // messages count. It is wrong to say "lost" by mistake, because that ends the
 // run. detail is ssh's last message.
 func (r *Runner) connectionLost(ctx context.Context, out tools.Output) (lost bool, detail string, err error) {
-	detail = lastLine(out.Stderr)
+	detail = shownLine(out.Stderr)
 	if !r.multiplexed() {
 		return looksLikeSSHFailure(out.Stderr), detail, nil
 	}
@@ -65,7 +66,7 @@ func (r *Runner) connectionLost(ctx context.Context, out tools.Output) (lost boo
 		return false, detail, nil
 	}
 	if detail == "" {
-		detail = lastLine(check.Stderr)
+		detail = shownLine(check.Stderr)
 	}
 	return true, detail, nil
 }
@@ -95,12 +96,15 @@ func connectError(host, detail string, opening bool) *domain.ToolError {
 	return te
 }
 
-// lastLine returns the last non-empty line of s, cut to maxStderrLine runes.
+// lastLine returns the last non-empty line of s.
 func lastLine(s string) string {
 	lines := strings.Split(strings.TrimSpace(s), "\n")
-	line := strings.TrimSpace(lines[len(lines)-1])
-	if r := []rune(line); len(r) > maxStderrLine {
-		return string(r[:maxStderrLine]) + "..."
-	}
-	return line
+	return strings.TrimSpace(lines[len(lines)-1])
+}
+
+// shownLine is the last line of s the way an error shows it: masked and cut. It
+// can come from the host. user@host stays readable although it looks like an
+// email address, because it is what the user has to check.
+func shownLine(s string) string {
+	return sanitize.CutKeepHosts(lastLine(s), maxStderrLine)
 }

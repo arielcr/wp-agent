@@ -8,13 +8,15 @@ import (
 	"time"
 
 	"github.com/arielcr/wp-agent/internal/domain"
+	"github.com/arielcr/wp-agent/internal/sanitize"
 	"github.com/arielcr/wp-agent/internal/wpcli"
 )
 
 const (
 	defaultTimeout   = 30 * time.Second
 	defaultMaxOutput = 8 << 20
-	// maxExcerpt limits how much of a command's stderr an error repeats.
+	// maxExcerpt limits how much of a command's output an error repeats, in
+	// characters.
 	maxExcerpt = 300
 )
 
@@ -132,7 +134,7 @@ func (s *Set) exitError(c Command, out Output) error {
 	}
 
 	if msg, ok := wpcli.FatalError(out.Stdout + "\n" + out.Stderr); ok {
-		msg = excerpt(strings.TrimSuffix(msg, "."))
+		msg = sanitize.Cut(strings.TrimSuffix(msg, "."), maxExcerpt)
 		return &siteFatalError{
 			err: fail(domain.KindSiteFatal, "The site hit a PHP fatal error: %s. Plugin or theme code may be broken.", msg),
 			PHP: msg,
@@ -161,15 +163,8 @@ func (s *Set) exitError(c Command, out Output) error {
 func firstLine(s string) string {
 	for _, line := range strings.Split(s, "\n") {
 		if line = strings.TrimSpace(line); line != "" {
-			return excerpt(line)
+			return sanitize.Cut(line, maxExcerpt)
 		}
 	}
 	return ""
-}
-
-func excerpt(s string) string {
-	if r := []rune(s); len(r) > maxExcerpt {
-		return string(r[:maxExcerpt]) + "..."
-	}
-	return s
 }

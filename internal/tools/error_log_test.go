@@ -367,9 +367,8 @@ func TestErrorLogMessagesAreCutAt300Characters(t *testing.T) {
 	r := newLogRunner(t, constantsOut(`WP_DEBUG_LOG=false`)).file(pathDebug, long)
 	res, err := runErrorLog(t, errorLogSet(r, nil, ""), "")
 	require.NoError(t, err)
-	// The 300 characters include "PHP Warning:  ".
-	assert.Contains(t, res.Content, strings.Repeat("é", 300-len("PHP Warning:  "))+"...")
-	assert.NotContains(t, res.Content, strings.Repeat("é", 300-len("PHP Warning:  ")+1))
+	// The 300 characters include "PHP Warning:  " and the ellipsis.
+	assert.Contains(t, res.Content, ": PHP Warning:  "+strings.Repeat("é", 300-len("PHP Warning:  ")-1)+"…\n")
 }
 
 func TestErrorLogLimit(t *testing.T) {
@@ -665,8 +664,9 @@ func TestErrorLogFullWindowCountsAsCut(t *testing.T) {
 	// The file grew after wc: the text fills the whole window.
 	head := "partial line of an older entry\n"
 	body := warnLine
-	filler := "[20-Dec-2026 08:00:01 UTC] PHP Notice:  " + strings.Repeat("x", logReadBytes-len(head)-len(body)-len("[20-Dec-2026 08:00:01 UTC] PHP Notice:  ")-1) + "\n"
-	text := head + body + filler
+	const line = "[20-Dec-2026 08:00:01 UTC] PHP Notice:  x\n"
+	text := head + body + strings.Repeat(line, (logReadBytes-len(head)-len(body))/len(line))
+	text += strings.Repeat("\n", logReadBytes-len(text))
 	require.Equal(t, logReadBytes, len(text))
 	r := newLogRunner(t, constantsOut(`WP_DEBUG_LOG=false`))
 	r.Answer(wcArgv(pathDebug), Output{Stdout: "100 x\n"}).Answer(tailArgv(pathDebug), Output{Stdout: text})

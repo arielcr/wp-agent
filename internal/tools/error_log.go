@@ -482,7 +482,7 @@ func groupLine(g domain.LogGroup) string {
 	if g.Count == 1 {
 		n = "1 time"
 	}
-	return fmt.Sprintf("- %s, %s, %s: %s", g.Level, n, times, excerpt(g.Message))
+	return fmt.Sprintf("- %s, %s, %s: %s", g.Level, n, times, sanitize.Cut(g.Message, maxExcerpt))
 }
 
 // logSummary is the one-line summary, such as

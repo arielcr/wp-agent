@@ -33,7 +33,8 @@ const (
 	// socket. Unix socket paths are limited to about 104 bytes, and ssh
 	// appends a random suffix of 17 while it binds.
 	maxSocketDir = 80 - len("/s")
-	// maxStderrLine limits how much of ssh's message an error repeats.
+	// maxStderrLine limits how much of ssh's message an error repeats, in
+	// characters.
 	maxStderrLine = 300
 	// maxProbeOutput bounds the output of Open's own commands.
 	maxProbeOutput = 64 << 10
@@ -263,7 +264,7 @@ func (r *Runner) startMaster(ctx context.Context) error {
 		}
 	case errors.As(err, &exit):
 		msg, _ := os.ReadFile(filepath.Join(dir, "log")) //nolint:gosec // The path is in the directory just created.
-		return connectError(r.host, lastLine(string(msg)), true)
+		return connectError(r.host, shownLine(string(msg)), true)
 	}
 	return fmt.Errorf("starting the SSH connection: %w", err)
 }
@@ -298,7 +299,7 @@ func (r *Runner) checkQuoting(ctx context.Context) error {
 		"Either way quoting would not survive it, so wp-agent won't run commands through it. "+
 		"Connect as an account whose login shell is sh, bash or zsh. The check ended with exit code %d", r.host, out.ExitCode)
 	te := &domain.ToolError{Kind: domain.KindFailed, Message: msg + "."}
-	if line := lastLine(out.Stdout + "\n" + out.Stderr); line != "" {
+	if line := shownLine(out.Stdout + "\n" + out.Stderr); line != "" {
 		te.Message = msg + ", and the host's last line was"
 		te.Err = errors.New(line)
 	}

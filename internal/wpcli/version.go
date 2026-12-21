@@ -19,7 +19,7 @@ func ParseVersion(stdout string) (string, error) {
 			continue
 		}
 		if !versionPattern.MatchString(line) {
-			return "", fmt.Errorf("not a WordPress version: %q", firstLine(line, maxQuote))
+			return "", fmt.Errorf("not a WordPress version: %q", firstLine(line))
 		}
 		return line, nil
 	}
