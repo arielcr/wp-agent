@@ -37,6 +37,11 @@ const demoConfig = `sites:
     transport: ssh
     ssh: {host: wp-agent-demo}
     path: /var/www/html
+  ssh-banner:
+    url: http://localhost:8080
+    transport: ssh
+    ssh: {host: wpbanner@wp-agent-demo}
+    path: /var/www/html
 `
 
 // requireDemo skips the test when the demo doesn't answer. It never looks at
@@ -73,9 +78,17 @@ func demoSSHSetup(t *testing.T) {
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 }
 
+// demoAudit is what an audit of the demo gives that must be the same on every
+// run, over every transport.
+type demoAudit struct {
+	findings []string
+	// checks are the progress lines of the checks, without times.
+	checks []string
+}
+
 // auditDemo audits a site of demoConfig, checks what every run must hold and
-// returns the findings of the report. Nothing of the connection may be left.
-func auditDemo(t *testing.T, config, site string) []string {
+// returns the findings and checks. Nothing of the connection may be left.
+func auditDemo(t *testing.T, config, site string) demoAudit {
 	t.Helper()
 	// Short, because the path of the control socket is limited.
 	tmp, err := os.MkdirTemp("/tmp", "wpa-e2e-")
@@ -105,7 +118,24 @@ func auditDemo(t *testing.T, config, site string) []string {
 			return exec.Command("pgrep", "-f", tmp).Run() != nil //nolint:gosec // A fixed program and a directory of the test.
 		}, 5*time.Second, 100*time.Millisecond, "an ssh process is still running")
 	}
-	return findings(stdout)
+	return demoAudit{findings: findings(stdout), checks: checks(stderr)}
+}
+
+var (
+	checkRe  = regexp.MustCompile(`^  [✓✗!○] `)
+	millisRe = regexp.MustCompile(`\d+ ms`)
+)
+
+// checks returns the progress lines of the checks in stderr, with times
+// replaced, since they differ between runs.
+func checks(stderr string) []string {
+	var out []string
+	for line := range strings.Lines(stderr) {
+		if checkRe.MatchString(line) {
+			out = append(out, millisRe.ReplaceAllString(strings.TrimSuffix(line, "\n"), "N ms"))
+		}
+	}
+	return out
 }
 
 var findingRe = regexp.MustCompile(`(?ms)^(?:CRITICAL|WARNING|INFO) +(.+?)\s+\[rule: ([a-z-]+)\]$`)
@@ -172,12 +202,13 @@ func TestE2EAuditDemo(t *testing.T) {
 	config := filepath.Join(t.TempDir(), "config.yaml")
 	require.NoError(t, os.WriteFile(config, []byte(demoConfig), 0o600))
 	before := rowCounts(t)
-	var overDocker []string
+	var overDocker demoAudit
 
 	t.Run("docker", func(t *testing.T) {
 		overDocker = auditDemo(t, config, "docker")
+		require.Len(t, overDocker.checks, 8)
 
-		all := strings.Join(overDocker, "\n")
+		all := strings.Join(overDocker.findings, "\n")
 		for _, rule := range []string{
 			"autoload-size", "cache-overlap", "public-error-log",
 			"recent-fatal-errors", "leftover-tables", "orphaned-cron",
@@ -190,6 +221,12 @@ func TestE2EAuditDemo(t *testing.T) {
 		demoSSHSetup(t)
 
 		assert.Equal(t, overDocker, auditDemo(t, config, "ssh"), "both transports give the same findings")
+	})
+	t.Run("ssh with a login banner", func(t *testing.T) {
+		demoSSHSetup(t)
+
+		// The banner would be log entries and error text if it got through.
+		assert.Equal(t, overDocker, auditDemo(t, config, "ssh-banner"), "a login banner changes nothing")
 	})
 	assert.Equal(t, before, rowCounts(t), "an audit adds and removes no rows")
 }

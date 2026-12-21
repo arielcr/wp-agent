@@ -1,0 +1,5 @@
+# The banner of a shared host, printed on both streams before every command,
+# for the demo's wpbanner account.
+echo 'Welcome to acme hosting. Your plan: Starter.'
+echo 'Last login: today from 203.0.113.7'
+echo 'acme hosting: scheduled maintenance on Sunday.' >&2

@@ -24,6 +24,9 @@ import (
 const (
 	demoHost = "wp-agent-demo"
 	demoAddr = "127.0.0.1:2222"
+	// bannerHost is the same account as demoHost, but its shell prints a
+	// banner on stdout and stderr before every command.
+	bannerHost = "wpbanner@wp-agent-demo"
 )
 
 // testMaxOutput is the output limit of the tests' commands. The tools package
@@ -70,6 +73,12 @@ func demoEnv(t *testing.T) (tmp string) {
 // demo isn't running.
 func openDemo(t *testing.T) (r *sshexec.Runner, tmp string) {
 	t.Helper()
+	return openDemoAs(t, demoHost)
+}
+
+// openDemoAs is openDemo for another host of the demo, such as bannerHost.
+func openDemoAs(t *testing.T, host string) (r *sshexec.Runner, tmp string) {
+	t.Helper()
 	tmp = demoEnv(t)
 	// Skip only when nothing listens. If the server answers, Open must work,
 	// or a broken option would hide behind a skipped test.
@@ -78,8 +87,8 @@ func openDemo(t *testing.T) (r *sshexec.Runner, tmp string) {
 		t.Skipf("the demo SSH server is not running (%v): run `make demo-up demo-ssh-up`", err)
 	}
 	_ = conn.Close()
-	r = sshexec.New(demoHost, nil)
-	require.NoError(t, r.Open(t.Context()))
+	r = sshexec.New(host, nil)
+	require.NoError(t, r.Open(t.Context()), "if wpbanner is unknown, rebuild the server: make demo-ssh-up")
 	t.Cleanup(func() { _ = r.Close() })
 	return r, tmp
 }
@@ -108,6 +117,17 @@ func TestIntegrationHostileArgumentArrivesUnchanged(t *testing.T) {
 
 	assert.Zero(t, out.ExitCode, out.Stderr)
 	assert.Equal(t, arg, out.Stdout)
+}
+
+// TestIntegrationLoginBannerIsDropped audits nothing: it checks that the
+// banner of the account's shell reaches neither stream of a command.
+func TestIntegrationLoginBannerIsDropped(t *testing.T) {
+	r, _ := openDemoAs(t, bannerHost)
+	arg := "two  spaces \"double\" 'single' $(id) ; | * `id` \\ \\' end\\\nline2"
+
+	out := run(t, r, "sh", "-c", `printf '%s' "$1"; printf 'to stderr' >&2; exit 3`, "sh", arg)
+
+	assert.Equal(t, tools.Output{Stdout: arg, Stderr: "to stderr", ExitCode: 3}, out)
 }
 
 func TestIntegrationSeveralCommandsShareOneConnection(t *testing.T) {

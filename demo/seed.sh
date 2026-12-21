@@ -48,9 +48,14 @@ fi
 
 echo "Planting the problems..."
 
-# Two page-cache plugins, both active.
-for slug in wp-super-cache cache-enabler; do
-  wp plugin is-installed "$slug" 2>/dev/null || wp plugin install "$slug"
+# Two page-cache plugins, both active. Their versions are pinned so that the
+# README's output can be reproduced. Once newer versions ship, the audit lists
+# them as updates.
+for plugin in wp-super-cache:3.1.7 cache-enabler:1.8.17; do
+  slug=${plugin%%:*} version=${plugin#*:}
+  if [ "$(wp plugin get "$slug" --field=version 2>/dev/null)" != "$version" ]; then
+    wp plugin install "$slug" --version="$version" --force
+  fi
   wp plugin activate "$slug" >/dev/null
 done
 
