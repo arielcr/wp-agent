@@ -80,9 +80,10 @@ type parsedLog struct {
 //   - Apache: "[Sun Dec 20 10:00:00.123 2026] [php:error] [pid 7] PHP Fatal
 //     error:  ...". No PHP timestamp in the log, so each non-empty line is an
 //     entry with a zero time. The leading [...] groups are skipped and PHP's
-//     label, or "PHP message: ", is expected after them.
+//     label, or "PHP message: ", is expected after them. A line that joins several
+//     messages gives one entry for each.
 //   - nginx: "2026/12/20 10:00:00 [error] 1#1: ... "PHP message: PHP Fatal
-//     error:  ..."". Same, and the first "PHP message: " starts the text.
+//     error:  ..."". Same: each "PHP message: " starts an entry.
 //
 // Any other line of a log without PHP timestamps is an entry whose level comes
 // from how it starts.
@@ -137,8 +138,9 @@ func parseLog(log string, cut bool) parsedLog {
 		case cur != nil:
 			curLines = append(curLines, line)
 		case !seenEntry && !cut && strings.TrimSpace(line) != "":
-			first := plainEntry(line)
-			entries = append(entries, logEntry{level: levelOf(first), first: first, text: strings.TrimSpace(line)})
+			for _, first := range plainEntry(line) {
+				entries = append(entries, logEntry{level: levelOf(first), first: first, text: strings.TrimSpace(line)})
+			}
 		}
 	}
 	flush()
@@ -201,10 +203,16 @@ func isTraceLine(text string) bool {
 	return text == "PHP Stack trace:" || traceRe.MatchString(text)
 }
 
-// plainEntry returns the text of a line of a log without PHP timestamps. A
-// web server's line is reduced to the PHP text inside it, when there is some.
-func plainEntry(line string) string {
+// plainEntry returns the entries of a line of a log without PHP timestamps.
+//
+// A web server's line is reduced to the PHP text inside it. If the text after
+// Apache's leading [...] groups starts with PHP's label, that is the entry,
+// whatever it quotes. Otherwise each part after a "PHP message: " marker is an
+// entry of its own, because nginx and Apache join several messages in one line.
+// Any other line is one entry, as it is.
+func plainEntry(line string) []string {
 	line = strings.TrimSpace(line)
+	text := line
 	switch {
 	case apacheRe.MatchString(line):
 		rest := line
@@ -215,18 +223,67 @@ func plainEntry(line string) string {
 			}
 			rest = strings.TrimLeft(rest[end+1:], " ")
 		}
-		if _, text, ok := strings.Cut(rest, phpMessage); ok {
-			return text
-		}
 		if strings.HasPrefix(rest, "PHP ") && levelOf(rest) != levelOther {
-			return rest
+			return []string{rest}
 		}
-	case nginxRe.MatchString(line):
-		if _, text, ok := strings.Cut(line, phpMessage); ok {
-			return text
+		text = rest
+	case !nginxRe.MatchString(line):
+		return []string{line}
+	}
+	if msgs := phpMessages(text); len(msgs) > 0 {
+		return msgs
+	}
+	return []string{line}
+}
+
+// phpMessages returns the parts of a line after each "PHP message: " marker.
+// The last part ends at the closing quote the web server wrote after the
+// messages, which is the quote just before the first marker: nginx writes
+// `"PHP message: ..." while reading ...` and Apache `'PHP message: ...', referer`.
+func phpMessages(text string) []string {
+	parts := strings.Split(text, phpMessage)
+	if len(parts) < 2 {
+		return nil
+	}
+	msgs := parts[1:]
+	if quote, ok := lastByte(parts[0]); ok && (quote == '"' || quote == '\'') {
+		last := len(msgs) - 1
+		if end := closingAfterMessage(msgs[last], quote); end >= 0 {
+			msgs[last] = msgs[last][:end]
 		}
 	}
-	return line
+	for i := range msgs {
+		msgs[i] = strings.TrimSpace(msgs[i])
+	}
+	return msgs
+}
+
+func lastByte(s string) (byte, bool) {
+	if s == "" {
+		return 0, false
+	}
+	return s[len(s)-1], true
+}
+
+// afterMessage is what a web server writes after the quote that closes the
+// PHP messages: the end of the line, nginx's " while ..." or the ", client:" and
+// ", referer:" of both.
+var afterMessage = []string{" while ", ", client:", ", referer:"}
+
+// closingAfterMessage returns the index of the quote that ends the messages in
+// s, or -1. A quote inside a message is not followed by what a web server
+// writes next, so it does not end it.
+func closingAfterMessage(s string, quote byte) int {
+	for i := 0; i < len(s); i++ {
+		if s[i] != quote {
+			continue
+		}
+		rest := s[i+1:]
+		if rest == "" || slices.ContainsFunc(afterMessage, func(p string) bool { return strings.HasPrefix(rest, p) }) {
+			return i
+		}
+	}
+	return -1
 }
 
 // location returns the zone named in a log, which can be "UTC", a name from

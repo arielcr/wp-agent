@@ -285,12 +285,12 @@ func TestParseEntriesWebServerFormats(t *testing.T) {
 		{
 			name:      "PHP message inside another line",
 			log:       "[Sun Dec 20 10:00:00.123 2026] [proxy_fcgi:error] [pid 7] AH01071: Got error 'PHP message: PHP Notice:  z on line 4'\n",
-			wantLevel: "notice", wantFirst: "PHP Notice:  z on line 4'",
+			wantLevel: "notice", wantFirst: "PHP Notice:  z on line 4",
 		},
 		{
 			name:      "nginx",
 			log:       "2026/12/20 10:00:00 [error] 1#1: *2 FastCGI sent in stderr: \"PHP message: PHP Fatal error:  q in /a.php:1\" while reading\n",
-			wantLevel: "fatal", wantFirst: "PHP Fatal error:  q in /a.php:1\" while reading",
+			wantLevel: "fatal", wantFirst: "PHP Fatal error:  q in /a.php:1",
 		},
 		{
 			name:      "php-fpm without a zone",
@@ -406,7 +406,7 @@ func TestParseLogFormats(t *testing.T) {
 			wantLevels: []string{"other", "fatal", "warning"},
 			wantFirsts: []string{
 				"[Sun Dec 20 10:00:00.123456 2026] [core:notice] [pid 1] AH00094: Command line: apache2",
-				"PHP Fatal error:  a in /x.php:1", "PHP Warning:  b on line 3'",
+				"PHP Fatal error:  a in /x.php:1", "PHP Warning:  b on line 3",
 			},
 			wantTimes: []time.Time{{}, {}, {}},
 		},
@@ -418,7 +418,7 @@ func TestParseLogFormats(t *testing.T) {
 			wantLevels: []string{"other", "fatal", "notice"},
 			wantFirsts: []string{
 				"2026/12/20 10:00:00 [notice] 1#1: start worker processes",
-				"PHP Fatal error:  a in /x.php:1\" while reading response header", "PHP Notice:  b\"",
+				"PHP Fatal error:  a in /x.php:1", "PHP Notice:  b",
 			},
 			wantTimes: []time.Time{{}, {}, {}},
 		},
@@ -454,4 +454,53 @@ func TestParseLogCutPHPLogWithoutAStampInAnotherFormat(t *testing.T) {
 	entries := entriesOf(log, true)
 	require.Len(t, entries, 1)
 	assert.Equal(t, "fatal", entries[0].level)
+}
+
+func TestParseLogWebServerMessages(t *testing.T) {
+	type want struct{ level, first string }
+	tests := []struct {
+		name string
+		line string
+		want []want
+	}{
+		{
+			name: "an Apache warning that quotes a fatal stays a warning",
+			line: "[Sun Dec 20 10:00:00.123 2026] [php:warn] [pid 7] PHP Warning:  saw 'PHP message: PHP Fatal error:  zzz'",
+			want: []want{{"warning", "PHP Warning:  saw 'PHP message: PHP Fatal error:  zzz'"}},
+		},
+		{
+			name: "AH01071 with two messages",
+			line: "[Sun Dec 20 10:00:00.123 2026] [proxy_fcgi:error] [pid 7] [client 1.2.3.4:5] AH01071: Got error " +
+				"'PHP message: PHP Warning:  a in /x.php on line 1PHP message: PHP Fatal error:  b in /y.php on line 2', referer: http://example.com/",
+			want: []want{{"warning", "PHP Warning:  a in /x.php on line 1"}, {"fatal", "PHP Fatal error:  b in /y.php on line 2"}},
+		},
+		{
+			name: "nginx with two messages and trailing text",
+			line: "2026/12/20 10:00:00 [error] 7#7: *2 FastCGI sent in stderr: \"PHP message: PHP Warning:  a in /x.php on line 1" +
+				"PHP message: PHP Fatal error:  b in /y.php on line 2\" while reading response header from upstream, client: 10.0.0.1, request: \"GET / HTTP/1.1\"",
+			want: []want{{"warning", "PHP Warning:  a in /x.php on line 1"}, {"fatal", "PHP Fatal error:  b in /y.php on line 2"}},
+		},
+		{
+			name: "nginx with one message and trailing text",
+			line: "2026/12/20 10:00:00 [error] 7#7: *2 FastCGI sent in stderr: \"PHP message: PHP Fatal error:  a in /x.php on line 1\" while reading response header from upstream, client: 10.0.0.1",
+			want: []want{{"fatal", "PHP Fatal error:  a in /x.php on line 1"}},
+		},
+		{
+			name: "a message with quotes inside is not cut at them",
+			line: "2026/12/20 10:00:00 [error] 7#7: *2 FastCGI sent in stderr: \"PHP message: PHP Warning:  Undefined array key \"width\" in /x.php on line 1\" while reading response header from upstream",
+			want: []want{{"warning", "PHP Warning:  Undefined array key \"width\" in /x.php on line 1"}},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			entries := entriesOf(tt.line+"\n", false)
+			require.Len(t, entries, len(tt.want))
+			for i, w := range tt.want {
+				assert.Equal(t, w.level, entries[i].level)
+				assert.Equal(t, w.first, entries[i].first)
+				assert.True(t, entries[i].time.IsZero())
+				assert.Equal(t, tt.line, entries[i].text, "the whole line stays searchable")
+			}
+		})
+	}
 }
