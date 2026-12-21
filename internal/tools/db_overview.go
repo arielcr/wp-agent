@@ -12,6 +12,7 @@ import (
 
 	"github.com/arielcr/wp-agent/internal/agent"
 	"github.com/arielcr/wp-agent/internal/domain"
+	"github.com/arielcr/wp-agent/internal/format"
 	"github.com/arielcr/wp-agent/internal/wpcli"
 )
 
@@ -241,10 +242,10 @@ func (t *dbOverview) Execute(ctx context.Context, raw json.RawMessage) (agent.Re
 func dbSummary(tables *domain.TableFacts, options *domain.OptionFacts) string {
 	var parts []string
 	if tables != nil {
-		parts = append(parts, count(len(tables.Items), "table"))
+		parts = append(parts, format.Count(len(tables.Items), "table"))
 	}
 	if options != nil {
-		parts = append(parts, formatBytes(options.AutoloadedBytes)+" autoloaded")
+		parts = append(parts, format.Bytes(options.AutoloadedBytes)+" autoloaded")
 	}
 	return strings.Join(parts, ", ")
 }
@@ -262,12 +263,12 @@ func dbContent(tables *domain.TableFacts, prefix string, tablesErr error, option
 		}
 		fmt.Fprintf(&b, "Database: %s with the prefix %s, %s in total. "+
 			"They can include tables of another install in the same database whose prefix starts with it.\n",
-			count(len(tables.Items), "table"), prefix, formatBytes(total))
+			format.Count(len(tables.Items), "table"), prefix, format.Bytes(total))
 		if len(tables.Items) > 0 {
 			b.WriteString("Largest tables:\n")
 		}
 		for _, tb := range tables.Items[:min(len(tables.Items), largestTables)] {
-			fmt.Fprintf(&b, "- %s: %s\n", tb.Name, formatBytes(tb.Bytes))
+			fmt.Fprintf(&b, "- %s: %s\n", tb.Name, format.Bytes(tb.Bytes))
 		}
 	}
 	switch {
@@ -275,9 +276,9 @@ func dbContent(tables *domain.TableFacts, prefix string, tablesErr error, option
 		fmt.Fprintf(&b, "The options could not be read: %v\n", optionsErr)
 	default:
 		fmt.Fprintf(&b, "%s, %s in total. list_autoloaded_options shows their names and sizes.\n",
-			count(len(options.Autoloaded), "autoloaded option"), formatBytes(options.AutoloadedBytes))
+			format.Count(len(options.Autoloaded), "autoloaded option"), format.Bytes(options.AutoloadedBytes))
 		fmt.Fprintf(&b, "%s in the database. With an external object cache, transients live there and are not counted.\n",
-			count(options.Transients, "transient"))
+			format.Count(options.Transients, "transient"))
 	}
 	return b.String()
 }

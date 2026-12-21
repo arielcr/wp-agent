@@ -13,7 +13,7 @@ import (
 // Levels of a log entry, from the most to the least serious. The order is the
 // order of the groups in a result.
 const (
-	levelFatal      = "fatal"
+	levelFatal      = domain.LogLevelFatal
 	levelWarning    = "warning"
 	levelNotice     = "notice"
 	levelDeprecated = "deprecated"

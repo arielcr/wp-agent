@@ -15,6 +15,7 @@ import (
 
 	"github.com/arielcr/wp-agent/internal/agent"
 	"github.com/arielcr/wp-agent/internal/domain"
+	"github.com/arielcr/wp-agent/internal/format"
 )
 
 func wcArgv(p string) []string { return []string{"env", "LC_ALL=C", "wc", "-c", p} }
@@ -348,7 +349,7 @@ func TestErrorLogContent(t *testing.T) {
 
 	lines := strings.Split(strings.TrimSpace(res.Content), "\n")
 	assert.Equal(t, "Log: "+pathDebug, lines[0])
-	assert.Contains(t, res.Content, fmt.Sprintf("Size: %s (read all of it)", formatBytes(int64(len(sampleLog)))))
+	assert.Contains(t, res.Content, fmt.Sprintf("Size: %s (read all of it)", format.Bytes(int64(len(sampleLog)))))
 	assert.Contains(t, res.Content, "3 entries in 2 groups")
 	assert.Contains(t, res.Content, "Times are UTC.")
 	assert.Contains(t, res.Content,
@@ -431,7 +432,7 @@ func TestErrorLogWindowCut(t *testing.T) {
 	assert.Equal(t, int64(size), f.Bytes)
 	require.Len(t, f.Groups, 1, "the lines of the cut entry are dropped")
 	assert.Equal(t, 1, f.Groups[0].Count)
-	assert.Contains(t, res.Content, "read the last "+formatBytes(int64(len(tail))))
+	assert.Contains(t, res.Content, "read the last "+format.Bytes(int64(len(tail))))
 	assert.Contains(t, res.Content, "older entries are not covered")
 	assert.Equal(t, "1 entry in 1 group, no fatal errors", res.Summary)
 }

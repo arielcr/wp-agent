@@ -29,22 +29,11 @@ const (
 // reportedHeaders are the only response headers that reach the facts and the
 // model: cache-related, security-related, Server, X-Powered-By and
 // Content-Type. Never add Set-Cookie. Names are in canonical form.
-var reportedHeaders = []string{
-	// Cache.
-	"Cache-Control", "Age", "Expires", "Etag", "Last-Modified", "Vary",
-	"X-Cache", "X-Cache-Status", "X-Proxy-Cache", "X-Varnish", "Cf-Cache-Status", "X-Litespeed-Cache",
-	// Security.
-	"Strict-Transport-Security", "Content-Security-Policy", "X-Frame-Options",
-	"X-Content-Type-Options", "Referrer-Policy", "Permissions-Policy",
-	// Other.
-	"Server", "X-Powered-By", "Content-Type",
-}
-
-// securityHeaders are the common security headers the content reports when
-// they are missing. Strict-Transport-Security only counts on https.
-var securityHeaders = []string{
-	"Strict-Transport-Security", "X-Content-Type-Options", "X-Frame-Options", "Referrer-Policy",
-}
+var reportedHeaders = slices.Concat(
+	domain.CacheHeaders,
+	domain.SecurityHeadersCollected,
+	[]string{"Server", "X-Powered-By", "Content-Type"},
+)
 
 // httpCheck is the http_check tool.
 type httpCheck struct{ set *Set }
@@ -236,7 +225,7 @@ func writeResponse(b *strings.Builder, res Response, ttfb time.Duration, ttfbLab
 
 	// A missing header on an error page says nothing about the site.
 	var missing []string
-	for _, name := range securityHeaders {
+	for _, name := range domain.SecurityHeaders {
 		if res.Status != http.StatusOK {
 			break
 		}

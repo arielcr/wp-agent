@@ -16,6 +16,7 @@ import (
 
 	"github.com/arielcr/wp-agent/internal/agent"
 	"github.com/arielcr/wp-agent/internal/domain"
+	"github.com/arielcr/wp-agent/internal/format"
 	"github.com/arielcr/wp-agent/internal/sanitize"
 )
 
@@ -411,9 +412,9 @@ func (v logView) content() string {
 	f := v.found
 	fmt.Fprintf(&b, "Log: %s\n", f.path)
 	if f.cut {
-		fmt.Fprintf(&b, "Size: %s (read the last %s; older entries are not covered)\n", formatBytes(f.size), formatBytes(int64(f.read)))
+		fmt.Fprintf(&b, "Size: %s (read the last %s; older entries are not covered)\n", format.Bytes(f.size), format.Bytes(int64(f.read)))
 	} else {
-		fmt.Fprintf(&b, "Size: %s (read all of it)\n", formatBytes(f.size))
+		fmt.Fprintf(&b, "Size: %s (read all of it)\n", format.Bytes(f.size))
 	}
 	switch {
 	case v.public.public:
@@ -437,7 +438,7 @@ func (v logView) content() string {
 		b.WriteString("No entries could be read from the log.\n")
 		return b.String()
 	}
-	fmt.Fprintf(&b, "%s in %s. Times are UTC.\n", count(v.entries, "entry"), count(len(v.groups), "group"))
+	fmt.Fprintf(&b, "%s in %s. Times are UTC.\n", format.Count(v.entries, "entry"), format.Count(len(v.groups), "group"))
 
 	groups := v.groups
 	if v.filter != "" {
@@ -446,7 +447,7 @@ func (v logView) content() string {
 		case 0:
 			fmt.Fprintf(&b, "The filter %q matched no entries.\n", v.filter)
 		default:
-			fmt.Fprintf(&b, "The filter %q matched %s in %s.\n", v.filter, count(len(v.matched), "entry"), count(len(groups), "group"))
+			fmt.Fprintf(&b, "The filter %q matched %s in %s.\n", v.filter, format.Count(len(v.matched), "entry"), format.Count(len(groups), "group"))
 		}
 	}
 	if len(groups) == 0 {
@@ -510,5 +511,5 @@ func logSummary(size int64, entries int, groups []domain.LogGroup) string {
 	case fatal:
 		tail = "last fatal " + last.UTC().Format(time.DateOnly)
 	}
-	return fmt.Sprintf("%s in %s, %s", count(entries, "entry"), count(len(groups), "group"), tail)
+	return fmt.Sprintf("%s in %s, %s", format.Count(entries, "entry"), format.Count(len(groups), "group"), tail)
 }

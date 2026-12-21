@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/arielcr/wp-agent/internal/domain"
+	"github.com/arielcr/wp-agent/internal/format"
 	"github.com/arielcr/wp-agent/internal/sanitize"
 	"github.com/arielcr/wp-agent/internal/wpcli"
 )
@@ -240,9 +241,9 @@ func (l extensionList) counts() counts {
 // summary is one line for the progress output.
 func (l extensionList) summary() string {
 	c := l.counts()
-	s := count(c.regular, l.noun)
+	s := format.Count(c.regular, l.noun)
 	if c.updates > 0 {
-		s += ", " + count(c.updates, "update")
+		s += ", " + format.Count(c.updates, "update")
 	}
 	if c.blocked > 0 {
 		s += fmt.Sprintf(", %d blocked", c.blocked)
@@ -292,7 +293,7 @@ func attention(e listedExtension) int {
 
 func (l extensionList) totals() string {
 	c := l.counts()
-	head := count(c.regular, l.noun)
+	head := format.Count(c.regular, l.noun)
 	var parts []string
 	for _, p := range []struct {
 		n    int
@@ -308,10 +309,10 @@ func (l extensionList) totals() string {
 	head += "."
 	var updates []string
 	if c.updates > 0 {
-		updates = append(updates, count(c.updates, "update")+" available")
+		updates = append(updates, format.Count(c.updates, "update")+" available")
 	}
 	if c.blocked > 0 {
-		updates = append(updates, count(c.blocked, "update")+" blocked")
+		updates = append(updates, format.Count(c.blocked, "update")+" blocked")
 	}
 	if len(updates) > 0 {
 		head += " " + strings.Join(updates, ", ") + "."

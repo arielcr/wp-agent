@@ -8,6 +8,7 @@ import (
 
 	"github.com/arielcr/wp-agent/internal/agent"
 	"github.com/arielcr/wp-agent/internal/domain"
+	"github.com/arielcr/wp-agent/internal/format"
 	"github.com/arielcr/wp-agent/internal/wpcli"
 )
 
@@ -77,8 +78,8 @@ func (t *coreUpdates) Execute(ctx context.Context, raw json.RawMessage) (agent.R
 		}, nil
 	}
 	return agent.Result{
-		Content: fmt.Sprintf("WordPress core: %s available: %s.\n", count(len(rows), "update"), strings.Join(described, ", ")),
-		Summary: count(len(rows), "update"),
+		Content: fmt.Sprintf("WordPress core: %s available: %s.\n", format.Count(len(rows), "update"), strings.Join(described, ", ")),
+		Summary: format.Count(len(rows), "update"),
 		Facts:   domain.Facts{CoreUpdates: &facts},
 	}, nil
 }

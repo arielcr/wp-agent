@@ -11,6 +11,7 @@ import (
 
 	"github.com/arielcr/wp-agent/internal/agent"
 	"github.com/arielcr/wp-agent/internal/domain"
+	"github.com/arielcr/wp-agent/internal/format"
 	"github.com/arielcr/wp-agent/internal/sanitize"
 	"github.com/arielcr/wp-agent/internal/wpcli"
 )
@@ -78,7 +79,7 @@ func (t *listCronEvents) Execute(ctx context.Context, raw json.RawMessage) (agen
 	content, hooks := cronContent(facts.Events)
 	return agent.Result{
 		Content: content,
-		Summary: count(len(facts.Events), "event") + ", " + count(hooks, "hook"),
+		Summary: format.Count(len(facts.Events), "event") + ", " + format.Count(hooks, "hook"),
 		Facts:   domain.Facts{Cron: facts},
 	}, nil
 }
@@ -123,13 +124,13 @@ func cronContent(events []domain.CronEvent) (string, int) {
 		if !g.next.IsZero() {
 			next = "next " + g.next.Format(cronTimeLayout)
 		}
-		line := fmt.Sprintf("- %s: %s, %s", hook, count(g.n, "event"), next)
+		line := fmt.Sprintf("- %s: %s, %s", hook, format.Count(g.n, "event"), next)
 		if len(g.recurrences) > 0 {
 			line += ", recurrence " + strings.Join(g.recurrences, ", ")
 		}
 		lines[i] = line
 	}
-	head := fmt.Sprintf("%s, %s. Times are UTC.", count(len(events), "event"), count(len(order), "hook"))
+	head := fmt.Sprintf("%s, %s. Times are UTC.", format.Count(len(events), "event"), format.Count(len(order), "hook"))
 	if len(lines) == 0 {
 		return head + "\n", 0
 	}
