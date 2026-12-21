@@ -125,5 +125,6 @@ func debugDisplay(f domain.Facts) []domain.Finding {
 	return []domain.Finding{finding(ruleDebugDisplay, domain.SeverityWarning,
 		"PHP errors are shown to visitors",
 		"WP_DEBUG is on and WP_DEBUG_DISPLAY is not off, so errors and warnings are printed in the pages. They reveal file paths and can break layouts.",
-		"Set WP_DEBUG_DISPLAY to false and WP_DEBUG_LOG to true, so errors go to a file. On a live site, turn WP_DEBUG off too.")}
+		"Set WP_DEBUG_DISPLAY to false, or turn WP_DEBUG off on a live site. If you want a log, give WP_DEBUG_LOG a file path outside the web root: "+
+			"the default wp-content/debug.log is public on most hosts.")}
 }

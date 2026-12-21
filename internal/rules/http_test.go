@@ -18,6 +18,8 @@ func TestHomePageError(t *testing.T) {
 			[]string{"https://example.com/", "connection refused"},
 			[]string{"url in the config"},
 		}},
+		{"400 is a warning", home(domain.HomeResponseFacts{Status: 400}), &want{domain.SeverityWarning, "Home page returns 400", []string{"Bad Request"}, nil}},
+		{"399 is not an error", home(domain.HomeResponseFacts{Status: 399}), nil},
 		{"499 is a warning", home(domain.HomeResponseFacts{Status: 499}), &want{domain.SeverityWarning, "Home page returns 499", nil, nil}},
 		{"500", home(domain.HomeResponseFacts{URL: "https://example.com/", Status: 500}), &want{
 			domain.SeverityCritical, "Home page returns 500", []string{"answered 500 (Internal Server Error)."}, []string{"error logs"},
@@ -60,6 +62,16 @@ func TestPageCacheMiss(t *testing.T) {
 		{"expired", page(0, "X-Proxy-Cache", "EXPIRED"), &want{domain.SeverityWarning, missTitle, []string{"X-Proxy-Cache: EXPIRED"}, nil}},
 		{"nginx bypass", page(0, "X-Cache-Status", "BYPASS"), &want{domain.SeverityWarning, missTitle, []string{"X-Cache-Status: BYPASS"}, nil}},
 		{"Cloudflare miss", page(0, "Cf-Cache-Status", "MISS"), &want{domain.SeverityWarning, missTitle, []string{"Cf-Cache-Status: MISS"}, nil}},
+		{"hit must be a word", page(0, "X-Cache", "MISS", "X-Litespeed-Cache", "architect"), &want{domain.SeverityWarning, missTitle, []string{"X-Cache: MISS"}, nil}},
+		{"hit in a header sent twice", page(0, "X-Cache", "MISS", "X-Cache", "HIT"), nil},
+		{"miss in a header sent twice", page(0, "X-Cache", "MISS", "X-Cache", "EXPIRED"), &want{
+			domain.SeverityWarning, missTitle, []string{"X-Cache: EXPIRED; X-Cache: MISS"}, nil,
+		}},
+		{"age is not a number", page(0, "X-Cache-Status", "MISS", "Age", "soon"), &want{domain.SeverityWarning, missTitle, nil, nil}},
+		{"varnish miss has one id", page(0, "X-Cache-Status", "MISS", "X-Varnish", "1234"), &want{domain.SeverityWarning, missTitle, nil, nil}},
+		{"the message says the last request missed", page(0, "X-Cache-Status", "MISS"), &want{
+			domain.SeverityWarning, missTitle, []string{"The last request to the home page still missed"}, nil,
+		}},
 		{"age zero is not a hit", page(0, "X-Cache-Status", "MISS", "Age", "0"), &want{domain.SeverityWarning, missTitle, nil, nil}},
 		{"no cache header", page(0), &want{domain.SeverityInfo, infoTitle, []string{"can't be seen from outside"}, nil}},
 		{"Cloudflare dynamic says nothing", page(0, "Cf-Cache-Status", "DYNAMIC"), &want{domain.SeverityInfo, infoTitle, nil, nil}},

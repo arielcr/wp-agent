@@ -4,6 +4,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"github.com/arielcr/wp-agent/internal/domain"
 )
 
@@ -85,7 +88,28 @@ func TestDebugDisplay(t *testing.T) {
 	runCases(t, "debug-display", []ruleCase{
 		{"off", domain.Facts{Site: &domain.SiteFacts{}}, nil},
 		{"on", domain.Facts{Site: &domain.SiteFacts{Debug: true, DebugDisplay: true}}, &want{
-			domain.SeverityWarning, "PHP errors are shown to visitors", []string{"WP_DEBUG_DISPLAY"}, []string{"WP_DEBUG_LOG"},
+			domain.SeverityWarning, "PHP errors are shown to visitors", []string{"WP_DEBUG_DISPLAY"}, []string{"Set WP_DEBUG_DISPLAY to false", "outside the web root"},
 		}},
 	})
+}
+
+func TestDebugDisplayDoesNotAdviseAPublicLog(t *testing.T) {
+	got := run(t, "debug-display", domain.Facts{Site: &domain.SiteFacts{Debug: true, DebugDisplay: true}})
+	require.Len(t, got, 1)
+	assert.NotContains(t, got[0].Recommendation, "WP_DEBUG_LOG to true")
+}
+
+func TestAgo(t *testing.T) {
+	for d, want := range map[time.Duration]string{
+		-time.Hour:                    "less than an hour ago",
+		59 * time.Minute:              "less than an hour ago",
+		time.Hour:                     "1 hour ago",
+		23 * time.Hour:                "23 hours ago",
+		24 * time.Hour:                "1 day ago",
+		47*time.Hour + 59*time.Minute: "1 day ago",
+		48 * time.Hour:                "2 days ago",
+		7*24*time.Hour + 12*time.Hour: "7 days ago",
+	} {
+		assert.Equal(t, want, ago(d), d.String())
+	}
 }

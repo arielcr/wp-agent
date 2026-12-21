@@ -154,9 +154,80 @@ func TestBlockedUpdate(t *testing.T) {
 			{Kind: "theme", Name: "acme-child"},
 		}))
 		require.Len(t, got, 2)
-		assert.Equal(t, "blocked-update/acme-child", got[0].ID)
+		assert.Equal(t, "blocked-update/theme:acme-child", got[0].ID)
 		assert.Contains(t, got[0].Detail, "can't install")
-		assert.Equal(t, "blocked-update/acme-theme", got[1].ID)
+		assert.Equal(t, "blocked-update/theme:acme-theme", got[1].ID)
 		assert.Contains(t, got[1].Detail, "needs PHP 8.3 and WordPress 7.0")
 	})
+}
+
+func TestBlockedUpdateIDsOfAPluginAndATheme(t *testing.T) {
+	got := run(t, "blocked-update", domain.Facts{
+		PluginBlocks: &domain.UpdateBlockFacts{Items: []domain.UpdateBlock{{Kind: "plugin", Name: "acme", RequiresPHP: "99.0"}}},
+		ThemeBlocks:  &domain.UpdateBlockFacts{Items: []domain.UpdateBlock{{Kind: "theme", Name: "acme", RequiresPHP: "99.0"}}},
+	})
+	var ids []string
+	for _, f := range got {
+		ids = append(ids, f.ID)
+	}
+	assert.Equal(t, []string{"blocked-update/acme", "blocked-update/theme:acme"}, ids)
+}
+
+func TestCoreUpdatesSortByNumber(t *testing.T) {
+	got := run(t, "core-update", domain.Facts{CoreUpdates: &domain.CoreUpdateFacts{Updates: []domain.CoreUpdate{
+		{Version: "10.0", Type: "major"}, {Version: "9.9", Type: "major"}, {Version: "9.10.1", Type: "minor"}, {Version: "9.9.2", Type: "minor"},
+	}}})
+	require.Len(t, got, 1)
+	assert.Contains(t, got[0].Detail, "Available: 9.9 (major), 9.9.2 (minor), 9.10.1 (minor), 10.0 (major).")
+}
+
+// phpSupportEnds is the last day of security support of each PHP branch, from
+// php.net/supported-versions.php and php.net/eol.php.
+var phpSupportEnds = []struct {
+	branch, version string
+	lastDay         time.Time
+}{
+	{"8.0", "8.0.30", time.Date(2023, time.November, 26, 0, 0, 0, 0, time.UTC)},
+	{"8.1", "8.1.34", time.Date(2025, time.December, 31, 0, 0, 0, 0, time.UTC)},
+	{"8.2", "8.2.30", time.Date(2026, time.December, 31, 0, 0, 0, 0, time.UTC)},
+	{"8.3", "8.3.4", time.Date(2027, time.December, 31, 0, 0, 0, 0, time.UTC)},
+	{"8.4", "8.4.1", time.Date(2028, time.December, 31, 0, 0, 0, 0, time.UTC)},
+	{"8.5", "8.5.0", time.Date(2029, time.December, 31, 0, 0, 0, 0, time.UTC)},
+	{"8.6", "8.6.0", time.Date(2030, time.December, 31, 0, 0, 0, 0, time.UTC)},
+}
+
+func TestPHPSupportDatesOfEveryBranch(t *testing.T) {
+	for _, row := range phpSupportEnds {
+		t.Run(row.branch, func(t *testing.T) {
+			at := func(now time.Time) []domain.Finding {
+				return phpEndOfLife(func() time.Time { return now })(siteWithPHP(row.version))
+			}
+
+			lastSecond := at(row.lastDay.Add(24*time.Hour - time.Second))
+			require.Len(t, lastSecond, 1, "still supported through its last day")
+			assert.Equal(t, domain.SeverityInfo, lastSecond[0].Severity)
+			assert.Equal(t, "PHP "+row.branch+" stops getting security fixes in 1 day", lastSecond[0].Title)
+			assert.Contains(t, lastSecond[0].Detail, "ends on "+row.lastDay.Format(time.DateOnly))
+
+			next := at(row.lastDay.Add(24 * time.Hour))
+			require.Len(t, next, 1, "ended the next day")
+			assert.Equal(t, domain.SeverityWarning, next[0].Severity)
+			assert.Equal(t, "PHP "+row.branch+" no longer gets security fixes", next[0].Title)
+			assert.Contains(t, next[0].Detail, "ended on "+row.lastDay.Format(time.DateOnly))
+
+			assert.Empty(t, at(row.lastDay.Add(-91*24*time.Hour)), "more than 90 days before the end")
+		})
+	}
+}
+
+func TestPHPVersionsOutsideTheTable(t *testing.T) {
+	at := phpEndOfLife(clock)
+	for _, v := range []string{"7.4.33", "7.0.0", "5.6.40"} {
+		got := at(siteWithPHP(v))
+		require.Len(t, got, 1, v)
+		assert.Equal(t, domain.SeverityWarning, got[0].Severity, v)
+	}
+	for _, v := range []string{"8.7.0", "8.10.1", "9.0.0", "10.1.0"} {
+		assert.Empty(t, at(siteWithPHP(v)), v)
+	}
 }

@@ -1,6 +1,7 @@
 package rules
 
 import (
+	"fmt"
 	"os"
 	"regexp"
 	"strings"
@@ -124,4 +125,42 @@ func TestAllMatchesTheDesign(t *testing.T) {
 		assert.NotNil(t, r.Check, r.ID)
 	}
 	assert.Equal(t, wantIDs, gotIDs)
+}
+
+func TestEqualSeverityKeepsTheOrderOfTheRules(t *testing.T) {
+	// More than a dozen elements: an unstable sort would reorder these.
+	var rs []Rule
+	var want []string
+	for i := range 30 {
+		id := fmt.Sprintf("rule-%02d", i)
+		sev := domain.SeverityInfo
+		if i%7 == 0 {
+			sev = domain.SeverityCritical
+		}
+		rs = append(rs, always(id, sev))
+	}
+	for i := 0; i < 30; i += 7 {
+		want = append(want, fmt.Sprintf("rule-%02d", i))
+	}
+	for i := range 30 {
+		if i%7 != 0 {
+			want = append(want, fmt.Sprintf("rule-%02d", i))
+		}
+	}
+
+	got, _ := Evaluate(rs, domain.Facts{})
+
+	var ids []string
+	for _, f := range got {
+		ids = append(ids, f.ID)
+	}
+	assert.Equal(t, want, ids)
+}
+
+func TestListCutsAfterFiveNames(t *testing.T) {
+	assert.Equal(t, "", list(nil))
+	assert.Equal(t, "a", list([]string{"a"}))
+	assert.Equal(t, "a, b, c, d, e", list([]string{"a", "b", "c", "d", "e"}))
+	assert.Equal(t, "a, b, c, d, e and 1 more", list([]string{"a", "b", "c", "d", "e", "f"}))
+	assert.Equal(t, "a, b, c, d, e and 3 more", list([]string{"a", "b", "c", "d", "e", "f", "g", "h"}))
 }

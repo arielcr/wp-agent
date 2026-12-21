@@ -97,7 +97,7 @@ func pageCacheMiss(f domain.Facts) []domain.Finding {
 		slices.Sort(misses)
 		return []domain.Finding{finding(rulePageCacheMiss, domain.SeverityWarning,
 			"Home page is not served from the cache",
-			"The home page is requested several times in a row, and the last answer still missed: "+strings.Join(misses, "; ")+".",
+			"The last request to the home page still missed: "+strings.Join(misses, "; ")+".",
 			"Check the cache plugin or the host's cache settings. Common causes: the page is excluded, cookies or query strings bypass the cache, "+
 				"or the response sends Cache-Control: no-store or private.")}
 	}

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/arielcr/wp-agent/internal/domain"
+	"github.com/arielcr/wp-agent/internal/format"
 )
 
 // Rule IDs. A finding's ID is its rule's ID, or the rule's ID and a subject
@@ -119,10 +120,10 @@ func ago(d time.Duration) string {
 	switch {
 	case d < time.Hour:
 		return "less than an hour ago"
-	case d < 48*time.Hour:
-		return fmt.Sprintf("%d hours ago", int(d/time.Hour))
+	case d < 24*time.Hour:
+		return format.Count(int(d/time.Hour), "hour") + " ago"
 	}
-	return fmt.Sprintf("%d days ago", int(d/(24*time.Hour)))
+	return format.Count(int(d/(24*time.Hour)), "day") + " ago"
 }
 
 // cut shortens s to at most n runes, with an ellipsis.

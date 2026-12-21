@@ -68,13 +68,33 @@ func phpEndOfLife(now func() time.Time) func(domain.Facts) []domain.Finding {
 	}
 }
 
+// compareVersions orders dotted versions by number, so 9.9 comes before 10.0.
+// A part that is not a number counts as 0.
+func compareVersions(a, b string) int {
+	pa, pb := strings.Split(a, "."), strings.Split(b, ".")
+	for i := range max(len(pa), len(pb)) {
+		if c := cmp.Compare(versionPart(pa, i), versionPart(pb, i)); c != 0 {
+			return c
+		}
+	}
+	return cmp.Compare(a, b)
+}
+
+func versionPart(parts []string, i int) int {
+	if i >= len(parts) {
+		return 0
+	}
+	n, _ := strconv.Atoi(parts[i])
+	return n
+}
+
 func coreUpdate(f domain.Facts) []domain.Finding {
 	ups := slices.Clone(f.CoreUpdates.Updates)
 	if len(ups) == 0 {
 		return nil
 	}
 	slices.SortFunc(ups, func(a, b domain.CoreUpdate) int {
-		return cmp.Or(cmp.Compare(a.Version, b.Version), cmp.Compare(a.Type, b.Type))
+		return cmp.Or(compareVersions(a.Version, b.Version), cmp.Compare(a.Type, b.Type))
 	})
 	sev := domain.SeverityInfo
 	parts := make([]string, len(ups))
@@ -148,7 +168,11 @@ func blockedUpdates(f domain.Facts) []domain.Finding {
 			rec = "Raise the requirement with the host or the core update, then update the " + b.Kind +
 				". Until then it stays on its current version and misses the fixes."
 		}
-		out = append(out, subjectFinding(ruleBlockedUpdate, b.Name, domain.SeverityWarning,
+		id := b.Name
+		if b.Kind == "theme" {
+			id = "theme:" + id // a theme must not collide with a plugin of the same name
+		}
+		out = append(out, subjectFinding(ruleBlockedUpdate, id, domain.SeverityWarning,
 			fmt.Sprintf("Update for %s %s is blocked", b.Kind, b.Name), detail, rec))
 	}
 	return out
