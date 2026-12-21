@@ -115,7 +115,15 @@ func TestIntegrationBaselineAgainstDemo(t *testing.T) {
 		}
 	}
 	require.Len(t, fatal, 1, "one seeded fatal error")
-	assert.WithinDuration(t, time.Now(), fatal[0].LastSeen, 3*24*time.Hour, "the fatal error is from two days ago")
+	// The seed dates its entries back from when it runs: the newest one hour
+	// before, the fatal error two days and an hour and a half before.
+	var newest time.Time
+	for _, g := range errLog.ErrorLog.Groups {
+		if g.LastSeen.After(newest) {
+			newest = g.LastSeen
+		}
+	}
+	assert.Equal(t, 2*24*time.Hour+30*time.Minute, newest.Sub(fatal[0].LastSeen), "the fatal error's time is read right")
 	assert.Contains(t, fatal[0].Message, "acme_forms_render_field")
 }
 

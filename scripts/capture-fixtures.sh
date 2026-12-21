@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Captures real WP-CLI output from the running demo site (make demo-up) as test
 # fixtures, once per WP-CLI version: the image's own and checksum-verified
-# phars. Output is saved exactly as printed. Safe to run again: the demo site
-# is left as it was found.
+# phars. Output is saved exactly as printed, except that the kernel string in
+# "wp cli info" is blanked: it describes the machine that ran the capture.
+# Safe to run again: the demo site is left as it was found.
 #
 # Two kinds of file change between runs by nature: cron_event_list.json holds
 # times relative to now, and error_fatal.txt holds PHP's log timestamp.
@@ -72,7 +73,8 @@ capture_version() {
   local json=(--format=json)
 
   run_wp 33 "$site" "${wp[@]}" core version "${common[@]}" "${skip[@]}" >"$d/core_version.txt"
-  run_wp 33 "$site" "${wp[@]}" cli info "${json[@]}" "${common[@]}" >"$d/cli_info.json"
+  run_wp 33 "$site" "${wp[@]}" cli info "${json[@]}" "${common[@]}" |
+    sed 's/"system_os":"[^"]*"/"system_os":""/' >"$d/cli_info.json"
   run_wp 33 "$site" "${wp[@]}" config list WP_DEBUG WP_DEBUG_LOG WP_DEBUG_DISPLAY WP_CONTENT_DIR MULTISITE table_prefix --strict "${json[@]}" "${common[@]}" "${skip[@]}" >"$d/config_list.json"
   run_wp 33 "$site" "${wp[@]}" theme list --status=active --skip-update-check "${json[@]}" "${common[@]}" "${skip[@]}" >"$d/theme_list_active.json"
   run_wp 33 "$site" "${wp[@]}" core check-update "${json[@]}" "${common[@]}" "${skip[@]}" >"$d/core_check_update.json"

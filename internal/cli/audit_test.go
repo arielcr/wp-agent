@@ -156,6 +156,8 @@ func TestAuditInterrupted(t *testing.T) {
 	assert.Contains(t, stdout, "FAILED  stopped: the audit was interrupted")
 	assert.Contains(t, stdout, "FAILED  not run: the audit was interrupted")
 	assert.Contains(t, stderr, "✗ list_plugins        stopped: the audit was interrupted\nBaseline")
+	assert.Contains(t, stderr, "\nBaseline   3 of 8 checks ran, ", "the checks after the third didn't run")
+	assert.Regexp(t, `UTC\. 3 of 8 checks ran, \d+ findings?`, stdout)
 }
 
 func TestAuditInterruptedWhileConnecting(t *testing.T) {

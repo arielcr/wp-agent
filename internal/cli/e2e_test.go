@@ -3,6 +3,7 @@
 package cli
 
 import (
+	"io"
 	"net"
 	"net/http"
 	"os"
@@ -142,8 +143,32 @@ func rowCounts(t *testing.T) string {
 	return wp("db", "query", strings.Join(counts, " UNION ALL "), "--skip-column-names")
 }
 
+// fatalStamp is the date of the seeded fatal error in the demo's log.
+var fatalStamp = regexp.MustCompile(`\[(\d{2}-[A-Za-z]{3}-\d{4} \d{2}:\d{2}:\d{2}) UTC\] PHP Fatal error`)
+
+// requireRecentSeed fails when the demo was seeded so long ago that its fatal
+// error no longer counts as recent, which would change the exit code. The seed
+// dates the error back from when it runs, so running it again fixes that.
+func requireRecentSeed(t *testing.T) {
+	t.Helper()
+	res, err := (&http.Client{Timeout: 5 * time.Second}).Get(demoURL + "/wp-content/debug.log")
+	require.NoError(t, err)
+	defer res.Body.Close() //nolint:errcheck // Only read.
+	log, err := io.ReadAll(res.Body)
+	require.NoError(t, err)
+	m := fatalStamp.FindSubmatch(log)
+	require.NotNil(t, m, "the demo's log has no fatal error: run demo/seed.sh again")
+	when, err := time.Parse("02-Jan-2006 15:04:05", string(m[1]))
+	require.NoError(t, err)
+	// A fatal error is recent for 7 days. An hour is left for the tests.
+	if age := time.Since(when); age > 7*24*time.Hour-time.Hour {
+		t.Fatalf("the demo's fatal error is %s old, too old to count as recent: run demo/seed.sh again", age.Round(time.Hour))
+	}
+}
+
 func TestE2EAuditDemo(t *testing.T) {
 	requireDemo(t)
+	requireRecentSeed(t)
 	config := filepath.Join(t.TempDir(), "config.yaml")
 	require.NoError(t, os.WriteFile(config, []byte(demoConfig), 0o600))
 	before := rowCounts(t)

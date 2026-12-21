@@ -3,6 +3,9 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"net/http"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -129,20 +132,96 @@ func TestBaselineToolsAreUnique(t *testing.T) {
 		"the order of the design's table, with http_check last")
 }
 
-func TestEveryBaselineToolProvidesFacts(t *testing.T) {
-	for _, tool := range New(Env{}).Baseline() {
-		assert.NotEmpty(t, Provides(tool.Name(), nil), "Provides has no entry for %s", tool.Name())
-	}
-	assert.Equal(t, []domain.FactKind{domain.FactSite}, Provides("site_info", nil))
-	assert.Equal(t, []domain.FactKind{domain.FactCoreUpdates}, Provides("check_core_updates", nil))
-	assert.Equal(t, []domain.FactKind{domain.FactPlugins, domain.FactPluginBlocks, domain.FactCodeLoad}, Provides("list_plugins", nil))
-	assert.Equal(t, []domain.FactKind{domain.FactThemes, domain.FactThemeBlocks}, Provides("list_themes", nil))
-	assert.Equal(t, []domain.FactKind{domain.FactTables, domain.FactOptions}, Provides("db_overview", nil))
-	assert.Equal(t, []domain.FactKind{domain.FactCron}, Provides("list_cron_events", nil))
-	assert.Equal(t, []domain.FactKind{domain.FactErrorLog}, Provides("read_error_log", nil))
-	assert.Equal(t, []domain.FactKind{domain.FactHomeResponse, domain.FactHomePage}, Provides("http_check", nil))
-	assert.Empty(t, Provides("nope", nil))
+// allKinds are the kinds of facts there are.
+var allKinds = []domain.FactKind{
+	domain.FactSite, domain.FactCoreUpdates, domain.FactPlugins, domain.FactPluginBlocks, domain.FactCodeLoad,
+	domain.FactThemes, domain.FactThemeBlocks, domain.FactTables, domain.FactOptions, domain.FactCron,
+	domain.FactErrorLog, domain.FactHomeResponse, domain.FactHomePage,
+}
 
+// kindsOf returns the kinds that facts either hold or say are missing.
+func kindsOf(f domain.Facts) []domain.FactKind {
+	var out []domain.FactKind
+	for _, k := range allKinds {
+		if f.Has(k) || slices.ContainsFunc(f.Missing, func(m domain.MissingFact) bool { return m.Kind == k }) {
+			out = append(out, k)
+		}
+	}
+	return out
+}
+
+// baselineRunner answers every baseline command with the fixtures of a WP-CLI
+// version. The error log is in the content directory of the fixtures, unless
+// noLog is set.
+func baselineRunner(t *testing.T, version string, noLog bool) *fakeRunner {
+	t.Helper()
+	const logPath = "/var/www/html/wp-content/debug.log"
+	r := siteRunner(t, version).
+		Answer(coreCheckArgv, Output{Stdout: fixture(t, version, "core_check_update.json")})
+	for _, argv := range [][]string{pluginListArgv, pluginListStrictArgv} {
+		r.Answer(argv, Output{Stdout: fixture(t, version, "plugin_list.json")})
+	}
+	for _, argv := range [][]string{themeListArgv, themeListStrictArgv} {
+		r.Answer(argv, Output{Stdout: fixture(t, version, "theme_list.json")})
+	}
+	r.Answer(dbSizeArgv, Output{Stdout: fixture(t, version, "db_size.json")}).
+		Answer(optionListArg, Output{Stdout: fixture(t, version, "option_list.json")}).
+		Answer(transientsArg, Output{Stdout: fixture(t, version, "option_list_transients.json")}).
+		Answer(cronArgv, Output{Stdout: fixture(t, version, "cron_event_list.json")})
+	for _, p := range []string{logPath, "/srv/acme/php_errorlog", "/srv/acme/error_log"} {
+		r.Answer(wcArgv(p), Output{ExitCode: 1, Stderr: "wc: " + p + ": No such file or directory\n"})
+	}
+	if !noLog {
+		r.Answer(wcArgv(logPath), Output{Stdout: fmt.Sprintf("%d %s\n", len(sampleLog), logPath)}).
+			Answer(tailArgv(logPath), Output{Stdout: sampleLog})
+	}
+	return r
+}
+
+// TestEveryBaselineToolProvidesFacts runs each baseline tool and checks that
+// the kinds it gathers or says are missing are those of Provides. A kind that
+// Provides leaves out would not be marked as failed when the tool fails: its
+// rules would say "needs" the tool, and the audit would exit with 0, not 3.
+func TestEveryBaselineToolProvidesFacts(t *testing.T) {
+	home := func(status int) *fakeProber {
+		p := newFakeProber(t)
+		for range homeRequests {
+			p.Then("/", Response{URL: "https://example.com/", Status: status, Header: http.Header{}}, nil)
+		}
+		return p
+	}
+	type scenario struct {
+		name, version string
+		strict, noLog bool
+		status        int
+	}
+	scenarios := []scenario{
+		{name: "strict read-only", version: "3.0", strict: true, status: 200},
+		{name: "no error log, site down", version: "3.0", noLog: true, status: 503},
+	}
+	for _, v := range wpVersions {
+		scenarios = append(scenarios, scenario{name: "WP-CLI " + v, version: v, status: 200})
+	}
+	for _, sc := range scenarios {
+		t.Run(sc.name, func(t *testing.T) {
+			set := New(Env{Runner: baselineRunner(t, sc.version, sc.noLog), Prober: home(sc.status), WP: acme, StrictReadOnly: sc.strict})
+			for _, tool := range set.Baseline() {
+				res, err := tool.Execute(context.Background(), nil)
+				require.NoError(t, err, tool.Name())
+				assert.Equal(t, Provides(tool.Name(), nil), kindsOf(res.Facts), tool.Name())
+			}
+		})
+	}
+	t.Run("another page", func(t *testing.T) {
+		p := newFakeProber(t).Then("/about/", Response{URL: "https://example.com/about/", Status: 200}, nil)
+		params := json.RawMessage(`{"path":"/about/"}`)
+		res, err := New(Env{Prober: p}).httpCheck().Execute(context.Background(), params)
+		require.NoError(t, err)
+		assert.Empty(t, kindsOf(res.Facts))
+		assert.Empty(t, Provides("http_check", params))
+	})
+
+	assert.Empty(t, Provides("nope", nil))
 	got := Provides("http_check", nil)
 	got[0] = domain.FactSite
 	assert.Equal(t, domain.FactHomeResponse, Provides("http_check", nil)[0], "a caller can not change the map")

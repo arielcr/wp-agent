@@ -42,10 +42,12 @@ services:
       retries: 30
 
   # WP-CLI on Alpine (BusyBox tools), running as the web container's UID 33
-  # so both see the same files.
+  # so both see the same files. init reaps the processes that BusyBox timeout
+  # leaves behind: tail, the main process, never would.
   cli:
     image: wordpress:cli
     container_name: wp-agent-demo-cli
+    init: true
     user: "33:33"
     depends_on:
       wordpress:

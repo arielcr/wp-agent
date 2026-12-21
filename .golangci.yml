@@ -1,5 +1,10 @@
 version: "2"
 
+run:
+  # Lint the tests that need the demo site too.
+  build-tags:
+    - integration
+
 linters:
   default: none
   enable:
