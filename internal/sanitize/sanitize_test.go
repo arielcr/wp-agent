@@ -92,6 +92,18 @@ func TestText(t *testing.T) {
 		{"license key entry", `'license_key' => 'x1'`, `'license_key' => '[redacted]'`},
 		{"define keeps the broad match", `define('MY_CUSTOM_KEY', 'x1');`, `define('MY_CUSTOM_KEY', '[redacted]');`},
 
+		// Review fix round 2: quoted values cut off at the end of the line.
+		{"cut define", `define('DB_PASSWORD', 'hunt`, `define('DB_PASSWORD', '[redacted]`},
+		{"cut define double quotes", `define("DB_PASSWORD", "hunt er`, `define("DB_PASSWORD", "[redacted]`},
+		{"cut define after backslash", `define('DB_PASSWORD', 'hunt\`, `define('DB_PASSWORD', '[redacted]`},
+		{"cut array entry", `'DB_PASSWORD' => 'hunt er`, `'DB_PASSWORD' => '[redacted]`},
+		{"cut json pair", `"password": "hunt er`, `"password": "[redacted]`},
+		{"cut pair", `pwd='hunt er`, `pwd='[redacted]`},
+		{"cut value ends at the line", "'DB_PASSWORD' => 'hunt\n'name' => 'acme'", "'DB_PASSWORD' => '[redacted]\n'name' => 'acme'"},
+		{"cut var_dump", "[\"password\"]=>\n  string(7) \"hunt", "[\"password\"]=>\n  string(7) \"[redacted]"},
+		{"cut json header", `{"cookie":"a=b`, `{"cookie":"[redacted]`},
+		{"cut quoted header", `curl -H 'Authorization: Bearer abc`, `curl -H 'Authorization: [redacted]`},
+
 		// Cleaning.
 		{"ansi colors and bell", "\x1b[31mred\x1b[0m\a", `red`},
 		{"osc window title", "\x1b]0;evil title\x07shown", `shown`},
@@ -156,6 +168,8 @@ func FuzzText(f *testing.F) {
 		`curl -H 'Authorization: Bearer abc' https://example.com`,
 		`{"cookie":"a=b","x":"y"}`,
 		`(using password: YES)`,
+		`define('DB_PASSWORD', 'hunt`,
+		"'DB_PASSWORD' => 'hunt\n'name' => 'acme'",
 		"[\"password\"]=>\n  string(7) \"hunter2\"",
 	} {
 		f.Add(s)

@@ -28,20 +28,26 @@ const arrayNames = `(?:password|passwd|pwd|secret|token|salt|(?:api|private|acce
 // Names that mark a name=value pair as secret when the name ends with one.
 const pairNames = `(?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key)`
 
-// A quoted PHP or JSON string, with backslash escapes. The quote style is
-// kept in group n (single) or n+1 (double), so a mask can reuse it.
-const quoted = `(?:(')(?:[^'\\]|\\.)*'|(")(?:[^"\\]|\\.)*")`
+// A quoted PHP or JSON string, with backslash escapes. It ends at its closing
+// quote or at the end of the line, so a value cut off by a size limit is still
+// masked. The opening quotes are groups n and n+2, the closing ones (empty
+// when the line ended first) n+1 and n+3.
+const quoted = `(?:(')(?:[^'\\\n]|\\.?)*(')?|(")(?:[^"\\\n]|\\.?)*(")?)`
+
+// quotedRepl keeps the quote style around a mask. It follows a rule whose
+// first group is the text before the value.
+const quotedRepl = "${1}${2}${4}" + redacted + "${3}${5}"
 
 // maskRules run in order, each over the whole text. A rule must leave its own
 // output unchanged, so that Text is idempotent. Rules that a pattern can't
 // express use a function.
 var maskRules = []func(string) string{
 	// define('DB_PASSWORD', 'value')
-	replacer(`(?i)(define\(\s*['"][^'"]*`+defineNames+`[^'"]*['"]\s*,\s*)`+quoted, "${1}${2}${3}"+redacted+"${2}${3}"),
+	replacer(`(?i)(define\(\s*['"][^'"]*`+defineNames+`[^'"]*['"]\s*,\s*)`+quoted, quotedRepl),
 	// 'AUTH_KEY' => 'value'
-	replacer(`(?i)(['"][^'"]*`+arrayNames+`[^'"]*['"]\s*=>\s*)`+quoted, "${1}${2}${3}"+redacted+"${2}${3}"),
+	replacer(`(?i)(['"][^'"]*`+arrayNames+`[^'"]*['"]\s*=>\s*)`+quoted, quotedRepl),
 	// var_dump: ["password"]=>  string(7) "value" (the value is on the next line)
-	replacer(`(?i)(\[[^\]\n]*`+arrayNames+`[^\]\n]*\]=>\s*(?:[a-z_]+\(\d+\)\s+)?)`+quoted, "${1}${2}${3}"+redacted+"${2}${3}"),
+	replacer(`(?i)(\[[^\]\n]*`+arrayNames+`[^\]\n]*\]=>\s*(?:[a-z_]+\(\d+\)\s+)?)`+quoted, quotedRepl),
 	// print_r: [DB_PASSWORD] => value, up to the end of the line
 	replacer(`(?i)(\[[^\]\n]*`+arrayNames+`[^\]\n]*\][ \t]*=>[ \t]*)[^\n]+`, "${1}"+redacted),
 	// password => value, up to the end of the line
@@ -157,6 +163,7 @@ var headerValues = funcReplacer(`(?i)(["']?)\b(authorization|cookie|set-cookie)(
 			if end := closingQuote(value[1:], q); end >= 0 {
 				return prefix + value[:1] + redacted + value[1+end:]
 			}
+			return prefix + value[:1] + redacted // cut off
 		}
 	case quote != "":
 		// 'Authorization: value' inside a quoted string
@@ -190,10 +197,10 @@ var statusWords = []string{
 // pairValues masks the value of name=value and name: value pairs whose name
 // ends in a secret word. The value is a quoted string (the quote style is
 // kept) or the rest of the word, without closing brackets that have no opener.
-var pairValues = funcReplacer(`(?i)\b([a-z0-9_.-]*`+pairNames+`)(["']?[ \t]*[=:][ \t]*)(?:`+quoted+`\w*|(["']?[^\s&"',;>][^\s&"',;]*))`, func(sub []string) string {
-	name, sep, single, double, bare := sub[1], sub[2], sub[3], sub[4], sub[5]
+var pairValues = funcReplacer(`(?i)\b([a-z0-9_.-]*`+pairNames+`)(["']?[ \t]*[=:][ \t]*)(?:`+quoted+`\w*|([^\s&"',;>][^\s&"',;]*))`, func(sub []string) string {
+	name, sep, bare := sub[1], sub[2], sub[7]
 	if bare == "" {
-		return name + sep + single + double + redacted + single + double
+		return name + sep + sub[3] + sub[5] + redacted + sub[4] + sub[6]
 	}
 	value, closers := splitClosers(bare)
 	if sep == ": " && isStatusWord(value) {
