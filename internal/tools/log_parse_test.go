@@ -73,6 +73,7 @@ func TestParseEntriesZones(t *testing.T) {
 		{"Not/AZone", time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)},
 		{"Local", time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)},
 		{"EST", time.Date(2026, 12, 19, 15, 0, 0, 0, time.UTC)},
+		{"ROK", time.Date(2026, 12, 19, 1, 0, 0, 0, time.UTC)},
 	}
 	for _, tt := range tests {
 		t.Run(tt.zone, func(t *testing.T) {
@@ -308,12 +309,12 @@ func TestParseEntriesWebServerFormats(t *testing.T) {
 		})
 	}
 
-	t.Run("lines after a web server entry belong to it", func(t *testing.T) {
-		log := "[Sun Dec 20 10:00:00.123 2026] [php:error] [pid 7] PHP Fatal error:  x\n#0 /a.php(1): run()\n#1 {main}\n" +
-			"[Sun Dec 20 10:00:01.123 2026] [php:error] [pid 7] PHP Fatal error:  x\n"
+	t.Run("in another format every line is an entry of its own", func(t *testing.T) {
+		log := "[Sun Dec 20 10:00:00.123 2026] [php:error] [pid 7] PHP Fatal error:  x\n#0 /a.php(1): run()\n#1 {main}\n"
 		entries := entriesOf(log, false)
-		require.Len(t, entries, 2)
-		assert.Contains(t, entries[0].text, "#1 {main}")
+		require.Len(t, entries, 3)
+		assert.Equal(t, "fatal", entries[0].level)
+		assert.Equal(t, "other", entries[1].level)
 	})
 	t.Run("brackets without PHP stay plain lines", func(t *testing.T) {
 		entries := entriesOf("[core:notice] [pid 1] AH00094: Command line\n", false)
@@ -333,4 +334,124 @@ func TestParseEntriesXdebugTraceBelongsToTheEntryBefore(t *testing.T) {
 	require.Len(t, entries, 2)
 	assert.Contains(t, entries[0].text, "PHP  12. foo()")
 	assert.Equal(t, "warning", entries[1].level)
+}
+
+func TestParseLogDecidesTheFormatOncePerFile(t *testing.T) {
+	t.Run("PHP message inside a PHP entry is ordinary text", func(t *testing.T) {
+		log := "[19-Dec-2026 10:00:00 UTC] PHP Warning:  foo PHP message: PHP Fatal error:  x in a.php\n"
+		entries := entriesOf(log, false)
+		require.Len(t, entries, 1)
+		assert.Equal(t, "warning", entries[0].level)
+		assert.True(t, strings.HasPrefix(entries[0].first, "PHP Warning:  foo"))
+	})
+	t.Run("PHP message in a trace line does not start an entry", func(t *testing.T) {
+		log := "[19-Dec-2026 10:00:00 UTC] PHP Fatal error:  Uncaught Error: x\nStack trace:\n#0 foo(PHP message: PHP Warning: y)\n#1 {main}\n"
+		entries := entriesOf(log, false)
+		require.Len(t, entries, 1)
+		assert.Equal(t, "fatal", entries[0].level)
+	})
+	t.Run("web server looking lines inside an entry belong to it", func(t *testing.T) {
+		log := "[19-Dec-2026 10:00:00 UTC] PHP Warning:  dump\nArray\n(\n" +
+			"    [0] => [Sun Dec 20 10:00:00 2026] PHP Fatal error: nope\n" +
+			"[1] PHP Fatal error: y\n" +
+			"2026/12/20 10:00:00 [error] 1#1: PHP message: PHP Fatal error:  z\n)\n"
+		entries := entriesOf(log, false)
+		require.Len(t, entries, 1)
+		assert.Equal(t, "warning", entries[0].level)
+		assert.Contains(t, entries[0].text, "[1] PHP Fatal error: y")
+	})
+	t.Run("a PHP message text outside php-fpm lines is not unwrapped", func(t *testing.T) {
+		// A timestamp without a zone, but not followed by a level and a pool.
+		log := "[19-Dec-2026 10:05:00] PHP Warning:  q PHP message: PHP Fatal error:  x\n"
+		entries := entriesOf(log, false)
+		require.Len(t, entries, 1)
+		assert.Equal(t, "warning", entries[0].level)
+	})
+}
+
+func TestParseLogFormats(t *testing.T) {
+	utc := func(d, h, m int) time.Time { return time.Date(2026, 12, d, h, m, 0, 0, time.UTC) }
+	tests := []struct {
+		name       string
+		log        string
+		wantLevels []string
+		wantFirsts []string
+		wantTimes  []time.Time
+	}{
+		{
+			name: "PHP",
+			log: "[19-Dec-2026 10:00:00 UTC] PHP Warning:  a in /x.php on line 1\n" +
+				"[19-Dec-2026 10:01:00 UTC] PHP Fatal error:  Uncaught Error: b in /x.php:2\nStack trace:\n#0 {main}\n  thrown in /x.php on line 2\n" +
+				"[19-Dec-2026 10:02:00 UTC] PHP Notice:  c\n",
+			wantLevels: []string{"warning", "fatal", "notice"},
+			wantFirsts: []string{"PHP Warning:  a in /x.php on line 1", "PHP Fatal error:  Uncaught Error: b in /x.php:2", "PHP Notice:  c"},
+			wantTimes:  []time.Time{utc(19, 10, 0), utc(19, 10, 1), utc(19, 10, 2)},
+		},
+		{
+			name: "php-fpm",
+			log: "[19-Dec-2026 10:05:00] NOTICE: fpm is running, pid 1\n" +
+				"[19-Dec-2026 10:05:01] WARNING: [pool www] child 12 said into stderr: \"PHP message: PHP Warning:  a in /x.php on line 1\"\n" +
+				"[19-Dec-2026 10:05:02] WARNING: [pool www] child 12 said into stderr: \"NOTICE: PHP message: PHP Fatal error:  b in /x.php:2\"\n",
+			wantLevels: []string{"notice", "warning", "fatal"},
+			wantFirsts: []string{"NOTICE: fpm is running, pid 1", "PHP Warning:  a in /x.php on line 1\"", "PHP Fatal error:  b in /x.php:2\""},
+			wantTimes: []time.Time{
+				time.Date(2026, 12, 19, 10, 5, 0, 0, time.UTC), time.Date(2026, 12, 19, 10, 5, 1, 0, time.UTC), time.Date(2026, 12, 19, 10, 5, 2, 0, time.UTC),
+			},
+		},
+		{
+			name: "Apache",
+			log: "[Sun Dec 20 10:00:00.123456 2026] [core:notice] [pid 1] AH00094: Command line: apache2\n" +
+				"[Sun Dec 20 10:00:01.123456 2026] [php:error] [pid 7] [client 10.0.0.1:5] PHP Fatal error:  a in /x.php:1\n" +
+				"[Sun Dec 20 10:00:02.123456 2026] [proxy_fcgi:error] [pid 7] AH01071: Got error 'PHP message: PHP Warning:  b on line 3'\n",
+			wantLevels: []string{"other", "fatal", "warning"},
+			wantFirsts: []string{
+				"[Sun Dec 20 10:00:00.123456 2026] [core:notice] [pid 1] AH00094: Command line: apache2",
+				"PHP Fatal error:  a in /x.php:1", "PHP Warning:  b on line 3'",
+			},
+			wantTimes: []time.Time{{}, {}, {}},
+		},
+		{
+			name: "nginx",
+			log: "2026/12/20 10:00:00 [notice] 1#1: start worker processes\n" +
+				"2026/12/20 10:00:01 [error] 7#7: *2 FastCGI sent in stderr: \"PHP message: PHP Fatal error:  a in /x.php:1\" while reading response header\n" +
+				"2026/12/20 10:00:02 [error] 7#7: *3 FastCGI sent in stderr: \"PHP message: PHP Notice:  b\"\n",
+			wantLevels: []string{"other", "fatal", "notice"},
+			wantFirsts: []string{
+				"2026/12/20 10:00:00 [notice] 1#1: start worker processes",
+				"PHP Fatal error:  a in /x.php:1\" while reading response header", "PHP Notice:  b\"",
+			},
+			wantTimes: []time.Time{{}, {}, {}},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			entries := entriesOf(tt.log, false)
+			require.Len(t, entries, len(tt.wantLevels))
+			for i, e := range entries {
+				assert.Equal(t, tt.wantLevels[i], e.level, "level of entry %d", i)
+				assert.Equal(t, tt.wantFirsts[i], e.first, "first line of entry %d", i)
+				assert.True(t, tt.wantTimes[i].Equal(e.time), "time of entry %d: %s", i, e.time)
+			}
+		})
+	}
+}
+
+func TestParseLogPHPLogQuotingOtherFormats(t *testing.T) {
+	log := "[19-Dec-2026 10:00:00 UTC] PHP Warning:  bad header in /x.php on line 1\n" +
+		"Request log: [Sun Dec 20 10:00:00.123 2026] [php:error] [pid 7] PHP Fatal error:  apache\n" +
+		"[Sun Dec 20 10:00:00.123 2026] [php:error] [pid 7] PHP Fatal error:  apache again\n" +
+		"2026/12/20 10:00:00 [error] 1#1: *1 FastCGI sent in stderr: \"PHP message: PHP Fatal error:  nginx\"\n" +
+		"[19-Dec-2026 10:01:00 Europe/Madrid] PHP Notice:  next\n"
+	entries := entriesOf(log, false)
+	require.Len(t, entries, 2)
+	assert.Equal(t, "warning", entries[0].level)
+	assert.Contains(t, entries[0].text, "nginx")
+	assert.Equal(t, "notice", entries[1].level)
+}
+
+func TestParseLogCutPHPLogWithoutAStampInAnotherFormat(t *testing.T) {
+	log := "00 2026] [php:error] cut line\n2026/12/20 10:00:01 [error] 7#7: \"PHP message: PHP Fatal error:  a\"\n"
+	entries := entriesOf(log, true)
+	require.Len(t, entries, 1)
+	assert.Equal(t, "fatal", entries[0].level)
 }

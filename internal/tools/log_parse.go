@@ -63,24 +63,50 @@ type parsedLog struct {
 	unknownZones []string
 }
 
-// parseLog splits a log into entries. A line that does not start one belongs
-// to the entry before it.
+// parseLog splits a log into entries. The format is decided once for the whole
+// file, never line by line, because a log can quote any format inside an entry
+// (a request dump, print_r output, a stack trace argument).
 //
-// An entry starts at PHP's own timestamp, or at a web server's line that holds
-// PHP's text, which has a zero time. Lines before the first entry have none to
-// belong to. If cut is true, the log is the end of a longer file, so they are
-// the rest of an entry that was cut and are dropped, but if the log has no
-// entry at all, only the first line is dropped and the rest is read line by
-// line. Otherwise each non-empty one is an entry of its own: that is how a log
-// in another format is read.
+// The four formats:
+//
+//   - PHP: "[19-Dec-2026 10:00:00 UTC] PHP Warning:  ...". If at least one line
+//     starts with PHP's timestamp, entries start only at those lines. Every other
+//     line belongs to the entry before it, whatever it contains. Xdebug's trace
+//     lines also carry a timestamp but belong to the entry before.
+//   - php-fpm: "[19-Dec-2026 10:05:00] WARNING: [pool www] ... PHP message: PHP
+//     Fatal error:  ...". It is read in the same log as PHP's: a timestamp without
+//     a zone, a level and a pool. Only on these lines does the text after
+//     "PHP message: " replace the entry's text.
+//   - Apache: "[Sun Dec 20 10:00:00.123 2026] [php:error] [pid 7] PHP Fatal
+//     error:  ...". No PHP timestamp in the log, so each non-empty line is an
+//     entry with a zero time. The leading [...] groups are skipped and PHP's
+//     label, or "PHP message: ", is expected after them.
+//   - nginx: "2026/12/20 10:00:00 [error] 1#1: ... "PHP message: PHP Fatal
+//     error:  ..."". Same, and the first "PHP message: " starts the text.
+//
+// Any other line of a log without PHP timestamps is an entry whose level comes
+// from how it starts.
+//
+// Lines before the first entry have none to belong to. If cut is true, the log
+// is the end of a longer file, so they are the rest of an entry that was cut and
+// are dropped, but if the log has no PHP timestamp, only the first line is
+// dropped and the rest is read line by line. Otherwise each non-empty one is an
+// entry of its own.
 func parseLog(log string, cut bool) parsedLog {
 	zones := newZoneCache()
 	lines := strings.Split(log, "\n")
+	stamps := make([]*start, len(lines))
+	phpFormat := false
 	for i, line := range lines {
 		lines[i] = strings.TrimRight(line, "\r")
+		if st, ok := zones.stampStart(lines[i]); ok {
+			stamps[i] = &st
+			phpFormat = true
+		}
 	}
-	if cut && !slices.ContainsFunc(lines, func(l string) bool { _, ok := zones.entryStart(l); return ok }) {
-		lines = lines[min(1, len(lines)):]
+	if cut && !phpFormat {
+		drop := min(1, len(lines))
+		lines, stamps = lines[drop:], stamps[drop:]
 		cut = false
 	}
 
@@ -98,21 +124,21 @@ func parseLog(log string, cut bool) parsedLog {
 		entries = append(entries, *cur)
 		cur, curLines = nil, nil
 	}
-	for _, line := range lines {
-		start, ok := zones.entryStart(line)
+	for i, line := range lines {
+		st := stamps[i]
 		switch {
-		case ok && start.trace && cur != nil:
+		case st != nil && st.trace && cur != nil:
 			curLines = append(curLines, line)
-		case ok:
+		case st != nil:
 			flush()
 			seenEntry = true
-			cur = &logEntry{time: start.time, level: levelOf(start.first), first: start.first}
+			cur = &logEntry{time: st.time, level: levelOf(st.first), first: st.first}
 			curLines = []string{line}
 		case cur != nil:
 			curLines = append(curLines, line)
 		case !seenEntry && !cut && strings.TrimSpace(line) != "":
-			line = strings.TrimSpace(line)
-			entries = append(entries, logEntry{level: levelOf(line), first: line, text: line})
+			first := plainEntry(line)
+			entries = append(entries, logEntry{level: levelOf(first), first: first, text: strings.TrimSpace(line)})
 		}
 	}
 	flush()
@@ -128,9 +154,8 @@ type zoneCache struct {
 
 func newZoneCache() *zoneCache { return &zoneCache{zones: map[string]*time.Location{}} }
 
-// start describes a line that starts an entry.
+// start describes a line that starts a PHP entry.
 type start struct {
-	// time is in UTC, or zero when the line has no PHP timestamp.
 	time  time.Time
 	first string
 	// trace is true for a line of an Xdebug stack trace, which belongs to the
@@ -138,25 +163,37 @@ type start struct {
 	trace bool
 }
 
-// entryStart reads a line that starts an entry.
-func (z *zoneCache) entryStart(line string) (start, bool) {
-	if m := stampRe.FindStringSubmatch(line); m != nil {
-		zone := m[2]
-		if zone == "" {
-			zone = "UTC"
-		}
-		if t, err := time.ParseInLocation(stampLayout, m[1], z.location(zone)); err == nil {
-			rest := m[3]
-			if i := strings.Index(rest, phpMessage); i >= 0 {
-				rest = rest[i+len(phpMessage):]
-			}
-			return start{time: t.UTC(), first: rest, trace: isTraceLine(rest)}, true
+// fpmRe matches what php-fpm writes after its timestamp: a level and a pool.
+var fpmRe = regexp.MustCompile(`^[A-Z]+: \[pool [^\]]*\]`)
+
+// apacheRe and nginxRe match the start of a web server's line.
+var (
+	apacheRe = regexp.MustCompile(`^\[[A-Za-z]{3} [A-Za-z]{3} +\d{1,2} \d{2}:\d{2}:\d{2}(?:\.\d+)? \d{4}\]`)
+	nginxRe  = regexp.MustCompile(`^\d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2} \[`)
+)
+
+// stampStart reads a line that starts with PHP's timestamp. php-fpm's lines
+// have no zone: it is read as UTC.
+func (z *zoneCache) stampStart(line string) (start, bool) {
+	m := stampRe.FindStringSubmatch(line)
+	if m == nil {
+		return start{}, false
+	}
+	zone := m[2]
+	if zone == "" {
+		zone = "UTC"
+	}
+	t, err := time.ParseInLocation(stampLayout, m[1], z.location(zone))
+	if err != nil {
+		return start{}, false
+	}
+	rest := m[3]
+	if m[2] == "" && fpmRe.MatchString(rest) {
+		if _, text, ok := strings.Cut(rest, phpMessage); ok {
+			rest = text
 		}
 	}
-	if first, ok := webServerEntry(line); ok {
-		return start{first: first}, true
-	}
-	return start{}, false
+	return start{time: t.UTC(), first: rest, trace: isTraceLine(rest)}, true
 }
 
 // isTraceLine reports whether text is a line of an Xdebug stack trace.
@@ -164,25 +201,32 @@ func isTraceLine(text string) bool {
 	return text == "PHP Stack trace:" || traceRe.MatchString(text)
 }
 
-// webServerEntry reads a line a web server wrote around PHP's text, such as
-// "[Sun Dec 20 10:00:00.123 2026] [php:error] [pid 7] PHP Fatal error:  x". It
-// returns the text from PHP's label on.
-func webServerEntry(line string) (string, bool) {
-	if i := strings.Index(line, phpMessage); i >= 0 {
-		return line[i+len(phpMessage):], true
-	}
-	rest := line
-	for strings.HasPrefix(rest, "[") {
-		end := strings.IndexByte(rest, ']')
-		if end < 0 {
-			break
+// plainEntry returns the text of a line of a log without PHP timestamps. A
+// web server's line is reduced to the PHP text inside it, when there is some.
+func plainEntry(line string) string {
+	line = strings.TrimSpace(line)
+	switch {
+	case apacheRe.MatchString(line):
+		rest := line
+		for strings.HasPrefix(rest, "[") {
+			end := strings.IndexByte(rest, ']')
+			if end < 0 {
+				break
+			}
+			rest = strings.TrimLeft(rest[end+1:], " ")
 		}
-		rest = strings.TrimLeft(rest[end+1:], " ")
+		if _, text, ok := strings.Cut(rest, phpMessage); ok {
+			return text
+		}
+		if strings.HasPrefix(rest, "PHP ") && levelOf(rest) != levelOther {
+			return rest
+		}
+	case nginxRe.MatchString(line):
+		if _, text, ok := strings.Cut(line, phpMessage); ok {
+			return text
+		}
 	}
-	if rest != line && strings.HasPrefix(rest, "PHP ") && levelOf(rest) != levelOther {
-		return rest, true
-	}
-	return "", false
+	return line
 }
 
 // location returns the zone named in a log, which can be "UTC", a name from
@@ -217,7 +261,7 @@ func (z *zoneCache) location(name string) *time.Location {
 
 // allCapsZones are the zone names of the IANA database that have no lower case.
 var allCapsZones = []string{
-	"UTC", "GMT", "UCT", "CET", "EET", "MET", "WET", "EST", "MST", "HST", "NZ", "PRC", "ROC", "GB",
+	"UTC", "GMT", "UCT", "CET", "EET", "MET", "WET", "EST", "MST", "HST", "NZ", "PRC", "ROC", "ROK", "GB",
 	"EST5EDT", "CST6CDT", "MST7MDT", "PST8PDT", "GMT0", "GMT+0", "GMT-0", "NZ-CHAT", "W-SU",
 }
 
