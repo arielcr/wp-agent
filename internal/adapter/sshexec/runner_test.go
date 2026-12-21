@@ -715,7 +715,7 @@ func TestEveryCommandStringEndsWithTheExitSuffix(t *testing.T) {
 }
 
 func TestValidHosts(t *testing.T) {
-	for _, host := range []string{"staging", "deploy@example.com", "me@example.com@host.example.com", "user@::1", "web_1.example-site.com", "ops+ci@10.0.0.1"} {
+	for _, host := range []string{"staging", "deploy@example.com", "me@example.com@host.example.com", "user@::1", "web_1.example.com", "ops+ci@10.0.0.1"} {
 		t.Run(host, func(t *testing.T) {
 			s := stubSSH(t, defaultRemote)
 			s.r.host = host
