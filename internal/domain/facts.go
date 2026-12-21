@@ -39,8 +39,8 @@ type MissingFact struct {
 // Facts is everything gathered about a site. A nil pointer means that kind
 // has not been gathered. Facts is never serialized.
 //
-// Gathered facts are immutable: nobody changes a fact after a tool returns it.
-// Merge relies on this and shares fact pointers instead of copying them.
+// Merge stores independent copies of the facts it is given, so what a tool
+// does with its own value afterwards cannot change the stored facts.
 type Facts struct {
 	Site         *SiteFacts
 	CoreUpdates  *CoreUpdateFacts
@@ -98,22 +98,22 @@ func (f Facts) Has(k FactKind) bool {
 // kind is gathered, and only the first Missing entry per kind is kept.
 // Notices are appended without duplicates.
 //
-// The fact pointers are shared with other, not copied, because gathered facts
-// are immutable. The Missing and Notices entries are copied, and a copy of f
-// taken before the call is never changed by it.
+// The stored facts are deep copies: later changes to other, or to anything it
+// points to, never reach f. A copy of f taken before the call is never changed
+// by it.
 func (f *Facts) Merge(other Facts) {
-	fillOnce(&f.Site, other.Site)
-	fillOnce(&f.CoreUpdates, other.CoreUpdates)
-	fillOnce(&f.Plugins, other.Plugins)
-	fillOnce(&f.UpdateBlocks, other.UpdateBlocks)
-	fillOnce(&f.CodeLoad, other.CodeLoad)
-	fillOnce(&f.Themes, other.Themes)
-	fillOnce(&f.Tables, other.Tables)
-	fillOnce(&f.Options, other.Options)
-	fillOnce(&f.Cron, other.Cron)
-	fillOnce(&f.ErrorLog, other.ErrorLog)
-	fillOnce(&f.HomeResponse, other.HomeResponse)
-	fillOnce(&f.HomePage, other.HomePage)
+	fillOnce(&f.Site, other.Site, (*SiteFacts).clone)
+	fillOnce(&f.CoreUpdates, other.CoreUpdates, (*CoreUpdateFacts).clone)
+	fillOnce(&f.Plugins, other.Plugins, (*PluginFacts).clone)
+	fillOnce(&f.UpdateBlocks, other.UpdateBlocks, (*UpdateBlockFacts).clone)
+	fillOnce(&f.CodeLoad, other.CodeLoad, (*CodeLoadFacts).clone)
+	fillOnce(&f.Themes, other.Themes, (*ThemeFacts).clone)
+	fillOnce(&f.Tables, other.Tables, (*TableFacts).clone)
+	fillOnce(&f.Options, other.Options, (*OptionFacts).clone)
+	fillOnce(&f.Cron, other.Cron, (*CronFacts).clone)
+	fillOnce(&f.ErrorLog, other.ErrorLog, (*ErrorLogFacts).clone)
+	fillOnce(&f.HomeResponse, other.HomeResponse, (*HomeResponseFacts).clone)
+	fillOnce(&f.HomePage, other.HomePage, (*HomePageFacts).clone)
 
 	// New slices, so a copy of f taken earlier never sees these changes.
 	missing := make([]MissingFact, 0, len(f.Missing)+len(other.Missing))
@@ -134,10 +134,11 @@ func (f *Facts) Merge(other Facts) {
 	}
 }
 
-// fillOnce sets *dst to src when *dst is empty and src is not.
-func fillOnce[T any](dst **T, src *T) {
+// fillOnce sets *dst to a copy of src, made by clone, when *dst is empty and
+// src is not.
+func fillOnce[T any](dst **T, src *T, clone func(*T) *T) {
 	if *dst == nil && src != nil {
-		*dst = src
+		*dst = clone(src)
 	}
 }
 
@@ -155,6 +156,11 @@ type SiteFacts struct {
 	DebugLog     bool
 }
 
+func (f *SiteFacts) clone() *SiteFacts {
+	c := *f
+	return &c
+}
+
 // CoreUpdate is an available WordPress core update.
 type CoreUpdate struct {
 	Version string
@@ -165,6 +171,12 @@ type CoreUpdate struct {
 // CoreUpdateFacts lists available core updates.
 type CoreUpdateFacts struct {
 	Updates []CoreUpdate
+}
+
+func (f *CoreUpdateFacts) clone() *CoreUpdateFacts {
+	c := *f
+	c.Updates = slices.Clone(f.Updates)
+	return &c
 }
 
 // Extension is an installed plugin or theme.
@@ -182,11 +194,23 @@ type PluginFacts struct {
 	MayBeBlocked bool
 }
 
+func (f *PluginFacts) clone() *PluginFacts {
+	c := *f
+	c.Items = slices.Clone(f.Items)
+	return &c
+}
+
 // ThemeFacts lists installed themes.
 type ThemeFacts struct {
 	Items []Extension
 	// MayBeBlocked is true when WP-CLI is too old to tell if updates are blocked.
 	MayBeBlocked bool
+}
+
+func (f *ThemeFacts) clone() *ThemeFacts {
+	c := *f
+	c.Items = slices.Clone(f.Items)
+	return &c
 }
 
 // UpdateBlock is an update that cannot be applied on this site.
@@ -202,10 +226,21 @@ type UpdateBlockFacts struct {
 	Items []UpdateBlock
 }
 
+func (f *UpdateBlockFacts) clone() *UpdateBlockFacts {
+	c := *f
+	c.Items = slices.Clone(f.Items)
+	return &c
+}
+
 // CodeLoadFacts records whether WordPress code loaded without a fatal error.
 type CodeLoadFacts struct {
 	// FatalError is empty when the code loaded.
 	FatalError string
+}
+
+func (f *CodeLoadFacts) clone() *CodeLoadFacts {
+	c := *f
+	return &c
 }
 
 // Table is a database table and its size.
@@ -221,6 +256,12 @@ type TableFacts struct {
 	Items []Table
 }
 
+func (f *TableFacts) clone() *TableFacts {
+	c := *f
+	c.Items = slices.Clone(f.Items)
+	return &c
+}
+
 // Option is a row of the options table.
 type Option struct {
 	Name  string
@@ -234,6 +275,12 @@ type OptionFacts struct {
 	Transients      int
 }
 
+func (f *OptionFacts) clone() *OptionFacts {
+	c := *f
+	c.Autoloaded = slices.Clone(f.Autoloaded)
+	return &c
+}
+
 // CronEvent is a scheduled WP-Cron event.
 type CronEvent struct {
 	Hook       string
@@ -244,6 +291,12 @@ type CronEvent struct {
 // CronFacts lists scheduled events.
 type CronFacts struct {
 	Events []CronEvent
+}
+
+func (f *CronFacts) clone() *CronFacts {
+	c := *f
+	c.Events = slices.Clone(f.Events)
+	return &c
 }
 
 // LogGroup is a set of repeated error log lines.
@@ -265,6 +318,12 @@ type ErrorLogFacts struct {
 	Groups []LogGroup
 }
 
+func (f *ErrorLogFacts) clone() *ErrorLogFacts {
+	c := *f
+	c.Groups = slices.Clone(f.Groups)
+	return &c
+}
+
 // HomeResponseFacts is the result of a request to the home page.
 type HomeResponseFacts struct {
 	URL          string
@@ -273,8 +332,19 @@ type HomeResponseFacts struct {
 	Error        string
 }
 
+func (f *HomeResponseFacts) clone() *HomeResponseFacts {
+	c := *f
+	return &c
+}
+
 // HomePageFacts describes the timing and headers of the home page.
 type HomePageFacts struct {
 	TTFB   time.Duration
 	Header http.Header
+}
+
+func (f *HomePageFacts) clone() *HomePageFacts {
+	c := *f
+	c.Header = f.Header.Clone()
+	return &c
 }
