@@ -79,3 +79,19 @@ func TestIntegrationUnknownContainer(t *testing.T) {
 	}
 	assert.Equal(t, domain.KindConnectionLost, domain.KindOf(err))
 }
+
+func TestIntegrationMissingProgram(t *testing.T) {
+	// Before Open there is no remote timeout, after it there is: both must
+	// report exit code 127.
+	opened := openDemo(t)
+	unopened := dockerexec.New(demoContainer)
+
+	for name, r := range map[string]*dockerexec.Runner{"before open": unopened, "after open": opened} {
+		t.Run(name, func(t *testing.T) {
+			out, err := r.Run(t.Context(), tools.Command{Argv: []string{"wp-agent-no-such-program"}})
+
+			require.NoError(t, err)
+			assert.Equal(t, 127, out.ExitCode)
+		})
+	}
+}

@@ -60,6 +60,9 @@ func (r *Runner) Run(ctx context.Context, c tools.Command) (tools.Output, error)
 	if err := r.validate(); err != nil {
 		return tools.Output{}, err
 	}
+	if len(c.Argv) == 0 {
+		return tools.Output{}, &domain.ToolError{Kind: domain.KindFailed, Message: "The command has no program to run."}
+	}
 	if c.Timeout == 0 {
 		c.Timeout = defaultTimeout
 	}
@@ -76,7 +79,7 @@ func (r *Runner) Run(ctx context.Context, c tools.Command) (tools.Output, error)
 	}
 	// Docker reports a program it can't start with 126 or 127. Report it as the
 	// shell would: 127, command not found.
-	if (out.ExitCode == 126 || out.ExitCode == 127) && strings.Contains(out.Stderr, "executable file not found") {
+	if (out.ExitCode == 126 || out.ExitCode == 127) && (isProgramNotFound(out.Stderr) || isProgramNotFound(out.Stdout)) {
 		out.ExitCode = 127
 	}
 	return out, nil
@@ -113,9 +116,30 @@ func (r *Runner) exec(ctx context.Context, argv []string, deadline time.Duration
 	return out, nil
 }
 
+// daemonErrors start the stderr of a docker client that could not reach the
+// daemon or the container. Docker prints its own errors first, so a program's
+// error that merely mentions them doesn't count.
+var daemonErrors = []string{
+	"Error response from daemon",
+	"Cannot connect to the Docker daemon",
+	"failed to connect to the docker API",
+}
+
 func isDaemonError(stderr string) bool {
-	return strings.Contains(stderr, "Error response from daemon") ||
-		strings.Contains(stderr, "Cannot connect to the Docker daemon")
+	msg := strings.TrimPrefix(strings.TrimSpace(stderr), "docker: ")
+	for _, prefix := range daemonErrors {
+		if strings.HasPrefix(msg, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// isProgramNotFound recognizes the message of Docker's runtime when it can't
+// start the program. Depending on the version it is on stdout or stderr.
+func isProgramNotFound(s string) bool {
+	return strings.HasPrefix(strings.TrimSpace(s), "OCI runtime exec failed") &&
+		strings.Contains(s, "executable file not found")
 }
 
 func firstLine(s string) string {

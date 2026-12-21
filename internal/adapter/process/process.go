@@ -26,7 +26,9 @@ const waitDelay = time.Second
 //
 // The program is stopped when deadline passes, which is a *domain.ToolError of
 // kind timeout, and when stdout or stderr passes maxOutput bytes, which is
-// kind failed. When ctx ends, the error wraps ctx.Err(), as a timeout if it
+// kind failed. Stopping the local program doesn't stop a command running on
+// the other side of a connection, which is why the runners also run it under
+// the remote "timeout" utility. When ctx ends, the error wraps ctx.Err(), as a timeout if it
 // was a deadline and as is if it was cancelled.
 func Run(ctx context.Context, name string, args []string, deadline time.Duration, maxOutput int64) (tools.Output, error) {
 	runCtx, cancel := context.WithTimeout(ctx, deadline)
@@ -42,18 +44,20 @@ func Run(ctx context.Context, name string, args []string, deadline time.Duration
 
 	err := cmd.Run()
 
+	// A clean exit means a kill at the deadline never took effect, so the
+	// context cases apply only when the run failed.
 	switch {
 	case exceeded.Load():
 		return tools.Output{}, &domain.ToolError{
 			Kind:    domain.KindFailed,
 			Message: fmt.Sprintf("The command's output was larger than the limit of %d bytes, so it was stopped.", maxOutput),
 		}
-	case ctx.Err() != nil:
+	case err != nil && ctx.Err() != nil:
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			return tools.Output{}, &domain.ToolError{Kind: domain.KindTimeout, Message: "The command was stopped because the audit ran out of time.", Err: ctx.Err()}
 		}
 		return tools.Output{}, fmt.Errorf("running %s: %w", name, ctx.Err())
-	case runCtx.Err() != nil:
+	case err != nil && runCtx.Err() != nil:
 		return tools.Output{}, &domain.ToolError{
 			Kind:    domain.KindTimeout,
 			Message: fmt.Sprintf("The command did not finish within %s and was stopped.", deadline),

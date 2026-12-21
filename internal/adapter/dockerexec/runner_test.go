@@ -130,6 +130,62 @@ func TestRunDaemonErrorIsConnectionLost(t *testing.T) {
 	assert.Contains(t, err.Error(), `"wp-cli"`)
 }
 
+func TestRunDaemonTextInsideProgramErrorIsOutput(t *testing.T) {
+	r, _ := stubDocker(t, `echo 'Error: the API said: Error response from daemon: boom' >&2
+exit 1`)
+
+	out, err := r.Run(t.Context(), tools.Command{Argv: []string{"wp", "x"}})
+
+	require.NoError(t, err)
+	assert.Equal(t, 1, out.ExitCode)
+}
+
+func TestRunDaemonErrorPrefixes(t *testing.T) {
+	for _, stderr := range []string{
+		"docker: Error response from daemon: No such container: wp-cli",
+		"failed to connect to the docker API at unix:///x.sock; check if the path is correct",
+		"\n  Cannot connect to the Docker daemon at unix:///x.sock. Is the docker daemon running?",
+	} {
+		t.Run(stderr, func(t *testing.T) {
+			r, _ := stubDocker(t, "printf '"+stderr+"' >&2\nexit 1")
+
+			_, err := r.Run(t.Context(), tools.Command{Argv: []string{"wp", "x"}})
+
+			assert.Equal(t, domain.KindConnectionLost, domain.KindOf(err))
+		})
+	}
+}
+
+func TestRunProgramNotFoundOnStdoutIsExit127(t *testing.T) {
+	r, _ := stubDocker(t, `echo 'OCI runtime exec failed: exec failed: unable to start container process: exec: "wp": executable file not found in $PATH'
+exit 127`)
+
+	out, err := r.Run(t.Context(), tools.Command{Argv: []string{"wp", "x"}})
+
+	require.NoError(t, err)
+	assert.Equal(t, 127, out.ExitCode)
+}
+
+func TestRunProgramOwnNotFoundTextKeepsItsCode(t *testing.T) {
+	r, _ := stubDocker(t, `echo 'Error: executable file not found' >&2
+exit 126`)
+
+	out, err := r.Run(t.Context(), tools.Command{Argv: []string{"wp", "x"}})
+
+	require.NoError(t, err)
+	assert.Equal(t, 126, out.ExitCode)
+}
+
+func TestRunEmptyArgv(t *testing.T) {
+	r, argsFile := stubDocker(t, `exit 0`)
+
+	_, err := r.Run(t.Context(), tools.Command{})
+
+	require.Error(t, err)
+	assert.Equal(t, domain.KindFailed, domain.KindOf(err))
+	assert.NoFileExists(t, argsFile)
+}
+
 func TestRunProgramNotFoundIsExit127(t *testing.T) {
 	for _, code := range []string{"126", "127"} {
 		t.Run(code, func(t *testing.T) {
