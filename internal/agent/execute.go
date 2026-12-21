@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"log/slog"
 	"runtime/debug"
 
@@ -23,7 +22,7 @@ func Execute(ctx context.Context, log *slog.Logger, t Tool, params json.RawMessa
 			return
 		}
 		if log == nil {
-			log = slog.New(slog.NewTextHandler(io.Discard, nil))
+			log = slog.New(slog.DiscardHandler)
 		}
 		log.Debug("tool panicked", "tool", t.Name(), "panic_type", fmt.Sprintf("%T", v), "stack", string(debug.Stack()))
 		res = Result{}

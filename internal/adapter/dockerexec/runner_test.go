@@ -15,6 +15,15 @@ import (
 	"github.com/arielcr/wp-agent/internal/tools"
 )
 
+// testMaxOutput is the output limit of the tests' commands. The tools package
+// always sets one, so the runners have no default.
+const testMaxOutput = 1 << 20
+
+// command returns a command with the limits the tools package would set.
+func command(argv ...string) tools.Command {
+	return tools.Command{Argv: argv, Timeout: 30 * time.Second, MaxOutput: testMaxOutput}
+}
+
 // stubDocker writes a fake docker executable that records its arguments, one
 // per line, in the returned file and then runs body.
 func stubDocker(t *testing.T, body string) (r *Runner, argsFile string) {
@@ -43,7 +52,7 @@ func TestRunPassesArgumentsUntouched(t *testing.T) {
 	r, argsFile := stubDocker(t, `printf 'out'; printf 'err' >&2; exit 2`)
 	argv := []string{"wp", "plugin", "list", `a b "c" 'd' $(id) ; | *`}
 
-	out, err := r.Run(t.Context(), tools.Command{Argv: argv, Timeout: time.Second})
+	out, err := r.Run(t.Context(), tools.Command{Argv: argv, Timeout: time.Second, MaxOutput: testMaxOutput})
 
 	require.NoError(t, err)
 	assert.Equal(t, tools.Output{Stdout: "out", Stderr: "err", ExitCode: 2}, out)
@@ -60,7 +69,7 @@ func TestDockerNeverGetsTheSecrets(t *testing.T) {
 	r.binary = stub.binary
 
 	require.NoError(t, r.Open(t.Context()))
-	_, err := r.Run(t.Context(), tools.Command{Argv: []string{"wp", "x"}, Timeout: time.Second})
+	_, err := r.Run(t.Context(), tools.Command{Argv: []string{"wp", "x"}, Timeout: time.Second, MaxOutput: testMaxOutput})
 	require.NoError(t, err)
 
 	b, err := os.ReadFile(filepath.Join(filepath.Dir(argsFile), "env")) //nolint:gosec // The path is in the test's own temp directory.
@@ -75,7 +84,7 @@ func TestDockerNeverGetsTheSecrets(t *testing.T) {
 func TestRunBeforeOpenHasNoRemoteTimeout(t *testing.T) {
 	r, argsFile := stubDocker(t, `echo ok`)
 
-	_, err := r.Run(t.Context(), tools.Command{Argv: []string{"wp", "core", "version"}, Timeout: 30 * time.Second})
+	_, err := r.Run(t.Context(), tools.Command{Argv: []string{"wp", "core", "version"}, Timeout: 30 * time.Second, MaxOutput: testMaxOutput})
 
 	require.NoError(t, err)
 	assert.Equal(t, []string{"exec", "wp-cli", "wp", "core", "version"}, recordedArgs(t, argsFile))
@@ -88,7 +97,7 @@ func TestOpenDetectsTimeoutUtility(t *testing.T) {
 	assert.Equal(t, []string{"exec", "wp-cli", "timeout", "5", "true"}, recordedArgs(t, argsFile))
 	assert.True(t, r.HasTimeout())
 
-	_, err := r.Run(t.Context(), tools.Command{Argv: []string{"wp", "x"}, Timeout: 30 * time.Second})
+	_, err := r.Run(t.Context(), tools.Command{Argv: []string{"wp", "x"}, Timeout: 30 * time.Second, MaxOutput: testMaxOutput})
 	require.NoError(t, err)
 	assert.Equal(t, []string{"exec", "wp-cli", "timeout", "30", "wp", "x"}, recordedArgs(t, argsFile))
 }
@@ -102,7 +111,7 @@ func TestOpenWithoutTimeoutUtility(t *testing.T) {
 fi`)
 
 			require.NoError(t, r.Open(t.Context()))
-			_, err := r.Run(t.Context(), tools.Command{Argv: []string{"wp", "x"}, Timeout: 30 * time.Second})
+			_, err := r.Run(t.Context(), tools.Command{Argv: []string{"wp", "x"}, Timeout: 30 * time.Second, MaxOutput: testMaxOutput})
 
 			require.NoError(t, err)
 			assert.Equal(t, []string{"exec", "wp-cli", "wp", "x"}, recordedArgs(t, argsFile))
@@ -147,7 +156,7 @@ func TestOpenDockerMissing(t *testing.T) {
 func TestRunDaemonErrorIsConnectionLost(t *testing.T) {
 	r, _ := stubDocker(t, "echo 'Error response from daemon: No such container: wp-cli' >&2\nexit 1")
 
-	_, err := r.Run(t.Context(), tools.Command{Argv: []string{"wp", "x"}})
+	_, err := r.Run(t.Context(), command("wp", "x"))
 
 	require.Error(t, err)
 	assert.Equal(t, domain.KindConnectionLost, domain.KindOf(err))
@@ -158,7 +167,7 @@ func TestRunDaemonTextInsideProgramErrorIsOutput(t *testing.T) {
 	r, _ := stubDocker(t, `echo 'Error: the API said: Error response from daemon: boom' >&2
 exit 1`)
 
-	out, err := r.Run(t.Context(), tools.Command{Argv: []string{"wp", "x"}})
+	out, err := r.Run(t.Context(), command("wp", "x"))
 
 	require.NoError(t, err)
 	assert.Equal(t, 1, out.ExitCode)
@@ -173,7 +182,7 @@ func TestRunDaemonErrorPrefixes(t *testing.T) {
 		t.Run(stderr, func(t *testing.T) {
 			r, _ := stubDocker(t, "printf '"+stderr+"' >&2\nexit 1")
 
-			_, err := r.Run(t.Context(), tools.Command{Argv: []string{"wp", "x"}})
+			_, err := r.Run(t.Context(), command("wp", "x"))
 
 			assert.Equal(t, domain.KindConnectionLost, domain.KindOf(err))
 		})
@@ -184,7 +193,7 @@ func TestRunProgramNotFoundOnStdoutIsExit127(t *testing.T) {
 	r, _ := stubDocker(t, `echo 'OCI runtime exec failed: exec failed: unable to start container process: exec: "wp": executable file not found in $PATH'
 exit 127`)
 
-	out, err := r.Run(t.Context(), tools.Command{Argv: []string{"wp", "x"}})
+	out, err := r.Run(t.Context(), command("wp", "x"))
 
 	require.NoError(t, err)
 	assert.Equal(t, 127, out.ExitCode)
@@ -194,7 +203,7 @@ func TestRunProgramOwnNotFoundTextKeepsItsCode(t *testing.T) {
 	r, _ := stubDocker(t, `echo 'Error: executable file not found' >&2
 exit 126`)
 
-	out, err := r.Run(t.Context(), tools.Command{Argv: []string{"wp", "x"}})
+	out, err := r.Run(t.Context(), command("wp", "x"))
 
 	require.NoError(t, err)
 	assert.Equal(t, 126, out.ExitCode)
@@ -216,7 +225,7 @@ func TestRunProgramNotFoundIsExit127(t *testing.T) {
 			r, _ := stubDocker(t, `echo 'OCI runtime exec failed: exec failed: unable to start container process: exec: "wp": executable file not found in $PATH: unknown' >&2
 exit `+code)
 
-			out, err := r.Run(t.Context(), tools.Command{Argv: []string{"wp", "x"}})
+			out, err := r.Run(t.Context(), command("wp", "x"))
 
 			require.NoError(t, err)
 			assert.Equal(t, 127, out.ExitCode)
@@ -228,7 +237,7 @@ exit `+code)
 func TestRunOtherExitCodesPass(t *testing.T) {
 	r, _ := stubDocker(t, `echo 'Error: nope' >&2; exit 126`)
 
-	out, err := r.Run(t.Context(), tools.Command{Argv: []string{"wp", "x"}})
+	out, err := r.Run(t.Context(), command("wp", "x"))
 
 	require.NoError(t, err)
 	assert.Equal(t, 126, out.ExitCode, "126 without Docker's not-found message is the program's own code")
@@ -239,7 +248,7 @@ func TestRunLocalDeadlineIsTimeout(t *testing.T) {
 	r.graceTime = 50 * time.Millisecond
 
 	start := time.Now()
-	_, err := r.Run(t.Context(), tools.Command{Argv: []string{"wp", "x"}, Timeout: 50 * time.Millisecond})
+	_, err := r.Run(t.Context(), tools.Command{Argv: []string{"wp", "x"}, Timeout: 50 * time.Millisecond, MaxOutput: testMaxOutput})
 
 	assert.Equal(t, domain.KindTimeout, domain.KindOf(err))
 	assert.Less(t, time.Since(start), 3*time.Second)
@@ -262,7 +271,7 @@ func TestInvalidContainerNames(t *testing.T) {
 			r.container = name
 
 			require.Error(t, r.Open(t.Context()))
-			_, err := r.Run(t.Context(), tools.Command{Argv: []string{"wp", "x"}})
+			_, err := r.Run(t.Context(), command("wp", "x"))
 
 			require.Error(t, err)
 			assert.Equal(t, domain.KindFailed, domain.KindOf(err))

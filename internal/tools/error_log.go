@@ -337,8 +337,8 @@ func readFailure(program string, out Output) error {
 	if strings.Contains(out.Stderr, "No such file or directory") || strings.Contains(out.Stderr, "Not a directory") {
 		return errLogMissing
 	}
-	if line := firstLine(out.Stderr); line != "" {
-		return errors.New(line)
+	if line := format.FirstLine(out.Stderr); line != "" {
+		return errors.New(sanitize.Cut(line, maxExcerpt))
 	}
 	return fmt.Errorf("%s exited with code %d and printed no error", program, out.ExitCode)
 }

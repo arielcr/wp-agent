@@ -5,6 +5,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/arielcr/wp-agent/internal/sanitize"
 )
 
 var versionPattern = regexp.MustCompile(`^\d+(\.\d+)*(-[0-9A-Za-z.]+)?$`)
@@ -19,7 +21,7 @@ func ParseVersion(stdout string) (string, error) {
 			continue
 		}
 		if !versionPattern.MatchString(line) {
-			return "", fmt.Errorf("not a WordPress version: %q", firstLine(line))
+			return "", fmt.Errorf("not a WordPress version: %q", sanitize.Cut(line, maxQuote))
 		}
 		return line, nil
 	}

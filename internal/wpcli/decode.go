@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/arielcr/wp-agent/internal/format"
 	"github.com/arielcr/wp-agent/internal/sanitize"
 )
 
@@ -56,15 +57,5 @@ func Decode[T any](stdout string) (T, error) {
 	if shapeErr != nil {
 		return zero, shapeErr
 	}
-	return zero, fmt.Errorf("%w, first line: %q", ErrNoJSON, firstLine(stdout))
-}
-
-// firstLine returns the first non-empty line of s, masked and cut, for an error.
-func firstLine(s string) string {
-	for _, line := range strings.Split(s, "\n") {
-		if line = strings.TrimSpace(line); line != "" {
-			return sanitize.Cut(line, maxQuote)
-		}
-	}
-	return ""
+	return zero, fmt.Errorf("%w, first line: %q", ErrNoJSON, sanitize.Cut(format.FirstLine(stdout), maxQuote))
 }

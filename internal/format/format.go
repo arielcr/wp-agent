@@ -42,6 +42,17 @@ func Bytes(n int64) string {
 // on after it, as in "could not be read (%s), so".
 func Clause(s string) string { return strings.TrimSuffix(strings.TrimSpace(s), ".") }
 
+// FirstLine returns the first line of s that isn't blank, without the spaces
+// around it, or "" if there is none.
+func FirstLine(s string) string {
+	for line := range strings.Lines(s) {
+		if line = strings.TrimSpace(line); line != "" {
+			return line
+		}
+	}
+	return ""
+}
+
 // LastLine returns the last line of s that isn't blank, without the spaces
 // around it, or "" if there is none.
 func LastLine(s string) string {

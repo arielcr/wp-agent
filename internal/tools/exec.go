@@ -135,6 +135,14 @@ func specialExit(c Command, out Output, label, notFound string) *domain.ToolErro
 	return nil
 }
 
+// endsRun reports whether err ends the run: a lost connection or a cancelled
+// context. A tool with more commands to run, or a retry to make, stops there.
+// Other failures are about one command only.
+func endsRun(ctx context.Context, err error) bool {
+	return ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) ||
+		domain.KindOf(err) == domain.KindConnectionLost
+}
+
 // noWordPressError is how every WP-CLI command fails when the configured path
 // holds no WordPress. It says the same whatever the command was, so withStep
 // leaves it as it is, and a wrong path reads as one problem in the report.
@@ -190,18 +198,8 @@ func (s *Set) exitError(c Command, out Output) error {
 			"WP-CLI refuses to run as root, and wp-agent never passes --allow-root. "+
 				"Over SSH, connect as the user that owns the site's files. With Docker, run the container as that user.")
 	}
-	if line := firstLine(stderr); line != "" {
-		return fail(domain.KindFailed, "wp exited with code %d: %s", out.ExitCode, line)
+	if line := format.FirstLine(stderr); line != "" {
+		return fail(domain.KindFailed, "wp exited with code %d: %s", out.ExitCode, sanitize.Cut(line, maxExcerpt))
 	}
 	return fail(domain.KindFailed, "wp exited with code %d and printed no error.", out.ExitCode)
-}
-
-// firstLine returns the first non-empty line of s, cut to maxExcerpt characters.
-func firstLine(s string) string {
-	for _, line := range strings.Split(s, "\n") {
-		if line = strings.TrimSpace(line); line != "" {
-			return sanitize.Cut(line, maxExcerpt)
-		}
-	}
-	return ""
 }

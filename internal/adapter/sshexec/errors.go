@@ -8,6 +8,7 @@ import (
 
 	"github.com/arielcr/wp-agent/internal/adapter/process"
 	"github.com/arielcr/wp-agent/internal/domain"
+	"github.com/arielcr/wp-agent/internal/format"
 	"github.com/arielcr/wp-agent/internal/sanitize"
 	"github.com/arielcr/wp-agent/internal/tools"
 )
@@ -44,7 +45,7 @@ func looksLikeSSHFailure(stderr string) bool {
 			return true
 		}
 	}
-	return deniedMessage.MatchString(msg) || endMessage.MatchString(lastLine(msg))
+	return deniedMessage.MatchString(msg) || endMessage.MatchString(format.LastLine(msg))
 }
 
 // connectionLost tells whether a command that ended with 255 lost its
@@ -96,15 +97,9 @@ func connectError(host, detail string, opening bool) *domain.ToolError {
 	return te
 }
 
-// lastLine returns the last non-empty line of s.
-func lastLine(s string) string {
-	lines := strings.Split(strings.TrimSpace(s), "\n")
-	return strings.TrimSpace(lines[len(lines)-1])
-}
-
 // shownLine is the last line of s the way an error shows it: masked and cut. It
 // can come from the host. user@host stays readable although it looks like an
 // email address, because it is what the user has to check.
 func shownLine(s string) string {
-	return sanitize.CutKeepHosts(lastLine(s), maxStderrLine)
+	return sanitize.CutKeepHosts(format.LastLine(s), maxStderrLine)
 }

@@ -26,6 +26,15 @@ const (
 	demoAddr = "127.0.0.1:2222"
 )
 
+// testMaxOutput is the output limit of the tests' commands. The tools package
+// always sets one, so the runners have no default.
+const testMaxOutput = 1 << 20
+
+// command returns a command with the limits the tools package would set.
+func command(argv ...string) tools.Command {
+	return tools.Command{Argv: argv, Timeout: 30 * time.Second, MaxOutput: testMaxOutput}
+}
+
 // demoEnv puts a wrapper named ssh first on PATH. It runs the real ssh with
 // the demo's own configuration, so the user's ~/.ssh is never read. It returns
 // a directory that holds every socket directory of the test.
@@ -77,7 +86,7 @@ func openDemo(t *testing.T) (r *sshexec.Runner, tmp string) {
 
 func run(t *testing.T, r *sshexec.Runner, argv ...string) tools.Output {
 	t.Helper()
-	out, err := r.Run(t.Context(), tools.Command{Argv: argv})
+	out, err := r.Run(t.Context(), command(argv...))
 	require.NoError(t, err)
 	return out
 }
@@ -129,7 +138,7 @@ func TestIntegrationTimedOutCommandIsNotLeftRunning(t *testing.T) {
 	r, _ := openDemo(t)
 
 	start := time.Now()
-	out, err := r.Run(t.Context(), tools.Command{Argv: []string{"sleep", "4137"}, Timeout: time.Second})
+	out, err := r.Run(t.Context(), tools.Command{Argv: []string{"sleep", "4137"}, Timeout: time.Second, MaxOutput: testMaxOutput})
 
 	require.NoError(t, err)
 	assert.Contains(t, []int{124, 143}, out.ExitCode)
@@ -166,7 +175,7 @@ func TestIntegrationCancelDuringCommandThenClose(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	go func() { time.Sleep(500 * time.Millisecond); cancel() }()
 
-	_, err := r.Run(ctx, tools.Command{Argv: []string{"sleep", "4138"}, Timeout: 30 * time.Second})
+	_, err := r.Run(ctx, tools.Command{Argv: []string{"sleep", "4138"}, Timeout: 30 * time.Second, MaxOutput: testMaxOutput})
 
 	require.ErrorIs(t, err, context.Canceled)
 	require.NoError(t, r.Close())
@@ -216,7 +225,7 @@ func TestIntegrationEndedMasterIsConnectionLostAndNothingRuns(t *testing.T) {
 		t.Context(), "ssh", "-O", "exit", "-o", "ControlPath="+masterSocket(t, tmp), "--", demoHost)
 	require.NoError(t, end.Run())
 
-	_, err := r.Run(t.Context(), tools.Command{Argv: []string{"touch", marker}})
+	_, err := r.Run(t.Context(), command("touch", marker))
 
 	require.Error(t, err)
 	assert.Equal(t, domain.KindConnectionLost, domain.KindOf(err))

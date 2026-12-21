@@ -43,3 +43,19 @@ func TestClause(t *testing.T) {
 		assert.Equal(t, want, Clause(in), "%q", in)
 	}
 }
+
+func TestFirstAndLastLine(t *testing.T) {
+	for _, tc := range []struct {
+		in, first, last string
+	}{
+		{"one", "one", "one"},
+		{"\n  one  \ntwo\n\n", "one", "two"},
+		{"Welcome to acme hosting\n\n97 /srv/acme/debug.log\n", "Welcome to acme hosting", "97 /srv/acme/debug.log"},
+		{"a\r\nb\r\n", "a", "b"},
+		{" \n\t\n", "", ""},
+		{"", "", ""},
+	} {
+		assert.Equal(t, tc.first, FirstLine(tc.in), "first of %q", tc.in)
+		assert.Equal(t, tc.last, LastLine(tc.in), "last of %q", tc.in)
+	}
+}

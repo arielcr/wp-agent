@@ -27,6 +27,9 @@ const (
 
 	blockedReason = "WP-CLI version too old"
 	staleNotice   = "Update data may be stale: --strict-read-only skips the update check."
+	// strictReason is the reason a check gives when --strict-read-only turns
+	// it off.
+	strictReason = "turned off by --strict-read-only"
 )
 
 // looseString is a column that WP-CLI prints as a string but that odd sites
@@ -153,14 +156,6 @@ func oldNotice(version string) string {
 	}
 	return what + ", so some plugin and theme updates may not be installable. " +
 		"Run `wp cli update` to upgrade it, or ask the host to."
-}
-
-// endsRun reports whether err ends the run: a lost connection or a cancelled
-// context. A tool with more commands to run, or a retry to make, stops there.
-// Other failures are about one command only.
-func endsRun(ctx context.Context, err error) bool {
-	return ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) ||
-		domain.KindOf(err) == domain.KindConnectionLost
 }
 
 func (l extensionList) classify(r extensionRow) listedExtension {

@@ -11,12 +11,11 @@ import (
 
 	"github.com/arielcr/wp-agent/internal/adapter/process"
 	"github.com/arielcr/wp-agent/internal/domain"
+	"github.com/arielcr/wp-agent/internal/format"
 	"github.com/arielcr/wp-agent/internal/tools"
 )
 
 const (
-	defaultTimeout   = 30 * time.Second
-	defaultMaxOutput = 8 << 20
 	// graceTime is how much longer the local side waits than the remote
 	// "timeout" utility, so the remote one stops the command first.
 	graceTime = 5 * time.Second
@@ -68,12 +67,6 @@ func (r *Runner) Run(ctx context.Context, c tools.Command) (tools.Output, error)
 	if len(c.Argv) == 0 {
 		return tools.Output{}, &domain.ToolError{Kind: domain.KindFailed, Message: "The command has no program to run."}
 	}
-	if c.Timeout == 0 {
-		c.Timeout = defaultTimeout
-	}
-	if c.MaxOutput == 0 {
-		c.MaxOutput = defaultMaxOutput
-	}
 	argv := c.Argv
 	if r.hasTimeout {
 		argv = process.WithTimeout(argv, c.Timeout)
@@ -120,7 +113,7 @@ func (r *Runner) exec(ctx context.Context, argv []string, deadline time.Duration
 		return tools.Output{}, &domain.ToolError{
 			Kind:    domain.KindConnectionLost,
 			Message: fmt.Sprintf("Docker could not reach the container %q. Check that Docker is running and the container is running.", r.container),
-			Err:     errors.New(firstLine(out.Stderr)),
+			Err:     errors.New(format.FirstLine(out.Stderr)),
 		}
 	}
 	return out, nil
@@ -150,9 +143,4 @@ func isDaemonError(stderr string) bool {
 func isProgramNotFound(s string) bool {
 	return strings.HasPrefix(strings.TrimSpace(s), "OCI runtime exec failed") &&
 		strings.Contains(s, "executable file not found")
-}
-
-func firstLine(s string) string {
-	line, _, _ := strings.Cut(strings.TrimSpace(s), "\n")
-	return line
 }

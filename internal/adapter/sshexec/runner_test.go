@@ -17,6 +17,15 @@ import (
 	"github.com/arielcr/wp-agent/internal/tools"
 )
 
+// testMaxOutput is the output limit of the tests' commands. The tools package
+// always sets one, so the runners have no default.
+const testMaxOutput = 1 << 20
+
+// command returns a command with the limits the tools package would set.
+func command(argv ...string) tools.Command {
+	return tools.Command{Argv: argv, Timeout: 30 * time.Second, MaxOutput: testMaxOutput}
+}
+
 // stub is a fake ssh program. It records the arguments of every call and acts
 // as the remote side too: it evaluates the command string with sh -c, the way
 // a login shell does, so quoting is tested through the whole path.
@@ -151,7 +160,7 @@ esac`)
 	s.r.secretEnv = []string{"ACME_PASSWORD"}
 
 	require.NoError(t, s.r.Open(t.Context()))
-	_, err := s.r.Run(t.Context(), tools.Command{Argv: []string{"die"}})
+	_, err := s.r.Run(t.Context(), command("die"))
 	require.NoError(t, err)
 	require.NoError(t, s.r.Close())
 
@@ -175,7 +184,7 @@ esac`)
 
 func TestEveryCallHasTheSafeOptions(t *testing.T) {
 	s := open(t, defaultRemote)
-	_, err := s.r.Run(t.Context(), tools.Command{Argv: []string{"wp", "x"}})
+	_, err := s.r.Run(t.Context(), command("wp", "x"))
 	require.NoError(t, err)
 	require.NoError(t, s.r.Close())
 
@@ -193,7 +202,7 @@ func TestRunUsesTheMasterAndOneQuotedString(t *testing.T) {
 	s := open(t, defaultRemote)
 	cp := s.controlPath(t)
 
-	out, err := s.r.Run(t.Context(), tools.Command{Argv: []string{"printf", "%s", "a b"}, Timeout: 30 * time.Second})
+	out, err := s.r.Run(t.Context(), tools.Command{Argv: []string{"printf", "%s", "a b"}, Timeout: 30 * time.Second, MaxOutput: testMaxOutput})
 
 	require.NoError(t, err)
 	assert.Equal(t, "a b", out.Stdout)
@@ -211,7 +220,7 @@ func TestRunUsesTheMasterAndOneQuotedString(t *testing.T) {
 func TestRunHostileArgumentsArriveUnchanged(t *testing.T) {
 	s := open(t, defaultRemote)
 	for _, arg := range hostile {
-		out, err := s.r.Run(t.Context(), tools.Command{Argv: []string{"printf", "%s", arg}})
+		out, err := s.r.Run(t.Context(), command("printf", "%s", arg))
 
 		require.NoError(t, err, "arg %q", arg)
 		assert.Equal(t, arg, out.Stdout)
@@ -221,7 +230,7 @@ func TestRunHostileArgumentsArriveUnchanged(t *testing.T) {
 func TestRunBeforeOpenIsAnError(t *testing.T) {
 	s := stubSSH(t, defaultRemote)
 
-	_, err := s.r.Run(t.Context(), tools.Command{Argv: []string{"wp", "x"}})
+	_, err := s.r.Run(t.Context(), command("wp", "x"))
 
 	require.Error(t, err)
 	assert.Equal(t, domain.KindFailed, domain.KindOf(err))
@@ -234,7 +243,7 @@ func TestRunRejectsBadCommandsWithoutRunningAnything(t *testing.T) {
 
 	for name, argv := range map[string][]string{"empty": nil, "NUL": {"wp", "a\x00b"}} {
 		t.Run(name, func(t *testing.T) {
-			_, err := s.r.Run(t.Context(), tools.Command{Argv: argv})
+			_, err := s.r.Run(t.Context(), command(argv...))
 
 			require.Error(t, err)
 			assert.Equal(t, domain.KindFailed, domain.KindOf(err))
@@ -273,7 +282,7 @@ esac`)
 	assert.Contains(t, err.Error(), "not POSIX-compatible")
 	assert.Contains(t, err.Error(), "won't run commands")
 	assert.NoDirExists(t, filepath.Dir(s.controlPath(t)))
-	_, runErr := s.r.Run(t.Context(), tools.Command{Argv: []string{"wp", "x"}})
+	_, runErr := s.r.Run(t.Context(), command("wp", "x"))
 	assert.Error(t, runErr, "Run must not work after a failed Open")
 }
 
@@ -293,7 +302,7 @@ esac`)
 func TestOpenDetectsTimeoutUtility(t *testing.T) {
 	s := open(t, defaultRemote)
 
-	_, err := s.r.Run(t.Context(), tools.Command{Argv: []string{"wp", "x"}, Timeout: 90 * time.Second})
+	_, err := s.r.Run(t.Context(), tools.Command{Argv: []string{"wp", "x"}, Timeout: 90 * time.Second, MaxOutput: testMaxOutput})
 
 	require.NoError(t, err)
 	assert.Equal(t, `'timeout' '90' 'wp' 'x'; exit $?`, s.lastCall(t)[len(s.lastCall(t))-1])
@@ -308,7 +317,7 @@ esac`)
 	require.NoError(t, os.WriteFile(filepath.Join(s.dir, "remote", "timeout"), []byte("#!/bin/sh\nexit 127\n"), 0o755)) //nolint:gosec // A test stub must be executable.
 	require.NoError(t, s.r.Open(t.Context()))
 
-	_, err := s.r.Run(t.Context(), tools.Command{Argv: []string{"wp", "x"}})
+	_, err := s.r.Run(t.Context(), command("wp", "x"))
 
 	require.NoError(t, err)
 	assert.Equal(t, `'wp' 'x'; exit $?`, s.lastCall(t)[len(s.lastCall(t))-1])
@@ -364,7 +373,7 @@ func TestCloseWorksAfterTheRunWasCancelled(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 
-	_, err := s.r.Run(ctx, tools.Command{Argv: []string{"wp", "x"}})
+	_, err := s.r.Run(ctx, command("wp", "x"))
 	require.Error(t, err)
 
 	require.NoError(t, s.r.Close())
@@ -445,7 +454,7 @@ func TestOpenTwice(t *testing.T) {
 
 	require.Error(t, err)
 	assert.DirExists(t, dir, "the open connection must survive")
-	_, err = s.r.Run(t.Context(), tools.Command{Argv: []string{"true"}})
+	_, err = s.r.Run(t.Context(), command("true"))
 	assert.NoError(t, err)
 }
 
@@ -463,7 +472,7 @@ func TestInvalidHosts(t *testing.T) {
 			require.Error(t, err)
 			assert.Equal(t, domain.KindFailed, domain.KindOf(err))
 			assert.Empty(t, s.calls(t), "ssh must not run")
-			_, err = s.r.Run(t.Context(), tools.Command{Argv: []string{"wp", "x"}})
+			_, err = s.r.Run(t.Context(), command("wp", "x"))
 			assert.Error(t, err)
 		})
 	}
@@ -475,7 +484,7 @@ func TestExit255WithLiveMasterIsTheCommandsOwnCode(t *testing.T) {
   cmd) case $cmd in *"'die'"*) echo 'PHP exited' >&2; exit 255 ;; esac; exec sh -c "$cmd" ;;
 esac`)
 
-	out, err := s.r.Run(t.Context(), tools.Command{Argv: []string{"die"}})
+	out, err := s.r.Run(t.Context(), command("die"))
 
 	require.NoError(t, err)
 	assert.Equal(t, 255, out.ExitCode)
@@ -490,7 +499,7 @@ func TestExit255WithDeadMasterIsConnectionLost(t *testing.T) {
   cmd) case $cmd in *"'die'"*) echo 'client_loop: send disconnect: Broken pipe' >&2; exit 255 ;; esac; exec sh -c "$cmd" ;;
 esac`)
 
-	_, err := s.r.Run(t.Context(), tools.Command{Argv: []string{"die"}})
+	_, err := s.r.Run(t.Context(), command("die"))
 
 	require.Error(t, err)
 	assert.Equal(t, domain.KindConnectionLost, domain.KindOf(err))
@@ -504,7 +513,7 @@ func TestOtherExitCodesNeverCheckTheMaster(t *testing.T) {
 esac`)
 	before := len(s.calls(t))
 
-	out, err := s.r.Run(t.Context(), tools.Command{Argv: []string{"fail"}})
+	out, err := s.r.Run(t.Context(), command("fail"))
 
 	require.NoError(t, err)
 	assert.Equal(t, 137, out.ExitCode)
@@ -516,7 +525,7 @@ func TestWindowsUsesNoMultiplexing(t *testing.T) {
 	s.r.goos = "windows"
 
 	require.NoError(t, s.r.Open(t.Context()))
-	_, err := s.r.Run(t.Context(), tools.Command{Argv: []string{"wp", "x"}})
+	_, err := s.r.Run(t.Context(), command("wp", "x"))
 	require.NoError(t, err)
 	require.NoError(t, s.r.Close())
 
@@ -548,7 +557,7 @@ esac`)
 			s.r.goos = "windows"
 			require.NoError(t, s.r.Open(t.Context()))
 
-			out, err := s.r.Run(t.Context(), tools.Command{Argv: []string{"die"}})
+			out, err := s.r.Run(t.Context(), command("die"))
 
 			if tt.lost {
 				assert.Equal(t, domain.KindConnectionLost, domain.KindOf(err))
@@ -568,7 +577,7 @@ esac`)
 	s.r.graceTime = 50 * time.Millisecond
 
 	start := time.Now()
-	_, err := s.r.Run(t.Context(), tools.Command{Argv: []string{"slow"}, Timeout: 50 * time.Millisecond})
+	_, err := s.r.Run(t.Context(), tools.Command{Argv: []string{"slow"}, Timeout: 50 * time.Millisecond, MaxOutput: testMaxOutput})
 
 	assert.Equal(t, domain.KindTimeout, domain.KindOf(err))
 	assert.Less(t, time.Since(start), 3*time.Second)
@@ -600,7 +609,7 @@ func TestRunReportsRemoteSignalsAsExitCodes(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			out, err := s.r.Run(t.Context(), tools.Command{Argv: []string{"sh", "-c", tt.script}})
+			out, err := s.r.Run(t.Context(), command("sh", "-c", tt.script))
 
 			require.NoError(t, err)
 			assert.Equal(t, tt.code, out.ExitCode)
@@ -610,7 +619,7 @@ func TestRunReportsRemoteSignalsAsExitCodes(t *testing.T) {
 
 func TestEveryCommandStringEndsWithTheExitSuffix(t *testing.T) {
 	s := open(t, defaultRemote)
-	_, err := s.r.Run(t.Context(), tools.Command{Argv: []string{"wp", "x"}})
+	_, err := s.r.Run(t.Context(), command("wp", "x"))
 	require.NoError(t, err)
 
 	for _, call := range s.calls(t)[1:] {
@@ -732,7 +741,7 @@ esac`)
 			s.r.goos = "windows"
 			require.NoError(t, s.r.Open(t.Context()))
 
-			out, err := s.r.Run(t.Context(), tools.Command{Argv: []string{"die"}})
+			out, err := s.r.Run(t.Context(), command("die"))
 
 			if tt.lost {
 				assert.Equal(t, domain.KindConnectionLost, domain.KindOf(err))

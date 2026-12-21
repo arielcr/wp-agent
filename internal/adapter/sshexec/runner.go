@@ -17,8 +17,6 @@ import (
 )
 
 const (
-	defaultTimeout   = 30 * time.Second
-	defaultMaxOutput = 8 << 20
 	// graceTime is how much longer the local side waits than the remote
 	// "timeout" utility, so the remote one stops the command first.
 	graceTime = 5 * time.Second
@@ -131,12 +129,6 @@ func (r *Runner) Run(ctx context.Context, c tools.Command) (tools.Output, error)
 	if !r.opened {
 		return tools.Output{}, &domain.ToolError{Kind: domain.KindFailed, Message: "The SSH connection is not open: Open must succeed before Run."}
 	}
-	if c.Timeout == 0 {
-		c.Timeout = defaultTimeout
-	}
-	if c.MaxOutput == 0 {
-		c.MaxOutput = defaultMaxOutput
-	}
 	argv := c.Argv
 	if r.hasTimeout && len(argv) > 0 {
 		argv = process.WithTimeout(argv, c.Timeout)
@@ -169,19 +161,6 @@ func (r *Runner) validate() error {
 		}
 	}
 	return nil
-}
-
-// allASCII reports whether s has only ASCII letters, digits and the extra
-// characters.
-func allASCII(s, extra string) bool {
-	for i := range len(s) {
-		c := s[i]
-		ok := c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || strings.IndexByte(extra, c) >= 0
-		if !ok {
-			return false
-		}
-	}
-	return true
 }
 
 func (r *Runner) multiplexed() bool { return r.goos != "windows" }
@@ -285,7 +264,7 @@ func (r *Runner) startMaster(ctx context.Context) error {
 // ControlPath: it expands % and splits on spaces.
 func makeSocketDir() (string, error) {
 	base := os.TempDir()
-	if len(base) > maxSocketDir-len("/w-1234567890") || !allASCII(base, "/._+-") {
+	if len(base) > maxSocketDir-len("/w-1234567890") || !domain.OnlyASCII(base, "/._+-") {
 		base = "/tmp"
 	}
 	// MkdirTemp creates the directory with mode 0700.

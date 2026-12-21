@@ -14,16 +14,16 @@ func ValidSSHHost(s string) bool {
 	user, host := "", s
 	if i := strings.LastIndexByte(s, '@'); i >= 0 {
 		user, host = s[:i], s[i+1:]
-		if user == "" || user[0] == '-' || !onlyASCII(user, "._-+@") {
+		if user == "" || user[0] == '-' || !OnlyASCII(user, "._-+@") {
 			return false
 		}
 	}
-	return host != "" && host[0] != '-' && onlyASCII(host, "._-:")
+	return host != "" && host[0] != '-' && OnlyASCII(host, "._-:")
 }
 
-// onlyASCII reports whether s has only ASCII letters, digits and the extra
+// OnlyASCII reports whether s has only ASCII letters, digits and the extra
 // characters.
-func onlyASCII(s, extra string) bool {
+func OnlyASCII(s, extra string) bool {
 	for i := range len(s) {
 		c := s[i]
 		ok := c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || strings.IndexByte(extra, c) >= 0

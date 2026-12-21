@@ -21,9 +21,10 @@ import (
 // Command is one program to run on the site's host.
 type Command struct {
 	Argv []string
-	// Timeout bounds the command. Zero means 30 seconds.
+	// Timeout bounds the command. A tool leaves it zero for 30 seconds.
 	Timeout time.Duration
-	// MaxOutput caps stdout and stderr, each, in bytes. Zero means 8 MB.
+	// MaxOutput caps stdout and stderr, each, in bytes. A tool leaves it zero
+	// for 8 MB.
 	MaxOutput int64
 }
 
@@ -36,6 +37,9 @@ type Output struct {
 // Runner runs a command on the site's host. A non-zero exit code is not an
 // error: it comes back in Output. Errors are for failures to run at all, such
 // as a lost connection or a context that ended.
+//
+// The Set fills in the limits of a command before a Runner gets it, so Timeout
+// and MaxOutput are never zero there.
 type Runner interface {
 	Run(ctx context.Context, c Command) (Output, error)
 }
@@ -88,11 +92,13 @@ type Set struct {
 // New returns the tools for a site.
 func New(env Env) *Set { return &Set{env: env} }
 
-// Baseline returns the tools the audit always runs first.
-//
-// Later tools go before http_check, in the order of the design's table.
+// Baseline returns the tools the audit always runs first, in the order of the
+// design's table.
 func (s *Set) Baseline() []agent.Tool {
-	return []agent.Tool{s.siteInfo(), s.coreUpdates(), s.listPlugins(), s.listThemes(), s.dbOverview(), s.listCronEvents(), s.readErrorLog(), s.httpCheck()}
+	return []agent.Tool{
+		s.siteInfo(), s.coreUpdates(), s.listPlugins(), s.listThemes(),
+		s.dbOverview(), s.listCronEvents(), s.readErrorLog(), s.httpCheck(),
+	}
 }
 
 // provides maps the name of each baseline tool to the kinds of facts it gathers.
