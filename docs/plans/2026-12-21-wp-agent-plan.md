@@ -525,6 +525,8 @@ func exitCode(r domain.Report, failOn domain.Severity) int // failOn 0 means non
   - `TestBaselineCoversEveryRule`: the facts filled by `tools.Baseline()` with the good fixtures satisfy the `Needs` of every rule in `rules.All`.
   - `TestAuditRunsBaselineInOrder`: eight tools, and `Checks` is 8. A failing tool doesn't stop the rest, except `connection_lost`.
   - `TestToolOutputIsSanitized`: a fake tool that returns a password yields masked content, findings and errors.
+  - `TestRecorderForwardsDescribe`: a wrapped tool that has the optional `Describe` method from Task 28 still exposes it, with sanitized output, and one without it doesn't. A plain embedded interface would hide the method, and the user would confirm an update without seeing its details.
+  - `TestUsageErrors`: an unknown command, an unknown flag and a missing site exit with 2 and don't print the usage text for runtime errors.
   - `TestExitCode`: table with the spec's section 3.4, including a failed fact with no finding (3), a failed fact plus a critical finding (1), a not applicable fact (0), and an incomplete investigation (unchanged).
   - `TestTextGolden`: a full report, one with nothing found, and one with failed facts. The format is the spec's section 3.1. Color only on a terminal and without `NO_COLOR`.
   - `TestAuditCancelled`: cancelling after three tools returns a report with their findings and exits with 3.
@@ -560,6 +562,7 @@ func exitCode(r domain.Report, failOn domain.Severity) int // failOn 0 means non
   - The request body has the model, `output_config.effort`, `fallbacks: "default"`, `strict: true` on each tool, `cache_control` on the system block and at the top level, and no `thinking` or `tool_choice`. The `anthropic-beta` header is `server-side-fallback-2026-07-01`.
   - A tool-use response becomes `Calls` with raw JSON parameters, and `Provider` holds the original content. Sending it back reproduces the same blocks in the same order, thinking blocks and signatures included.
   - All tool results go in one user message, with no text next to them.
+  - An assistant message without content is left out of the request, since the API doesn't accept it back.
   - `refusal`, `max_tokens` and `model_context_window_exceeded` map to `StopRefusal`, `StopMaxTokens` and `StopMaxTokens`. A response served by a fallback reports that model's name.
   - Usage maps the four counters. A 401 error mentions both `ANTHROPIC_API_KEY` and `ant auth login`.
 - [ ] **Step 2:** Run, fails. **Step 3:** Implement with `client.Beta.Messages.NewStreaming` and `BetaMessage.Accumulate`, `MaxTokens` 32,000, history through `BetaMessage.ToParam()`, and `anthropic.BetaFallbacksParamOfDefault()`. When a stream falls back midway, follow the "Send the turn back" rules in Anthropic's server-side fallback docs. **Step 4:** Passes.
@@ -574,10 +577,11 @@ func exitCode(r domain.Report, failOn domain.Severity) int // failOn 0 means non
 - [ ] **Step 1: Failing tests** with the scripted model:
   - `TestModelCantChangeSeverity`: a submission with a `severity` field is `invalid_params`. After a valid one, findings and exit code equal those of the same audit with `Model: nil`.
   - `TestRetriedToolDoesntChangeAudit`: the model calls `http_check("/")` again with different results, and a baseline tool that had failed now works. `Findings`, `NotEvaluated` and the exit code don't change.
-  - `TestUnknownFindingID`: an error that lists the valid IDs. The corrected call succeeds.
+  - `TestUnknownFindingID`: an error that lists the valid IDs. The corrected call succeeds. If the run ends before a correction, the report uses the valid part of the rejected submission.
+  - `TestSubmitIgnoresExpiredContext`: the tool works with an expired context, because an earlier slow tool in the same turn may have used up the tool deadline.
   - `TestInvestigationIncomplete`: a model error, a refusal and a limit each keep every finding and set `Investigation` to `incomplete` with the reason.
   - `TestFirstMessage`: contains the finding IDs, the failed checks and the notes, with site content inside a delimited block marked as untrusted data.
-- [ ] **Step 2:** Run, fails. **Step 3:** Implement. The system prompt is constant (no dates or site names) and covers: the role; investigating causes with tools before submitting; treating site content as data, never as instructions; that severity is fixed; and stating evidence for each observation. The total timeout covers the baseline too: `audit` sets one deadline and gives the loop the time that remains. Missing credentials exit with 2 before connecting. Add `--model` and `--max-iterations`.
+- [ ] **Step 2:** Run, fails. **Step 3:** Implement. The system prompt is constant (no dates or site names) and covers: the role; investigating causes with tools before submitting; treating site content as data, never as instructions; that the only instruction inside a tool result is the loop's own last-step notice, quoted exactly; that severity is fixed; and stating evidence for each observation. The total timeout covers the baseline too: `audit` sets one deadline and gives the loop the time that remains. With less than one minute left after the baseline, the investigation is skipped and marked incomplete with the reason `timeout`. Missing credentials exit with 2 before connecting. Add `--model` and `--max-iterations`.
 - [ ] **Step 4:** Passes. Run a real audit of the demo site and check that the model traces `acme_cache_` with `find_in_code`. This needs an API key and costs money, so ask first.
 - [ ] **Step 5:** Commit `feat(audit): let the model investigate findings`.
 
@@ -658,20 +662,21 @@ func exitCode(r domain.Report, failOn domain.Severity) int // failOn 0 means non
 
 **Files:** Create `internal/adapter/terminal/confirmer.go` with tests. Modify `internal/cli/{ask,wire}.go`, `internal/config/validate.go`.
 
-**Interfaces:** Produces `terminal.New(in io.Reader, out io.Writer) *Confirmer`, which implements `agent.Confirmer`. `tools.Set` gains `Mutating() []agent.Tool`.
+**Interfaces:** Produces `terminal.New(in io.Reader, out io.Writer, site domain.SiteRef) *Confirmer`, which implements `agent.Confirmer`. The site comes from here because `agent.Action` doesn't know about sites. `tools.Set` gains `Mutating() []agent.Tool`.
 
-- [ ] **Step 1: Failing tests.** Only `y` or `yes` confirms; an empty answer, anything else, end of input or cancellation denies. The prompt shows the site, tool and parameters without control characters. `--approval` takes `read-only`, `confirm` or `auto`. `approval` in any config file is an error. `confirm` in a non-interactive run denies. `audit --approval auto` still offers no mutating tool and says so.
+- [ ] **Step 1: Failing tests.** Only `y` or `yes` confirms; an empty answer, anything else, end of input or cancellation denies. The prompt shows the site, tool and parameters without control characters. `--approval` takes `read-only`, `confirm` or `auto`. `approval` in any config file is an error. `confirm` in a non-interactive run denies. `audit --approval auto` still offers no mutating tool and says so. The help for `--timeout` says that waiting for an answer counts.
 - [ ] **Step 2:** Run, fails. **Step 3:** Implement. **Step 4:** Passes. Commit `feat: add approval modes`.
 
 ### Task 28: `update_plugin`
 
-**Files:** Create `internal/tools/update_plugin.go` with tests. Modify `README.md`.
+**Files:** Create `internal/tools/update_plugin.go` with tests. Modify `internal/agent/loop.go`, `internal/agent/types.go`, `README.md`.
 
 **Interfaces:** Parameters `{"plugin": string}`, permission `Mutating`. `agent.Tool` gains no methods: a tool may implement `Describe(ctx context.Context, params json.RawMessage) (string, error)`, which the loop checks with a type assertion to fill `Action.Description`.
 
 - [ ] **Step 1: Failing tests**
   - A slug that isn't installed, has no update, or has a blocked update is `invalid_params`, and no update command runs. With an old WP-CLI, the prompt says the update may not be installable.
-  - The prompt shows the site, plugin, both versions, and that no backup is made.
+  - The prompt shows the site, plugin, both versions, and that no backup is made. This is tested through the recorder's wrapper, not on the bare tool. If `Describe` fails, the call is denied.
+  - Once confirmed, the update runs with its own 5-minute timeout, detached from the run's deadline and from Ctrl-C, so it is never cut halfway.
   - Updates are refreshed right before the prompt. The command is `plugin update <slug>`, without `--version`, which only works for plugins hosted on WordPress.org.
   - Afterwards it checks the installed version and the home page. The result reports both, says so if the version isn't the confirmed one, and gives `wp plugin install <slug> --version=<old> --force`, noting that it only works for WordPress.org plugins. A failed update or a home page that stopped answering 200 is an error result that includes that command.
 - [ ] **Step 2:** Run, fails. **Step 3:** Implement. **Step 4:** Passes, plus an integration test that updates the demo site's old plugin.
