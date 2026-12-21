@@ -28,8 +28,10 @@ const (
 // MissingFact records that a kind of fact could not be gathered.
 type MissingFact struct {
 	Kind FactKind `json:"kind"`
-	// Failed is true when gathering was attempted and failed, and false when
-	// it was never attempted.
+	// Failed is true when the data exists but could not be read, which counts
+	// towards exit code 3. It is false when there is nothing to judge: no
+	// error log exists, a flag turned the check off, or no tool tried to
+	// gather it.
 	Failed bool   `json:"failed"`
 	Reason string `json:"reason"`
 }
@@ -97,7 +99,8 @@ func (f Facts) Has(k FactKind) bool {
 // Notices are appended without duplicates.
 //
 // The fact pointers are shared with other, not copied, because gathered facts
-// are immutable. The Missing and Notices entries are copied.
+// are immutable. The Missing and Notices entries are copied, and a copy of f
+// taken before the call is never changed by it.
 func (f *Facts) Merge(other Facts) {
 	fillOnce(&f.Site, other.Site)
 	fillOnce(&f.CoreUpdates, other.CoreUpdates)
@@ -112,14 +115,18 @@ func (f *Facts) Merge(other Facts) {
 	fillOnce(&f.HomeResponse, other.HomeResponse)
 	fillOnce(&f.HomePage, other.HomePage)
 
-	f.Missing = slices.DeleteFunc(f.Missing, func(m MissingFact) bool { return f.Has(m.Kind) })
-	for _, m := range other.Missing {
-		known := slices.ContainsFunc(f.Missing, func(have MissingFact) bool { return have.Kind == m.Kind })
+	// New slices, so a copy of f taken earlier never sees these changes.
+	missing := make([]MissingFact, 0, len(f.Missing)+len(other.Missing))
+	for _, m := range slices.Concat(f.Missing, other.Missing) {
+		known := slices.ContainsFunc(missing, func(have MissingFact) bool { return have.Kind == m.Kind })
 		if !f.Has(m.Kind) && !known {
-			f.Missing = append(f.Missing, m)
+			missing = append(missing, m)
 		}
 	}
+	f.Missing = missing
 
+	// Clip so that appending never writes into an array an earlier copy shares.
+	f.Notices = slices.Clip(f.Notices)
 	for _, n := range other.Notices {
 		if !slices.Contains(f.Notices, n) {
 			f.Notices = append(f.Notices, n)
@@ -177,7 +184,8 @@ type PluginFacts struct {
 
 // ThemeFacts lists installed themes.
 type ThemeFacts struct {
-	Items        []Extension
+	Items []Extension
+	// MayBeBlocked is true when WP-CLI is too old to tell if updates are blocked.
 	MayBeBlocked bool
 }
 

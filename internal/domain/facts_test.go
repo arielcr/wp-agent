@@ -72,3 +72,24 @@ func TestFactsHasEveryKind(t *testing.T) {
 	}
 	assert.False(t, f.Has(domain.FactKind("bogus")))
 }
+
+func TestFactsMergeKeepsEarlierCopiesIntact(t *testing.T) {
+	var f domain.Facts
+	f.Merge(domain.Facts{
+		Missing: []domain.MissingFact{{Kind: domain.FactCron, Reason: "a"}, {Kind: domain.FactTables, Reason: "b"}},
+		Notices: []string{"n1"},
+	})
+	// Spare capacity is where a shared backing array would leak.
+	f.Notices = append(make([]string, 0, 8), f.Notices...)
+	frozen := f
+	other := f
+
+	f.Merge(domain.Facts{Cron: &domain.CronFacts{}, Notices: []string{"n2"}})
+	other.Merge(domain.Facts{Notices: []string{"n3"}})
+
+	assert.Equal(t, []domain.MissingFact{{Kind: domain.FactCron, Reason: "a"}, {Kind: domain.FactTables, Reason: "b"}}, frozen.Missing)
+	assert.Equal(t, []string{"n1"}, frozen.Notices)
+	assert.Equal(t, []domain.MissingFact{{Kind: domain.FactTables, Reason: "b"}}, f.Missing)
+	assert.Equal(t, []string{"n1", "n2"}, f.Notices)
+	assert.Equal(t, []string{"n1", "n3"}, other.Notices, "a sibling copy must not see n2")
+}
