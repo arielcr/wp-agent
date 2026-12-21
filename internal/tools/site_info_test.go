@@ -208,7 +208,8 @@ func TestSiteInfoRunsInStrictMode(t *testing.T) {
 func TestNoParameterToolsRejectParameters(t *testing.T) {
 	s := testSet(t, newFakeRunner(t))
 	for _, tool := range s.Baseline() {
-		if tool.Name() == "http_check" {
+		// These two take parameters of their own.
+		if tool.Name() == "http_check" || tool.Name() == "read_error_log" {
 			continue
 		}
 		t.Run(tool.Name(), func(t *testing.T) {

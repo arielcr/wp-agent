@@ -162,3 +162,70 @@ func TestSiteFatalErrorCarriesThePHPMessage(t *testing.T) {
 	other := &domain.ToolError{Kind: domain.KindFailed, Message: "x"}
 	assert.False(t, errors.As(other, &fatal))
 }
+
+func TestProgramName(t *testing.T) {
+	tests := []struct {
+		argv []string
+		want string
+	}{
+		{[]string{"wc", "-c", "/x"}, "wc"},
+		{[]string{"/usr/bin/tail", "-c", "5"}, "tail"},
+		{[]string{"env", "LC_ALL=C", "wc", "-c", "/x"}, "wc"},
+		{[]string{"/usr/bin/env", "A=1", "B=2", "tail"}, "tail"},
+		{[]string{"env"}, ""},
+		{nil, ""},
+	}
+	for _, tt := range tests {
+		assert.Equal(t, tt.want, programName(tt.argv), "%q", tt.argv)
+	}
+}
+
+func TestRunProgramNamesTheProgram(t *testing.T) {
+	argv := []string{"env", "LC_ALL=C", "wc", "-c", "/srv/x"}
+	tests := []struct {
+		name     string
+		out      Output
+		wantKind domain.ErrorKind
+		wantMsg  string
+	}{
+		{name: "timeout", out: Output{ExitCode: 124}, wantKind: domain.KindTimeout, wantMsg: "The wc command did not finish"},
+		{name: "killed", out: Output{ExitCode: 137}, wantKind: domain.KindKilledByHost, wantMsg: "The host killed the wc command"},
+		{name: "not found", out: Output{ExitCode: 127}, wantKind: domain.KindFailed, wantMsg: "The wc command was not found"},
+		{name: "abrupt end", out: Output{ExitCode: 255}, wantKind: domain.KindKilledByHost, wantMsg: "The wc command ended abruptly"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := testSet(t, newFakeRunner(t).Answer(argv, tt.out))
+			_, err := s.runProgram(context.Background(), Command{Argv: argv})
+			require.Error(t, err)
+			assert.Equal(t, tt.wantKind, domain.KindOf(err))
+			assert.Contains(t, err.Error(), tt.wantMsg)
+			assert.NotContains(t, err.Error(), "wp_path")
+		})
+	}
+}
+
+func TestRunProgramReturnsOrdinaryExits(t *testing.T) {
+	argv := []string{"wc", "-c", "/srv/x"}
+	for _, out := range []Output{
+		{Stdout: "12 /srv/x\n"},
+		{ExitCode: 1, Stderr: "wc: /srv/x: No such file or directory\n"},
+		// A fatal error in the output is WP-CLI's business, not wc's.
+		{ExitCode: 1, Stderr: "PHP Fatal error:  boom"},
+	} {
+		s := testSet(t, newFakeRunner(t).Answer(argv, out))
+		got, err := s.runProgram(context.Background(), Command{Argv: argv})
+		require.NoError(t, err)
+		assert.Equal(t, out, got)
+	}
+}
+
+func TestRunProgramRunnerErrorsPassThrough(t *testing.T) {
+	argv := []string{"wc", "-c", "/srv/x"}
+	lost := &domain.ToolError{Kind: domain.KindConnectionLost, Message: "lost"}
+	for _, e := range []error{lost, context.DeadlineExceeded, context.Canceled} {
+		s := testSet(t, newFakeRunner(t).Fail(argv, e))
+		_, err := s.runProgram(context.Background(), Command{Argv: argv})
+		assert.ErrorIs(t, err, e)
+	}
+}

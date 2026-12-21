@@ -4,19 +4,25 @@ package tools_test
 
 import (
 	"context"
+	"net/url"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/arielcr/wp-agent/internal/adapter/dockerexec"
+	"github.com/arielcr/wp-agent/internal/adapter/httpprobe"
 	"github.com/arielcr/wp-agent/internal/agent"
 	"github.com/arielcr/wp-agent/internal/domain"
 	"github.com/arielcr/wp-agent/internal/tools"
 	"github.com/arielcr/wp-agent/internal/wpcli"
 )
 
-const demoContainer = "wp-agent-demo-cli"
+const (
+	demoContainer = "wp-agent-demo-cli"
+	demoURL       = "http://localhost:8080"
+)
 
 // TestIntegrationBaselineAgainstDemo runs the WP-CLI baseline tools against the
 // demo site and checks the problems the seed script plants. It only reads from
@@ -28,18 +34,24 @@ func TestIntegrationBaselineAgainstDemo(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = r.Close() })
 
-	set := tools.New(tools.Env{Runner: r, WP: wpcli.Builder{Path: "/var/www/html"}})
+	siteURL, err := url.Parse(demoURL)
+	require.NoError(t, err)
+	set := tools.New(tools.Env{
+		Runner: r,
+		Prober: httpprobe.New(siteURL, nil, "wp-agent-integration-test"),
+		WP:     wpcli.Builder{Path: "/var/www/html"},
+	})
 	results := map[string]agent.Result{}
 	for _, tool := range set.Baseline() {
 		switch tool.Name() {
-		case "site_info", "check_core_updates", "list_plugins", "list_themes", "db_overview", "list_cron_events":
+		case "site_info", "check_core_updates", "list_plugins", "list_themes", "db_overview", "list_cron_events", "read_error_log":
 			res, err := tool.Execute(context.Background(), nil)
 			require.NoError(t, err, tool.Name())
 			results[tool.Name()] = res
 			t.Logf("%s: %s\n%s", tool.Name(), res.Summary, res.Content)
 		}
 	}
-	require.Len(t, results, 6)
+	require.Len(t, results, 7)
 
 	site := results["site_info"].Facts.Site
 	require.NotNil(t, site)
@@ -90,6 +102,21 @@ func TestIntegrationBaselineAgainstDemo(t *testing.T) {
 		hooks = append(hooks, e.Hook)
 	}
 	assert.Contains(t, hooks, "woocommerce_cleanup_sessions", "the seeded cron hook")
+
+	errLog := results["read_error_log"].Facts
+	require.NotNil(t, errLog.ErrorLog, "the demo has an error log")
+	assert.Equal(t, "/var/www/html/wp-content/debug.log", errLog.ErrorLog.Path)
+	assert.True(t, errLog.ErrorLog.Public, "the seeded log is served over HTTP")
+	assert.Empty(t, errLog.Notices)
+	var fatal []domain.LogGroup
+	for _, g := range errLog.ErrorLog.Groups {
+		if g.Level == "fatal" {
+			fatal = append(fatal, g)
+		}
+	}
+	require.Len(t, fatal, 1, "one seeded fatal error")
+	assert.WithinDuration(t, time.Now(), fatal[0].LastSeen, 3*24*time.Hour, "the fatal error is from two days ago")
+	assert.Contains(t, fatal[0].Message, "acme_forms_render_field")
 }
 
 func blockedNames(b *domain.UpdateBlockFacts) []string {

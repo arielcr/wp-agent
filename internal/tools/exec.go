@@ -3,6 +3,7 @@ package tools
 import (
 	"context"
 	"fmt"
+	"path"
 	"strings"
 	"time"
 
@@ -17,14 +18,11 @@ const (
 	maxExcerpt = 300
 )
 
-// run executes a command through the Runner and turns a failure into a
-// *domain.ToolError. Errors from the Runner itself, such as a lost connection
-// or an ended context, are returned unchanged.
-//
-// A zero exit code is success, whatever the output says. Otherwise a PHP
-// fatal error in the output wins over the exit code, because WP-CLI catches
-// the error and exits with 1.
-func (s *Set) run(ctx context.Context, c Command) (Output, error) {
+// runRaw runs a command through the Runner, with the default timeout and
+// output limit when the command sets none. Errors from the Runner itself, such
+// as a lost connection or an ended context, are returned unchanged. A non-zero
+// exit code is not an error here.
+func (s *Set) runRaw(ctx context.Context, c Command) (Output, error) {
 	if c.Timeout == 0 {
 		c.Timeout = defaultTimeout
 	}
@@ -35,10 +33,58 @@ func (s *Set) run(ctx context.Context, c Command) (Output, error) {
 	if err != nil {
 		return Output{}, err
 	}
+	return out, nil
+}
+
+// run executes a WP-CLI command and turns a failure into a *domain.ToolError.
+// Errors from the Runner itself are returned unchanged.
+//
+// A zero exit code is success, whatever the output says. Otherwise a PHP
+// fatal error in the output wins over the exit code, because WP-CLI catches
+// the error and exits with 1.
+func (s *Set) run(ctx context.Context, c Command) (Output, error) {
+	out, err := s.runRaw(ctx, c)
+	if err != nil {
+		return Output{}, err
+	}
 	if out.ExitCode == 0 {
 		return out, nil
 	}
 	return Output{}, s.exitError(c, out)
+}
+
+// runProgram executes any other program, such as wc or tail. Only the exit
+// codes that say the program did not get to run normally are errors: a timeout,
+// a kill by the host, a program that is not found. They name the program.
+// Any other exit code, zero or not, comes back in Output, because what it
+// means depends on the program: the caller reads Stderr.
+func (s *Set) runProgram(ctx context.Context, c Command) (Output, error) {
+	out, err := s.runRaw(ctx, c)
+	if err != nil {
+		return Output{}, err
+	}
+	name := programName(c.Argv)
+	notFound := fmt.Sprintf("The %s command was not found on the host.", name)
+	if special := specialExit(c, out, name+" command", notFound); special != nil {
+		return Output{}, special
+	}
+	return out, nil
+}
+
+// programName returns the program a command line runs, looking past env and its
+// NAME=value arguments. It is "" for an empty command line.
+func programName(argv []string) string {
+	rest := argv
+	if len(rest) > 0 && path.Base(rest[0]) == "env" {
+		rest = rest[1:]
+		for len(rest) > 0 && strings.Contains(rest[0], "=") {
+			rest = rest[1:]
+		}
+	}
+	if len(rest) == 0 {
+		return ""
+	}
+	return path.Base(rest[0])
 }
 
 // siteFatalError is the site_fatal error of a command that ended in a PHP
@@ -54,6 +100,30 @@ func (e *siteFatalError) Error() string { return e.err.Error() }
 
 func (e *siteFatalError) Unwrap() error { return e.err }
 
+// specialExit explains the exit codes that mean a command was stopped, or never
+// started, whatever the program: a timeout (124, 143), a kill by the host (137),
+// a program that is not found (127) and a command that ended abruptly (255).
+// label names the command in the messages and notFound is the message for 127.
+// It returns nil for any other exit code.
+func specialExit(c Command, out Output, label, notFound string) *domain.ToolError {
+	fail := func(kind domain.ErrorKind, format string, args ...any) *domain.ToolError {
+		return &domain.ToolError{Kind: kind, Message: fmt.Sprintf(format, args...)}
+	}
+	switch out.ExitCode {
+	case 124, 143:
+		return fail(domain.KindTimeout, "The %s did not finish within %s and was stopped.", label, c.Timeout)
+	case 137:
+		return fail(domain.KindKilledByHost,
+			"The host killed the %s, probably because of hosting limits such as memory or process limits.", label)
+	case 127:
+		return fail(domain.KindFailed, "%s", notFound)
+	case 255:
+		return fail(domain.KindKilledByHost,
+			"The %s ended abruptly, which is usually the host killing it because of hosting limits.", label)
+	}
+	return nil
+}
+
 // exitError explains a non-zero exit code. Its messages tell the user what to
 // do next. They are not sanitized: a wrapper does that.
 func (s *Set) exitError(c Command, out Output) error {
@@ -68,18 +138,9 @@ func (s *Set) exitError(c Command, out Output) error {
 			PHP: msg,
 		}
 	}
-	switch out.ExitCode {
-	case 124, 143:
-		return fail(domain.KindTimeout, "The command did not finish within %s and was stopped.", c.Timeout)
-	case 137:
-		return fail(domain.KindKilledByHost,
-			"The host killed the command, probably because of hosting limits such as memory or process limits.")
-	case 127:
-		return fail(domain.KindFailed,
-			"The wp command was not found on the host. Set wp_path in the site's configuration to the absolute path of WP-CLI.")
-	case 255:
-		return fail(domain.KindKilledByHost,
-			"The command ended abruptly, which is usually the host killing it because of hosting limits.")
+	const wpNotFound = "The wp command was not found on the host. Set wp_path in the site's configuration to the absolute path of WP-CLI."
+	if special := specialExit(c, out, "command", wpNotFound); special != nil {
+		return special
 	}
 	stderr := out.Stderr
 	switch {

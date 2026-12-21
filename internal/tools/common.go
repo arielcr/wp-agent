@@ -1,14 +1,21 @@
 package tools
 
-import "fmt"
+import (
+	"fmt"
+	"strings"
+)
 
 // strictReason is the reason a check gives when --strict-read-only turns it off.
 const strictReason = "turned off by --strict-read-only"
 
-// count returns "1 plugin" or "3 plugins".
+// count returns "1 plugin" or "3 plugins". A noun that ends in a consonant and
+// "y" takes "ies": "2 entries".
 func count(n int, noun string) string {
-	if n == 1 {
+	switch {
+	case n == 1:
 		return fmt.Sprintf("1 %s", noun)
+	case strings.HasSuffix(noun, "y") && !strings.ContainsAny(noun[len(noun)-2:len(noun)-1], "aeiou"):
+		return fmt.Sprintf("%d %sies", n, strings.TrimSuffix(noun, "y"))
 	}
 	return fmt.Sprintf("%d %ss", n, noun)
 }

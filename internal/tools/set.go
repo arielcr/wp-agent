@@ -92,7 +92,7 @@ func New(env Env) *Set { return &Set{env: env} }
 //
 // Later tools go before http_check, in the order of the design's table.
 func (s *Set) Baseline() []agent.Tool {
-	return []agent.Tool{s.siteInfo(), s.coreUpdates(), s.listPlugins(), s.listThemes(), s.dbOverview(), s.listCronEvents(), s.httpCheck()}
+	return []agent.Tool{s.siteInfo(), s.coreUpdates(), s.listPlugins(), s.listThemes(), s.dbOverview(), s.listCronEvents(), s.readErrorLog(), s.httpCheck()}
 }
 
 // provides maps the name of each baseline tool to the kinds of facts it gathers.
@@ -103,6 +103,7 @@ var provides = map[string][]domain.FactKind{
 	"list_themes":        {domain.FactThemes, domain.FactThemeBlocks},
 	"db_overview":        {domain.FactTables, domain.FactOptions},
 	"list_cron_events":   {domain.FactCron},
+	"read_error_log":     {domain.FactErrorLog},
 	"http_check":         {domain.FactHomeResponse, domain.FactHomePage},
 }
 
