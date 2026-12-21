@@ -50,7 +50,8 @@ func (s *Set) exitError(c Command, out Output) *domain.ToolError {
 
 	if msg, ok := wpcli.FatalError(out.Stdout + "\n" + out.Stderr); ok {
 		return fail(domain.KindSiteFatal,
-			"The site hit a PHP fatal error: %s. Plugin or theme code may be broken.", excerpt(msg))
+			"The site hit a PHP fatal error: %s. Plugin or theme code may be broken.",
+			excerpt(strings.TrimSuffix(msg, ".")))
 	}
 	switch out.ExitCode {
 	case 124, 143:

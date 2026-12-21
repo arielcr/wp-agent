@@ -39,6 +39,18 @@ func TestFatalError(t *testing.T) {
 			want:   "There has been a critical error on this website.",
 			wantOK: true,
 		},
+		{
+			name:   "marker without text uses the next line",
+			in:     "PHP Fatal error:\n\n  Uncaught Error: boom in /x.php:4\nStack trace:\n",
+			want:   "Uncaught Error: boom in /x.php:4",
+			wantOK: true,
+		},
+		{
+			name:   "marker without any text",
+			in:     "PHP Fatal error:\n",
+			want:   "There has been a critical error on this website.",
+			wantOK: true,
+		},
 		{name: "ordinary error", in: "Error: Something else\n"},
 		{name: "empty", in: ""},
 	}

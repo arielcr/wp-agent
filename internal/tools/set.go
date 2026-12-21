@@ -79,8 +79,8 @@ type Env struct {
 type Set struct {
 	env Env
 
-	info   *CLIInfo
-	consts *Constants
+	info   *cliInfoData
+	consts *wpConstants
 }
 
 // New returns the tools for a site.
@@ -106,25 +106,25 @@ func Provides(tool string) []domain.FactKind { return slices.Clone(provides[tool
 // Investigation returns the tools the model uses to dig deeper.
 func (s *Set) Investigation() []agent.Tool { return nil }
 
-// CLIInfo is the part of "wp cli info" the audit uses.
-type CLIInfo struct {
+// cliInfoData is the part of "wp cli info" the audit uses.
+type cliInfoData struct {
 	WPCLIVersion string `json:"wp_cli_version"`
 	PHPVersion   string `json:"php_version"`
 	PHPBinary    string `json:"php_binary_path"`
 }
 
 // cliInfo returns the output of "wp cli info". The first success is kept.
-func (s *Set) cliInfo(ctx context.Context) (CLIInfo, error) {
+func (s *Set) cliInfo(ctx context.Context) (cliInfoData, error) {
 	if s.info != nil {
 		return *s.info, nil
 	}
 	out, err := s.run(ctx, Command{Argv: s.env.WP.Args(false, "cli", "info")})
 	if err != nil {
-		return CLIInfo{}, err
+		return cliInfoData{}, err
 	}
-	info, err := wpcli.Decode[CLIInfo](out.Stdout)
+	info, err := wpcli.Decode[cliInfoData](out.Stdout)
 	if err != nil {
-		return CLIInfo{}, err
+		return cliInfoData{}, err
 	}
 	s.info = &info
 	return info, nil
@@ -136,24 +136,24 @@ var configNames = []string{"WP_DEBUG", "WP_DEBUG_LOG", "WP_DEBUG_DISPLAY", "WP_C
 
 type configEntry struct {
 	Name  string      `json:"name"`
-	Value ConfigValue `json:"value"`
+	Value configValue `json:"value"`
 }
 
-// ConfigValue is a constant from wp-config.php. WP-CLI prints it as a JSON
+// configValue is a constant from wp-config.php. WP-CLI prints it as a JSON
 // boolean, number or string.
-type ConfigValue struct {
+type configValue struct {
 	raw json.RawMessage
 }
 
 // UnmarshalJSON keeps the raw value.
-func (v *ConfigValue) UnmarshalJSON(b []byte) error {
+func (v *configValue) UnmarshalJSON(b []byte) error {
 	v.raw = append(v.raw[:0], b...)
 	return nil
 }
 
 // IsTrue reports whether PHP would treat the constant as enabled: true, 1 or
 // a string that is "1" or "true".
-func (v ConfigValue) IsTrue() bool {
+func (v configValue) IsTrue() bool {
 	var b bool
 	if json.Unmarshal(v.raw, &b) == nil {
 		return b
@@ -170,7 +170,7 @@ func (v ConfigValue) IsTrue() bool {
 }
 
 // String returns the value as text. Booleans and numbers use their JSON form.
-func (v ConfigValue) String() string {
+func (v configValue) String() string {
 	var s string
 	if json.Unmarshal(v.raw, &s) == nil {
 		return s
@@ -181,13 +181,13 @@ func (v ConfigValue) String() string {
 	return string(v.raw)
 }
 
-// Constants are the wp-config.php constants the audit reads.
-type Constants struct {
-	values map[string]ConfigValue
+// wpConstants are the wp-config.php constants the audit reads.
+type wpConstants struct {
+	values map[string]configValue
 }
 
-func newConstants(entries []configEntry) Constants {
-	c := Constants{values: make(map[string]ConfigValue, len(entries))}
+func newWPConstants(entries []configEntry) wpConstants {
+	c := wpConstants{values: make(map[string]configValue, len(entries))}
 	for _, e := range entries {
 		c.values[e.Name] = e.Value
 	}
@@ -195,36 +195,36 @@ func newConstants(entries []configEntry) Constants {
 }
 
 // Get returns a constant. One that is not defined reads as false and "".
-func (c Constants) Get(name string) ConfigValue { return c.values[name] }
+func (c wpConstants) Get(name string) configValue { return c.values[name] }
 
 // Has reports whether wp-config.php defines the constant.
-func (c Constants) Has(name string) bool {
+func (c wpConstants) Has(name string) bool {
 	_, ok := c.values[name]
 	return ok
 }
 
 // constants reads the fixed list of constants. The first success is kept.
-func (s *Set) constants(ctx context.Context) (Constants, error) {
+func (s *Set) constants(ctx context.Context) (wpConstants, error) {
 	if s.consts != nil {
 		return *s.consts, nil
 	}
 	sub := append([]string{"config", "list"}, configNames...)
 	out, err := s.run(ctx, Command{Argv: s.env.WP.Args(false, append(sub, "--strict")...)})
 	if err != nil {
-		return Constants{}, err
+		return wpConstants{}, err
 	}
 	entries, err := wpcli.Decode[[]configEntry](out.Stdout)
 	if err != nil {
-		return Constants{}, err
+		return wpConstants{}, err
 	}
-	c := newConstants(entries)
+	c := newWPConstants(entries)
 	s.consts = &c
 	return c, nil
 }
 
-// ContentDir returns the content directory: WP_CONTENT_DIR when defined,
+// contentDir returns the content directory: WP_CONTENT_DIR when defined,
 // otherwise wp-content inside the WordPress directory.
-func (s *Set) ContentDir(ctx context.Context) (string, error) {
+func (s *Set) contentDir(ctx context.Context) (string, error) {
 	c, err := s.constants(ctx)
 	if err != nil {
 		return "", err

@@ -14,9 +14,10 @@ const (
 	FactSite         FactKind = "site"
 	FactCoreUpdates  FactKind = "core_updates"
 	FactPlugins      FactKind = "plugins"
-	FactUpdateBlocks FactKind = "update_blocks"
+	FactPluginBlocks FactKind = "plugin_blocks"
 	FactCodeLoad     FactKind = "code_load"
 	FactThemes       FactKind = "themes"
+	FactThemeBlocks  FactKind = "theme_blocks"
 	FactTables       FactKind = "tables"
 	FactOptions      FactKind = "options"
 	FactCron         FactKind = "cron"
@@ -45,9 +46,10 @@ type Facts struct {
 	Site         *SiteFacts
 	CoreUpdates  *CoreUpdateFacts
 	Plugins      *PluginFacts
-	UpdateBlocks *UpdateBlockFacts
+	PluginBlocks *UpdateBlockFacts
 	CodeLoad     *CodeLoadFacts
 	Themes       *ThemeFacts
+	ThemeBlocks  *UpdateBlockFacts
 	Tables       *TableFacts
 	Options      *OptionFacts
 	Cron         *CronFacts
@@ -70,12 +72,14 @@ func (f Facts) Has(k FactKind) bool {
 		return f.CoreUpdates != nil
 	case FactPlugins:
 		return f.Plugins != nil
-	case FactUpdateBlocks:
-		return f.UpdateBlocks != nil
+	case FactPluginBlocks:
+		return f.PluginBlocks != nil
 	case FactCodeLoad:
 		return f.CodeLoad != nil
 	case FactThemes:
 		return f.Themes != nil
+	case FactThemeBlocks:
+		return f.ThemeBlocks != nil
 	case FactTables:
 		return f.Tables != nil
 	case FactOptions:
@@ -105,9 +109,10 @@ func (f *Facts) Merge(other Facts) {
 	fillOnce(&f.Site, other.Site, (*SiteFacts).clone)
 	fillOnce(&f.CoreUpdates, other.CoreUpdates, (*CoreUpdateFacts).clone)
 	fillOnce(&f.Plugins, other.Plugins, (*PluginFacts).clone)
-	fillOnce(&f.UpdateBlocks, other.UpdateBlocks, (*UpdateBlockFacts).clone)
+	fillOnce(&f.PluginBlocks, other.PluginBlocks, (*UpdateBlockFacts).clone)
 	fillOnce(&f.CodeLoad, other.CodeLoad, (*CodeLoadFacts).clone)
 	fillOnce(&f.Themes, other.Themes, (*ThemeFacts).clone)
+	fillOnce(&f.ThemeBlocks, other.ThemeBlocks, (*UpdateBlockFacts).clone)
 	fillOnce(&f.Tables, other.Tables, (*TableFacts).clone)
 	fillOnce(&f.Options, other.Options, (*OptionFacts).clone)
 	fillOnce(&f.Cron, other.Cron, (*CronFacts).clone)
@@ -221,7 +226,8 @@ type UpdateBlock struct {
 	RequiresWP  string
 }
 
-// UpdateBlockFacts lists blocked updates.
+// UpdateBlockFacts lists blocked updates. Plugins and themes each have their
+// own, because a fact is written once and two tools find blocked updates.
 type UpdateBlockFacts struct {
 	Items []UpdateBlock
 }

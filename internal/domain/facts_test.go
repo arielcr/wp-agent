@@ -62,13 +62,14 @@ func TestFactsHasEveryKind(t *testing.T) {
 	var f domain.Facts
 	f.Merge(domain.Facts{
 		Site: &domain.SiteFacts{}, CoreUpdates: &domain.CoreUpdateFacts{}, Plugins: &domain.PluginFacts{},
-		UpdateBlocks: &domain.UpdateBlockFacts{}, CodeLoad: &domain.CodeLoadFacts{}, Themes: &domain.ThemeFacts{},
-		Tables: &domain.TableFacts{}, Options: &domain.OptionFacts{}, Cron: &domain.CronFacts{},
+		PluginBlocks: &domain.UpdateBlockFacts{}, CodeLoad: &domain.CodeLoadFacts{}, Themes: &domain.ThemeFacts{},
+		ThemeBlocks: &domain.UpdateBlockFacts{},
+		Tables:      &domain.TableFacts{}, Options: &domain.OptionFacts{}, Cron: &domain.CronFacts{},
 		ErrorLog: &domain.ErrorLogFacts{}, HomeResponse: &domain.HomeResponseFacts{}, HomePage: &domain.HomePageFacts{},
 	})
 	for _, k := range []domain.FactKind{
-		domain.FactSite, domain.FactCoreUpdates, domain.FactPlugins, domain.FactUpdateBlocks, domain.FactCodeLoad,
-		domain.FactThemes, domain.FactTables, domain.FactOptions, domain.FactCron, domain.FactErrorLog,
+		domain.FactSite, domain.FactCoreUpdates, domain.FactPlugins, domain.FactPluginBlocks, domain.FactCodeLoad,
+		domain.FactThemes, domain.FactThemeBlocks, domain.FactTables, domain.FactOptions, domain.FactCron, domain.FactErrorLog,
 		domain.FactHomeResponse, domain.FactHomePage,
 	} {
 		assert.True(t, f.Has(k), k)
@@ -131,12 +132,20 @@ func TestFactsMergeIsIndependentOfTheSource(t *testing.T) {
 			got: func(f domain.Facts) any { return *f.Plugins },
 		},
 		{
-			name: "update blocks",
+			name: "plugin blocks",
 			build: func() (domain.Facts, func()) {
 				p := &domain.UpdateBlockFacts{Items: []domain.UpdateBlock{{Name: "acme-seo", RequiresPHP: "8.1"}}}
-				return domain.Facts{UpdateBlocks: p}, func() { p.Items[0].RequiresPHP = "0" }
+				return domain.Facts{PluginBlocks: p}, func() { p.Items[0].RequiresPHP = "0" }
 			},
-			got: func(f domain.Facts) any { return *f.UpdateBlocks },
+			got: func(f domain.Facts) any { return *f.PluginBlocks },
+		},
+		{
+			name: "theme blocks",
+			build: func() (domain.Facts, func()) {
+				p := &domain.UpdateBlockFacts{Items: []domain.UpdateBlock{{Name: "acme-theme", RequiresPHP: "8.1"}}}
+				return domain.Facts{ThemeBlocks: p}, func() { p.Items[0].RequiresPHP = "0" }
+			},
+			got: func(f domain.Facts) any { return *f.ThemeBlocks },
 		},
 		{
 			name: "code load",
@@ -236,13 +245,16 @@ func fullFacts() domain.Facts {
 			Items:        []domain.Extension{{Name: "acme-seo", Status: "active", Version: "1", UpdateVersion: "2"}},
 			MayBeBlocked: true,
 		},
-		UpdateBlocks: &domain.UpdateBlockFacts{
+		PluginBlocks: &domain.UpdateBlockFacts{
 			Items: []domain.UpdateBlock{{Kind: "plugin", Name: "acme-seo", RequiresPHP: "8.1", RequiresWP: "6.6"}},
 		},
 		CodeLoad: &domain.CodeLoadFacts{FatalError: "boom"},
 		Themes: &domain.ThemeFacts{
 			Items:        []domain.Extension{{Name: "acme-theme", Status: "active", Version: "1", UpdateVersion: "2"}},
 			MayBeBlocked: true,
+		},
+		ThemeBlocks: &domain.UpdateBlockFacts{
+			Items: []domain.UpdateBlock{{Kind: "theme", Name: "acme-theme", RequiresPHP: "8.1", RequiresWP: "6.6"}},
 		},
 		Tables: &domain.TableFacts{Items: []domain.Table{{Name: "wp_posts", Suffix: "posts", Bytes: 10}}},
 		Options: &domain.OptionFacts{
@@ -266,7 +278,7 @@ func TestFactsMergeSharesNoMemory(t *testing.T) {
 		fields []string
 	}{
 		{"gathered kinds", fullFacts(), []string{
-			"Site", "CoreUpdates", "Plugins", "UpdateBlocks", "CodeLoad", "Themes",
+			"Site", "CoreUpdates", "Plugins", "PluginBlocks", "CodeLoad", "Themes", "ThemeBlocks",
 			"Tables", "Options", "Cron", "ErrorLog", "HomeResponse", "HomePage",
 		}},
 		{"missing and notices", domain.Facts{

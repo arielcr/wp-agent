@@ -16,12 +16,15 @@ const maxQuote = 200
 // PHP can print notices before the JSON, and those lines can start with "["
 // too, as in "[21-Dec-2026 10:00:00 UTC] PHP Warning: ...". Decode tries each
 // line that starts with "[" or "{" and uses the first one where a complete
-// JSON value parses. Text after that value is ignored.
+// JSON value parses into T. Text after that value is ignored. If a value
+// parses as JSON but has the wrong shape for T, Decode goes on to the next
+// candidate, and returns the first such error when none fits.
 func Decode[T any](stdout string) (T, error) {
 	var zero T
 	if strings.TrimSpace(stdout) == "" {
 		return zero, errors.New("wp-cli printed empty output, expected JSON")
 	}
+	var shapeErr error
 	rest := stdout
 	for rest != "" {
 		line, next, _ := strings.Cut(rest, "\n")
@@ -32,13 +35,19 @@ func Decode[T any](stdout string) (T, error) {
 			var raw json.RawMessage
 			if err := json.NewDecoder(strings.NewReader(stdout[start:])).Decode(&raw); err == nil {
 				var v T
-				if err := json.Unmarshal(raw, &v); err != nil {
-					return zero, fmt.Errorf("decode wp-cli JSON: %w", err)
+				err := json.Unmarshal(raw, &v)
+				if err == nil {
+					return v, nil
 				}
-				return v, nil
+				if shapeErr == nil {
+					shapeErr = fmt.Errorf("decode wp-cli JSON: %w", err)
+				}
 			}
 		}
 		rest = next
+	}
+	if shapeErr != nil {
+		return zero, shapeErr
 	}
 	return zero, fmt.Errorf("wp-cli printed no JSON, first line: %q", firstLine(stdout, maxQuote))
 }

@@ -71,9 +71,10 @@ func New(base *url.URL, auth *BasicAuth, userAgent string) *Prober {
 }
 
 // Get requests a path of the site. Redirects to the same host are followed. A
-// redirect to another host is reported in Response.RedirectHost and never
-// followed. A network or TLS failure is a *domain.ToolError. A cancelled
-// context is returned wrapped, not as a ToolError.
+// redirect that leaves the site is not followed: Response.RefusedRedirect says
+// where it goes and Response.RefusedReason why it was refused. A network or
+// TLS failure is a *domain.ToolError. A cancelled context is returned wrapped,
+// not as a ToolError.
 func (p *Prober) Get(ctx context.Context, path string) (tools.Response, error) {
 	u, err := p.resolve(path)
 	if err != nil {

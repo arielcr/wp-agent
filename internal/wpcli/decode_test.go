@@ -68,6 +68,19 @@ func TestDecodeQuotesFirstLineTruncated(t *testing.T) {
 	assert.NotContains(t, err.Error(), long[:201])
 }
 
+func TestDecodeSkipsValuesOfTheWrongShape(t *testing.T) {
+	got, err := wpcli.Decode[[]item]("[1] something\n[{\"name\":\"a\"}]")
+	require.NoError(t, err)
+	assert.Equal(t, []item{{"a"}}, got)
+}
+
+func TestDecodeReturnsTheFirstShapeErrorWhenNothingFits(t *testing.T) {
+	_, err := wpcli.Decode[[]item]("[1] something\n[2]")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "decode wp-cli JSON")
+	assert.Contains(t, err.Error(), "number")
+}
+
 func TestDecodeWrongType(t *testing.T) {
 	_, err := wpcli.Decode[[]item](`{"name":"a"}`)
 	require.Error(t, err)

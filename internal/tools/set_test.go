@@ -87,7 +87,7 @@ func TestConfigValue(t *testing.T) {
 		{"name":"H","value":"true"},
 		{"name":"I","value":null}]`)
 	require.NoError(t, err)
-	consts := newConstants(c)
+	consts := newWPConstants(c)
 
 	truthy := map[string]bool{"A": true, "B": true, "C": true, "H": true}
 	for _, name := range []string{"A", "B", "C", "D", "E", "F", "G", "H", "I", "Z"} {
@@ -104,13 +104,13 @@ func TestConfigValue(t *testing.T) {
 func TestContentDir(t *testing.T) {
 	t.Run("from constant", func(t *testing.T) {
 		r := newFakeRunner(t).Answer(constantsArgv, Output{Stdout: fixture(t, "3.0", "config_list.json")})
-		dir, err := testSet(t, r).ContentDir(context.Background())
+		dir, err := testSet(t, r).contentDir(context.Background())
 		require.NoError(t, err)
 		assert.Equal(t, "/var/www/html/wp-content", dir)
 	})
 	t.Run("default", func(t *testing.T) {
 		r := newFakeRunner(t).Answer(constantsArgv, Output{Stdout: `[{"name":"WP_DEBUG","value":false,"type":"constant"}]`})
-		dir, err := testSet(t, r).ContentDir(context.Background())
+		dir, err := testSet(t, r).contentDir(context.Background())
 		require.NoError(t, err)
 		assert.Equal(t, "/srv/acme/wp-content", dir)
 	})

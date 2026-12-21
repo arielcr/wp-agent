@@ -28,6 +28,20 @@ func TestErrorFixturesParse(t *testing.T) {
 	}
 }
 
+func TestSiteFatalMessageEndsInOnePeriod(t *testing.T) {
+	argv := []string{"wp", "x"}
+	for _, stderr := range []string{
+		"Error: There has been a critical error on this website.",
+		"PHP Fatal error:  Uncaught Error: boom.",
+	} {
+		s := testSet(t, newFakeRunner(t).Answer(argv, Output{ExitCode: 1, Stderr: stderr}))
+		_, err := s.run(context.Background(), Command{Argv: argv})
+		require.Error(t, err)
+		assert.NotContains(t, err.Error(), "..")
+		assert.Contains(t, err.Error(), ". Plugin or theme code may be broken.")
+	}
+}
+
 func TestExecMapsExitCodes(t *testing.T) {
 	const fatal = "PHP Fatal error:  Uncaught Error: boom in /x.php:4"
 	tests := []struct {
