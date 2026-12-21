@@ -1,0 +1,51 @@
+package domain
+
+import "time"
+
+// Skipped is a rule that was not evaluated because facts were missing.
+type Skipped struct {
+	RuleID  string        `json:"rule_id"`
+	Missing []MissingFact `json:"missing"`
+}
+
+// Usage counts model tokens.
+type Usage struct {
+	Input      int64 `json:"input"`
+	Output     int64 `json:"output"`
+	CacheRead  int64 `json:"cache_read"`
+	CacheWrite int64 `json:"cache_write"`
+}
+
+// Billable returns the tokens counted against the token budget.
+func (u Usage) Billable() int64 { return u.Input + u.Output + u.CacheWrite }
+
+// Investigation describes how the model's investigation went.
+type Investigation struct {
+	// Status is "complete", "incomplete" or "skipped".
+	Status     string   `json:"status"`
+	Reason     string   `json:"reason,omitempty"`
+	Iterations int      `json:"iterations"`
+	Usage      Usage    `json:"usage"`
+	Models     []string `json:"models,omitempty"`
+}
+
+// SiteRef identifies the audited site.
+type SiteRef struct {
+	Name string `json:"name"`
+	URL  string `json:"url"`
+}
+
+// Report is the result of one audit or ask run.
+type Report struct {
+	Mode          string        `json:"mode"`
+	Site          SiteRef       `json:"site"`
+	GeneratedAt   time.Time     `json:"generated_at"`
+	Checks        int           `json:"checks"`
+	Summary       string        `json:"summary"`
+	Findings      []Finding     `json:"findings"`
+	Explanations  []Explanation `json:"explanations"`
+	Observations  []Observation `json:"observations"`
+	NotEvaluated  []Skipped     `json:"not_evaluated"`
+	Notices       []string      `json:"notices"`
+	Investigation Investigation `json:"investigation"`
+}
