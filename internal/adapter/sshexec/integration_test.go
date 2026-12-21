@@ -4,6 +4,7 @@ package sshexec_test
 
 import (
 	"context"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -20,7 +21,10 @@ import (
 	"github.com/arielcr/wp-agent/internal/tools"
 )
 
-const demoHost = "wp-agent-demo"
+const (
+	demoHost = "wp-agent-demo"
+	demoAddr = "127.0.0.1:2222"
+)
 
 // demoEnv puts a wrapper named ssh first on PATH. It runs the real ssh with
 // the demo's own configuration, so the user's ~/.ssh is never read. It returns
@@ -58,13 +62,15 @@ func demoEnv(t *testing.T) (tmp string) {
 func openDemo(t *testing.T) (r *sshexec.Runner, tmp string) {
 	t.Helper()
 	tmp = demoEnv(t)
-	r = sshexec.New(demoHost)
-	if err := r.Open(t.Context()); err != nil {
-		if domain.KindOf(err) == domain.KindConnectionLost {
-			t.Skipf("the demo SSH server is not running (%v): run `make demo-up demo-ssh-up`", err)
-		}
-		require.NoError(t, err)
+	// Skip only when nothing listens. If the server answers, Open must work,
+	// or a broken option would hide behind a skipped test.
+	conn, err := net.DialTimeout("tcp", demoAddr, time.Second)
+	if err != nil {
+		t.Skipf("the demo SSH server is not running (%v): run `make demo-up demo-ssh-up`", err)
 	}
+	_ = conn.Close()
+	r = sshexec.New(demoHost)
+	require.NoError(t, r.Open(t.Context()))
 	t.Cleanup(func() { _ = r.Close() })
 	return r, tmp
 }
@@ -190,4 +196,41 @@ func assertNoSSHProcess(t *testing.T, tmp string) {
 	assert.Eventually(t, func() bool {
 		return exec.Command("pgrep", "-f", tmp).Run() != nil //nolint:gosec // A fixed program; tmp is a directory the test made.
 	}, 5*time.Second, 100*time.Millisecond, "an ssh process for %s is still running", tmp)
+}
+
+// masterSocket finds the control socket of the one open connection in tmp.
+func masterSocket(t *testing.T, tmp string) string {
+	t.Helper()
+	matches, err := filepath.Glob(filepath.Join(tmp, "w-*", "s"))
+	require.NoError(t, err)
+	require.Len(t, matches, 1)
+	return matches[0]
+}
+
+func TestIntegrationEndedMasterIsConnectionLostAndNothingRuns(t *testing.T) {
+	r, tmp := openDemo(t)
+	marker := "/tmp/wpa-it-marker-" + filepath.Base(tmp)
+	require.Zero(t, run(t, r, "rm", "-f", marker).ExitCode)
+	// End the master behind the runner's back.
+	end := exec.CommandContext( //nolint:gosec // A fixed program; the socket is in the test's own directory.
+		t.Context(), "ssh", "-O", "exit", "-o", "ControlPath="+masterSocket(t, tmp), "--", demoHost)
+	require.NoError(t, end.Run())
+
+	_, err := r.Run(t.Context(), tools.Command{Argv: []string{"touch", marker}})
+
+	require.Error(t, err)
+	assert.Equal(t, domain.KindConnectionLost, domain.KindOf(err))
+	other := sshexec.New(demoHost)
+	require.NoError(t, other.Open(t.Context()))
+	t.Cleanup(func() { _ = other.Close() })
+	assert.Equal(t, 1, run(t, other, "test", "-e", marker).ExitCode, "the command must not have run")
+}
+
+func TestIntegrationOwn255WithLiveMasterComesBack(t *testing.T) {
+	r, _ := openDemo(t)
+
+	out := run(t, r, "sh", "-c", "echo 'PHP Fatal error: x' >&2; exit 255")
+
+	assert.Equal(t, 255, out.ExitCode)
+	assert.Contains(t, out.Stderr, "PHP Fatal error: x")
 }

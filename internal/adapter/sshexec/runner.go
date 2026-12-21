@@ -7,11 +7,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"strings"
 	"time"
-	"unicode"
 
 	"github.com/arielcr/wp-agent/internal/adapter/process"
 	"github.com/arielcr/wp-agent/internal/domain"
@@ -144,18 +142,44 @@ func (r *Runner) Close() error {
 	return r.shutdown()
 }
 
-// validate stops a host that ssh would read as an option or that can't be a
-// name.
+// validate allows only names that can't mean anything to a shell or to ssh.
+// ssh expands %h and %r into the user's ProxyCommand and "Match exec", which
+// run in a local shell, and older clients don't filter them. So the host is
+// checked against an allowlist: letters, digits and . _ - : in the host, plus
+// + and @ in the user, all ASCII. Other names need an alias in ~/.ssh/config.
 func (r *Runner) validate() error {
-	bad := r.host == "" || strings.HasPrefix(r.host, "-") ||
-		strings.ContainsFunc(r.host, func(c rune) bool { return unicode.IsSpace(c) || unicode.IsControl(c) })
-	if bad {
+	if !validHost(r.host) {
 		return &domain.ToolError{
-			Kind:    domain.KindFailed,
-			Message: fmt.Sprintf("The SSH host %q is not valid. Set ssh.host in the site's configuration to an alias from ~/.ssh/config or to user@host.", r.host),
+			Kind: domain.KindFailed,
+			Message: fmt.Sprintf("The SSH host %q is not valid. Use a plain host name, user@host, or an alias from ~/.ssh/config: "+
+				"names with other characters need an alias there. Set ssh.host in the site's configuration.", r.host),
 		}
 	}
 	return nil
+}
+
+func validHost(s string) bool {
+	user, host := "", s
+	if i := strings.LastIndexByte(s, '@'); i >= 0 {
+		user, host = s[:i], s[i+1:]
+		if user == "" || user[0] == '-' || !allASCII(user, "._-+@") {
+			return false
+		}
+	}
+	return host != "" && host[0] != '-' && allASCII(host, "._-:")
+}
+
+// allASCII reports whether s has only ASCII letters, digits and the extra
+// characters.
+func allASCII(s, extra string) bool {
+	for i := range len(s) {
+		c := s[i]
+		ok := c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || strings.IndexByte(extra, c) >= 0
+		if !ok {
+			return false
+		}
+	}
+	return true
 }
 
 func (r *Runner) multiplexed() bool { return r.goos != "windows" }
@@ -190,7 +214,12 @@ func (r *Runner) controlArgs(op string) []string {
 func (r *Runner) commandArgs(line string) []string {
 	args := append([]string{"-T"}, r.options()...)
 	if r.multiplexed() {
-		args = append(args, "-o", "ControlMaster=no", "-o", "ControlPath="+r.controlPath())
+		// A command must never open a connection of its own. ControlMaster=no
+		// alone falls back to a direct connection when the master is gone,
+		// and then a command's own exit 255 could not be told from a lost
+		// connection. With ProxyCommand=false that fallback fails, so a
+		// command runs through the live master or not at all.
+		args = append(args, "-o", "ControlMaster=no", "-o", "ControlPath="+r.controlPath(), "-o", "ProxyCommand=false")
 	}
 	return append(args, "--", r.host, line)
 }
@@ -214,7 +243,7 @@ func (r *Runner) startMaster(ctx context.Context) error {
 
 	args := []string{"-M", "-N", "-f", "-T"}
 	args = append(args, r.options()...)
-	args = append(args, "-o", "ControlPersist=60", "-o", "ControlPath="+r.controlPath(), "--", r.host)
+	args = append(args, "-o", "ControlPersist=900", "-o", "ControlPath="+r.controlPath(), "--", r.host)
 
 	runCtx, cancel := context.WithTimeout(ctx, r.openTimeout)
 	defer cancel()
@@ -248,11 +277,12 @@ func (r *Runner) startMaster(ctx context.Context) error {
 }
 
 // makeSocketDir creates a private directory with a short path. The system's
-// temporary directory is used unless it would make the socket path too long,
-// which happens on macOS.
+// temporary directory is used unless it is too long for a socket path (macOS
+// temp paths are already long) or has characters that ssh would read in
+// ControlPath: it expands % and splits on spaces.
 func makeSocketDir() (string, error) {
 	base := os.TempDir()
-	if len(base) > maxSocketDir-len("/w-1234567890") {
+	if len(base) > maxSocketDir-len("/w-1234567890") || !allASCII(base, "/._+-") {
 		base = "/tmp"
 	}
 	// MkdirTemp creates the directory with mode 0700.
@@ -272,11 +302,15 @@ func (r *Runner) checkQuoting(ctx context.Context) error {
 	if out.ExitCode == 0 && strings.HasSuffix(out.Stdout, quoteProbe) {
 		return nil
 	}
-	return &domain.ToolError{
-		Kind: domain.KindFailed,
-		Message: fmt.Sprintf("The login shell of the account on %q is not POSIX-compatible (fish and csh are not), so quoting would not survive it. "+
-			"wp-agent won't run commands through it. Connect as an account whose login shell is sh, bash or zsh.", r.host),
+	msg := fmt.Sprintf("The login shell of the account on %q is not POSIX-compatible (fish and csh are not), or the account has no shell access. "+
+		"Either way quoting would not survive it, so wp-agent won't run commands through it. "+
+		"Connect as an account whose login shell is sh, bash or zsh. The check ended with exit code %d", r.host, out.ExitCode)
+	te := &domain.ToolError{Kind: domain.KindFailed, Message: msg + "."}
+	if line := lastLine(out.Stdout + "\n" + out.Stderr); line != "" {
+		te.Message = msg + ", and the host's last line was"
+		te.Err = errors.New(line)
 	}
+	return te
 }
 
 // exec runs argv on the host, quoted for a POSIX shell. Exit code 255 is
@@ -303,56 +337,6 @@ func (r *Runner) exec(ctx context.Context, argv []string, deadline time.Duration
 	return out, nil
 }
 
-// sshMessages start the stderr of an ssh client that could not talk to the
-// host. ssh prints its own errors first, so a program's error that merely
-// mentions them doesn't count.
-var sshMessages = []string{
-	"ssh: connect to host",
-	"ssh: Could not resolve hostname",
-	"ssh: Connection",
-	"Host key verification failed",
-	"Connection closed by",
-	"Connection reset by",
-	"Connection timed out",
-	"Connection refused",
-	"client_loop:",
-	"packet_write_wait:",
-	"kex_exchange_identification:",
-	"Timeout, server",
-}
-
-// deniedMessage is ssh's own "user@host: Permission denied (publickey)."
-var deniedMessage = regexp.MustCompile(`^[^\s@]+@[^\s:]+: Permission denied`)
-
-// connectionLost tells whether a command that ended with 255 lost its
-// connection. With a master, "ssh -O check" decides: it works only while the
-// master is alive. Without one, only ssh's own messages count. It is wrong to
-// say "lost" by mistake, because that ends the run. detail is ssh's last
-// message.
-func (r *Runner) connectionLost(ctx context.Context, out tools.Output) (lost bool, detail string, err error) {
-	detail = lastLine(out.Stderr)
-	if !r.multiplexed() || r.dir == "" {
-		msg := strings.TrimSpace(out.Stderr)
-		for _, prefix := range sshMessages {
-			if strings.HasPrefix(msg, prefix) {
-				return true, detail, nil
-			}
-		}
-		return deniedMessage.MatchString(msg), detail, nil
-	}
-	check, err := process.Run(ctx, r.binary, r.controlArgs("check"), checkTimeout, maxProbeOutput)
-	if err != nil {
-		return false, "", err
-	}
-	if check.ExitCode == 0 {
-		return false, detail, nil
-	}
-	if detail == "" {
-		detail = lastLine(check.Stderr)
-	}
-	return true, detail, nil
-}
-
 // shutdown ends the master and removes the directory. It uses a context of
 // its own, so it works after the run was cancelled.
 func (r *Runner) shutdown() error {
@@ -368,37 +352,4 @@ func (r *Runner) shutdown() error {
 	}
 	r.dir = ""
 	return nil
-}
-
-// connectError builds the error for a connection that could not be made or was
-// lost, with a hint for the common causes. detail is ssh's last message.
-func connectError(host, detail string, opening bool) *domain.ToolError {
-	hint := fmt.Sprintf("Try \"ssh %s\" by hand to see what is wrong.", host)
-	switch {
-	case strings.Contains(detail, "Permission denied"):
-		hint = "Load the key into ssh-agent (ssh-add), because wp-agent never prompts for a password or passphrase."
-	case strings.Contains(detail, "Host key verification failed"):
-		hint = fmt.Sprintf("Connect once with \"ssh %s\" to accept the host key.", host)
-	case strings.Contains(detail, "Could not resolve hostname"):
-		hint = "Check ssh.host in the configuration, or the alias in ~/.ssh/config."
-	}
-	msg := fmt.Sprintf("The SSH connection to %q was lost.", host)
-	if opening {
-		msg = fmt.Sprintf("Could not connect to %q over SSH.", host)
-	}
-	te := &domain.ToolError{Kind: domain.KindConnectionLost, Message: msg + " " + hint}
-	if detail != "" {
-		te.Err = fmt.Errorf("ssh said %q", detail)
-	}
-	return te
-}
-
-// lastLine returns the last non-empty line of s, cut to maxStderrLine runes.
-func lastLine(s string) string {
-	lines := strings.Split(strings.TrimSpace(s), "\n")
-	line := strings.TrimSpace(lines[len(lines)-1])
-	if r := []rune(line); len(r) > maxStderrLine {
-		return string(r[:maxStderrLine]) + "..."
-	}
-	return line
 }

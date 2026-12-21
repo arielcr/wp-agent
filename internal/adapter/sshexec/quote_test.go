@@ -63,3 +63,13 @@ func FuzzQuoteRoundTrip(f *testing.F) {
 		assert.Equal(t, arg, roundTrip(t, arg))
 	})
 }
+
+func TestQuoteRejectsLongCommands(t *testing.T) {
+	_, err := quote([]string{"wp", strings.Repeat("a", maxCommandLen)})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "too long")
+
+	line, err := quote([]string{"wp", strings.Repeat("a", maxCommandLen-10)})
+	require.NoError(t, err)
+	assert.LessOrEqual(t, len(line), maxCommandLen)
+}

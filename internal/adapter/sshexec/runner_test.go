@@ -130,7 +130,7 @@ func TestOpenStartsMasterWithTheFullOptionSet(t *testing.T) {
 		"-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
 		"-o", "ForwardAgent=no", "-o", "ClearAllForwardings=yes", "-o", "RemoteCommand=none",
 		"-o", "LogLevel=ERROR", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=2",
-		"-o", "ControlPersist=60", "-o", "ControlPath=" + cp,
+		"-o", "ControlPersist=900", "-o", "ControlPath=" + cp,
 		"--", "example-host",
 	}, s.calls(t)[0])
 }
@@ -164,7 +164,7 @@ func TestRunUsesTheMasterAndOneQuotedString(t *testing.T) {
 		"-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
 		"-o", "ForwardAgent=no", "-o", "ClearAllForwardings=yes", "-o", "RemoteCommand=none",
 		"-o", "LogLevel=ERROR", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=2",
-		"-o", "ControlMaster=no", "-o", "ControlPath=" + cp,
+		"-o", "ControlMaster=no", "-o", "ControlPath=" + cp, "-o", "ProxyCommand=false",
 		"--", "example-host",
 		`'timeout' '30' 'printf' '%s' 'a b'; exit $?`,
 	}, s.lastCall(t))
@@ -221,7 +221,7 @@ func TestOpenAcceptsLoginBannerBeforeTheProbe(t *testing.T) {
 	require.NoError(t, s.r.Open(t.Context()))
 }
 
-func TestOpenRejectsAShellThatMangleQuotes(t *testing.T) {
+func TestOpenRejectsAShellThatManglesQuotes(t *testing.T) {
 	// fish reads \\ and \' inside single quotes as escapes.
 	s := stubSSH(t, `case $mode in
   master|check|exit) exit 0 ;;
@@ -264,7 +264,7 @@ func TestOpenDetectsTimeoutUtility(t *testing.T) {
 func TestOpenWithoutTimeoutUtility(t *testing.T) {
 	s := stubSSH(t, `case $mode in
   master|check|exit) exit 0 ;;
-  cmd) PATH="$dir/none:$PATH"; exec sh -c "$cmd" ;;
+  cmd) exec sh -c "$cmd" ;;
 esac`)
 	require.NoError(t, os.WriteFile(filepath.Join(s.dir, "remote", "timeout"), []byte("#!/bin/sh\nexit 127\n"), 0o755)) //nolint:gosec // A test stub must be executable.
 	require.NoError(t, s.r.Open(t.Context()))
@@ -410,7 +410,10 @@ func TestOpenTwice(t *testing.T) {
 }
 
 func TestInvalidHosts(t *testing.T) {
-	for _, host := range []string{"", "-oProxyCommand=id", "--", "a b", "a\tb", "a\nb", "a\x01b", "a\u00a0b"} {
+	for _, host := range []string{
+		"", "-oProxyCommand=id", "--", "a b", "a\tb", "a\nb", "a\x01b", "a\u00a0b",
+		"user@-oProxyCommand=x", "$(id)", "`id`", "x;id", "a|b", "é", "user@é", "user@", "@host", "-u@host", "user@a%h", "a'b", "a\"b", "a\\b", "a*", "host/x",
+	} {
 		t.Run(host, func(t *testing.T) {
 			s := stubSSH(t, defaultRemote)
 			s.r.host = host
@@ -480,6 +483,7 @@ func TestWindowsUsesNoMultiplexing(t *testing.T) {
 	for _, call := range s.calls(t) {
 		for _, a := range call {
 			assert.NotContains(t, a, "Control", "call %v", call)
+			assert.NotContains(t, a, "ProxyCommand", "call %v", call)
 			assert.NotContains(t, []string{"-M", "-f", "-N", "-O"}, a)
 		}
 	}
@@ -571,5 +575,111 @@ func TestEveryCommandStringEndsWithTheExitSuffix(t *testing.T) {
 
 	for _, call := range s.calls(t)[1:] {
 		assert.True(t, strings.HasSuffix(call[len(call)-1], "; exit $?"), "call %v", call)
+	}
+}
+
+func TestValidHosts(t *testing.T) {
+	for _, host := range []string{"staging", "deploy@example.com", "me@example.com@host.example.com", "user@::1", "web_1.example-site.com", "ops+ci@10.0.0.1"} {
+		t.Run(host, func(t *testing.T) {
+			s := stubSSH(t, defaultRemote)
+			s.r.host = host
+
+			require.NoError(t, s.r.Open(t.Context()))
+			assert.Contains(t, s.lastCall(t), host)
+		})
+	}
+}
+
+func TestInvalidHostMessageMentionsAliases(t *testing.T) {
+	s := stubSSH(t, defaultRemote)
+	s.r.host = "a b"
+
+	err := s.r.Open(t.Context())
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "~/.ssh/config")
+}
+
+func TestOpenFallsBackToTmpForUnsafeTempDirs(t *testing.T) {
+	for _, dir := range []string{"/var/with space", "/var/50%", "/var/x$y", "/var/é"} {
+		t.Run(dir, func(t *testing.T) {
+			s := stubSSH(t, defaultRemote)
+			t.Setenv("TMPDIR", dir)
+
+			require.NoError(t, s.r.Open(t.Context()))
+
+			assert.True(t, strings.HasPrefix(s.controlPath(t), "/tmp/"), s.controlPath(t))
+		})
+	}
+}
+
+func TestOpenQuotingCheckFailureShowsWhatTheHostPrinted(t *testing.T) {
+	s := stubSSH(t, `case $mode in
+  master|check|exit) exit 0 ;;
+  cmd) echo 'This account has no shell access.'; exit 1 ;;
+esac`)
+
+	err := s.r.Open(t.Context())
+
+	require.Error(t, err)
+	assert.Equal(t, domain.KindFailed, domain.KindOf(err))
+	assert.Contains(t, err.Error(), "exit code 1")
+	assert.Contains(t, err.Error(), "This account has no shell access.")
+	assert.Contains(t, err.Error(), "not POSIX-compatible")
+	assert.Contains(t, err.Error(), "shell access")
+}
+
+func TestOpenQuotingCheckFailureCutsLongOutput(t *testing.T) {
+	s := stubSSH(t, `case $mode in
+  master|check|exit) exit 0 ;;
+  cmd) printf 'x%.0s' $(seq 1 1000); echo; exit 1 ;;
+esac`)
+
+	err := s.r.Open(t.Context())
+
+	require.Error(t, err)
+	assert.Less(t, len(err.Error()), 900)
+}
+
+func TestOpenBadConfigurationOptionHint(t *testing.T) {
+	s := stubSSH(t, `if [ "$mode" = master ]; then echo 'command-line: line 0: Bad configuration option: clearallforwardings' >&2; exit 255; fi
+exit 0`)
+
+	err := s.r.Open(t.Context())
+
+	require.Error(t, err)
+	assert.Equal(t, domain.KindConnectionLost, domain.KindOf(err))
+	assert.Contains(t, err.Error(), "OpenSSH 7.6")
+}
+
+func TestWindowsExit255ConnectionDropsAtTheEnd(t *testing.T) {
+	tests := []struct {
+		name, stderr string
+		lost         bool
+	}{
+		{"closed by remote host after output", "partial output\nConnection to example-host closed by remote host.", true},
+		{"refused alone", "Connection refused", false},
+		{"refused printed by a program", "Connection refused: the API is down", false},
+		{"closed text in the middle", "Connection to example-host closed by remote host.\nthe program went on", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			errFile := filepath.Join(t.TempDir(), "stderr")
+			require.NoError(t, os.WriteFile(errFile, []byte(tt.stderr+"\n"), 0o600))
+			s := stubSSH(t, `case $mode in
+  cmd) case $cmd in *"'die'"*) cat '`+errFile+`' >&2; exit 255 ;; esac; exec sh -c "$cmd" ;;
+esac`)
+			s.r.goos = "windows"
+			require.NoError(t, s.r.Open(t.Context()))
+
+			out, err := s.r.Run(t.Context(), tools.Command{Argv: []string{"die"}})
+
+			if tt.lost {
+				assert.Equal(t, domain.KindConnectionLost, domain.KindOf(err))
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, 255, out.ExitCode)
+		})
 	}
 }
