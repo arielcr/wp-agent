@@ -121,6 +121,13 @@ func (s *stub) controlPath(t *testing.T) string {
 	return ""
 }
 
+// withMarker returns the command string that runs line: the connection's
+// marker on stdout and stderr, then line and the exit suffix.
+func (s *stub) withMarker(line string) string {
+	m := "'" + s.r.marker + "'"
+	return `'printf' '%s\n' ` + m + `; 'printf' '%s\n' ` + m + ` >&2; ` + line + "; exit $?"
+}
+
 func open(t *testing.T, body string) *stub {
 	t.Helper()
 	s := stubSSH(t, body)
@@ -213,7 +220,7 @@ func TestRunUsesTheMasterAndOneQuotedString(t *testing.T) {
 		"-o", "LogLevel=ERROR", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=2",
 		"-o", "ControlMaster=no", "-o", "ControlPath=" + cp, "-o", "ProxyCommand=false",
 		"--", "example-host",
-		`'timeout' '30' 'printf' '%s' 'a b'; exit $?`,
+		s.withMarker(`'timeout' '30' 'printf' '%s' 'a b'`),
 	}, s.lastCall(t))
 }
 
@@ -258,7 +265,7 @@ func TestOpenChecksQuotingBeforeDetectingTimeout(t *testing.T) {
 	calls := s.calls(t)
 	require.Len(t, calls, 3)
 	assert.Contains(t, calls[1][len(calls[1])-1], "'printf' '%s' ")
-	assert.Equal(t, `'timeout' '5' 'true'; exit $?`, calls[2][len(calls[2])-1])
+	assert.Equal(t, s.withMarker(`'timeout' '5' 'true'`), calls[2][len(calls[2])-1])
 }
 
 func TestOpenAcceptsLoginBannerBeforeTheProbe(t *testing.T) {
@@ -266,6 +273,86 @@ func TestOpenAcceptsLoginBannerBeforeTheProbe(t *testing.T) {
 `+defaultRemote)
 
 	require.NoError(t, s.r.Open(t.Context()))
+}
+
+// bannerRemote is a healthy host whose login prints a banner on both streams
+// before every command. The file "banner" in the stub's directory, when the
+// test writes one, is printed too.
+const bannerRemote = `if [ "$mode" = cmd ]; then
+  echo 'Welcome to acme hosting. Last login: today'
+  echo 'acme hosting: maintenance on Sunday' >&2
+  [ ! -f "$dir/banner" ] || { cat "$dir/banner"; cat "$dir/banner" >&2; }
+fi
+` + defaultRemote
+
+func TestRunDropsLoginBanners(t *testing.T) {
+	s := open(t, bannerRemote)
+
+	out, err := s.r.Run(t.Context(), command("sh", "-c", `printf 'out\nput'; printf 'err' >&2; exit 3`))
+
+	require.NoError(t, err)
+	assert.Equal(t, tools.Output{Stdout: "out\nput", Stderr: "err", ExitCode: 3}, out)
+}
+
+func TestRunDropsBannersThatResembleTheMarker(t *testing.T) {
+	s := open(t, bannerRemote)
+	m := s.r.marker
+	require.Len(t, m, len("wp-agent-")+26, "Open picks a marker")
+	like := strings.Join([]string{
+		m[:len(m)-1], // the marker cut short
+		m + "x",      // the marker with more on its line
+		"wp-agent-" + strings.Repeat("A", len(m)-len("wp-agent-")), // another marker
+		"x" + m[:len(m)-1],
+	}, "\n")
+	require.NoError(t, os.WriteFile(filepath.Join(s.dir, "banner"), []byte(like+"\n"), 0o600))
+
+	out, err := s.r.Run(t.Context(), command("printf", "%s", "a b"))
+
+	require.NoError(t, err)
+	assert.Equal(t, "a b", out.Stdout)
+	assert.Empty(t, out.Stderr)
+}
+
+func TestRunEachConnectionHasItsOwnMarker(t *testing.T) {
+	a, b := open(t, defaultRemote), open(t, defaultRemote)
+
+	assert.Regexp(t, `^wp-agent-[A-Z2-7]{26}$`, a.r.marker)
+	assert.NotEqual(t, a.r.marker, b.r.marker)
+	assert.Contains(t, a.lastCall(t)[len(a.lastCall(t))-1], a.r.marker)
+}
+
+// TestRunKeepsAStreamWithoutTheMarker: the command didn't start, so what is
+// there comes from ssh or the login, and the user needs it.
+func TestRunKeepsAStreamWithoutTheMarker(t *testing.T) {
+	s := open(t, `case $mode in
+  master|check|exit) exit 0 ;;
+  cmd) case $cmd in *"'refused'"*) echo 'Welcome'; echo 'This account is not available' >&2; exit 1 ;; esac
+       exec sh -c "$cmd" ;;
+esac`)
+
+	out, err := s.r.Run(t.Context(), command("refused"))
+
+	require.NoError(t, err)
+	assert.Equal(t, tools.Output{Stdout: "Welcome\n", Stderr: "This account is not available\n", ExitCode: 1}, out)
+}
+
+func TestRunOutputOverTheLimitWithABannerFails(t *testing.T) {
+	s := open(t, bannerRemote)
+
+	_, err := s.r.Run(t.Context(), tools.Command{Argv: []string{"sh", "-c", "yes x | head -c 1001"}, MaxOutput: 1000, Timeout: 10 * time.Second})
+
+	require.Error(t, err)
+	assert.Equal(t, domain.KindFailed, domain.KindOf(err))
+	assert.Contains(t, err.Error(), "larger than the limit")
+}
+
+func TestRunMarkerDoesntCountTowardsTheLimit(t *testing.T) {
+	s := open(t, defaultRemote)
+
+	out, err := s.r.Run(t.Context(), tools.Command{Argv: []string{"sh", "-c", "yes x | head -c 1000"}, MaxOutput: 1000, Timeout: 10 * time.Second})
+
+	require.NoError(t, err)
+	assert.Len(t, out.Stdout, 1000)
 }
 
 func TestOpenRejectsAShellThatManglesQuotes(t *testing.T) {
@@ -305,7 +392,7 @@ func TestOpenDetectsTimeoutUtility(t *testing.T) {
 	_, err := s.r.Run(t.Context(), tools.Command{Argv: []string{"wp", "x"}, Timeout: 90 * time.Second, MaxOutput: testMaxOutput})
 
 	require.NoError(t, err)
-	assert.Equal(t, `'timeout' '90' 'wp' 'x'; exit $?`, s.lastCall(t)[len(s.lastCall(t))-1])
+	assert.Equal(t, s.withMarker(`'timeout' '90' 'wp' 'x'`), s.lastCall(t)[len(s.lastCall(t))-1])
 	assert.True(t, s.r.HasTimeout())
 }
 
@@ -320,7 +407,7 @@ esac`)
 	_, err := s.r.Run(t.Context(), command("wp", "x"))
 
 	require.NoError(t, err)
-	assert.Equal(t, `'wp' 'x'; exit $?`, s.lastCall(t)[len(s.lastCall(t))-1])
+	assert.Equal(t, s.withMarker(`'wp' 'x'`), s.lastCall(t)[len(s.lastCall(t))-1])
 	assert.False(t, s.r.HasTimeout())
 }
 

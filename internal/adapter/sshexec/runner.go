@@ -2,6 +2,7 @@ package sshexec
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"os"
@@ -44,8 +45,12 @@ const (
 // shell stays the parent and reports 128 plus the signal: 137 for a kill, 143
 // for a timeout. It is a fixed string with no input in it, so it doesn't
 // weaken the quoting. Every command goes through exec, Open's quoting check
-// included, so the check covers the suffix too.
+// included, so the check covers the suffix and the marker too.
 const exitSuffix = "; exit $?"
+
+// markerPrefix starts every marker. The rest is random, so no text that an
+// account prints on login can contain it.
+const markerPrefix = "wp-agent-"
 
 // quoteProbe has every character that matters to a POSIX shell: quotes of both
 // kinds, backslashes (one right before the closing quote), $, backticks, ;, a
@@ -75,6 +80,11 @@ type Runner struct {
 	dir string
 	// hasTimeout is set by Open when the host has the timeout utility.
 	hasTimeout bool
+	// marker starts the output of every command on both streams. Open picks
+	// it, at random, for each connection.
+	marker string
+	// markers is the command string that prints the marker on both streams.
+	markers string
 }
 
 // New returns a Runner for host: an alias from ~/.ssh/config, or user@host.
@@ -105,6 +115,9 @@ func (r *Runner) Open(ctx context.Context) (err error) {
 		}
 	}()
 
+	if err := r.newMarker(); err != nil {
+		return err
+	}
 	if r.multiplexed() {
 		if err := r.startMaster(ctx); err != nil {
 			return err
@@ -274,8 +287,8 @@ func makeSocketDir() (string, error) {
 // checkQuoting sends a command with every character that matters through the
 // host's login shell and checks that it arrives unchanged. Login shells such
 // as fish and csh read quotes differently. Without this check, wp-agent would
-// run a different command than the one it was given. The output may start
-// with something the account prints on login.
+// run a different command than the one it was given. exec drops what the
+// account prints on login, unless the marker never came.
 func (r *Runner) checkQuoting(ctx context.Context) error {
 	out, err := r.exec(ctx, []string{"printf", "%s", quoteProbe}, r.openTimeout, maxProbeOutput)
 	if err != nil {
@@ -295,17 +308,37 @@ func (r *Runner) checkQuoting(ctx context.Context) error {
 	return te
 }
 
+// newMarker picks the marker of a connection and the command that prints it.
+func (r *Runner) newMarker() error {
+	marker := markerPrefix + rand.Text()
+	printMarker, err := quote([]string{"printf", `%s\n`, marker})
+	if err != nil {
+		return &domain.ToolError{Kind: domain.KindFailed, Message: "The marker of the SSH connection can't be quoted.", Err: err}
+	}
+	r.marker, r.markers = marker, printMarker+"; "+printMarker+" >&2; "
+	return nil
+}
+
 // exec runs argv on the host, quoted for a POSIX shell. Exit code 255 is
 // resolved here: it is either ssh failing or the remote command ending so.
+//
+// What an account prints on login, on either stream, comes before the
+// command's own output. So the command first prints the connection's marker
+// on both streams, and each stream is read from after it. A stream without the
+// marker is kept as it is: the command never started, so all of it comes from
+// ssh or the login, and the user needs it. The limit leaves room for the
+// marker, so that the command still gets maxOutput bytes.
 func (r *Runner) exec(ctx context.Context, argv []string, deadline time.Duration, maxOutput int64) (tools.Output, error) {
 	line, err := quote(argv)
 	if err != nil {
 		return tools.Output{}, &domain.ToolError{Kind: domain.KindFailed, Message: "The command can't be sent to the host.", Err: err}
 	}
-	out, err := process.Run(ctx, r.binary, r.commandArgs(line+exitSuffix), r.environ(), deadline, maxOutput)
+	room := int64(len(r.marker) + 1)
+	out, err := process.Run(ctx, r.binary, r.commandArgs(r.markers+line+exitSuffix), r.environ(), deadline, maxOutput+room)
 	if err != nil {
 		return tools.Output{}, err
 	}
+	out.Stdout, out.Stderr = afterMarker(out.Stdout, r.marker), afterMarker(out.Stderr, r.marker)
 	if out.ExitCode != 255 {
 		return out, nil
 	}
@@ -317,6 +350,15 @@ func (r *Runner) exec(ctx context.Context, argv []string, deadline time.Duration
 		return tools.Output{}, connectError(r.host, detail, false)
 	}
 	return out, nil
+}
+
+// afterMarker returns what s holds after the marker's line, or all of s when
+// the marker isn't there.
+func afterMarker(s, marker string) string {
+	if _, after, ok := strings.Cut(s, marker+"\n"); ok {
+		return after
+	}
+	return s
 }
 
 // shutdown ends the master and removes the directory. It uses a context of
