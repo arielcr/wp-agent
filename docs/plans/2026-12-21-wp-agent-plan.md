@@ -421,7 +421,7 @@ func TestQuoteRoundTrip(t *testing.T) {
 
 - [ ] **Step 1: Failing tests**
   - Tables: `db size --tables --all-tables-with-prefix`. `"65536 B"` is 65536, an empty size (a view) is 0, and `Suffix` drops the prefix.
-  - Options: `option list --fields=option_name,size_bytes,autoload`. Autoloaded means `yes`, `on`, `auto` or `auto-on`. `Transients` counts `_transient_` and `_site_transient_` names without their `_timeout_` pairs. The test asserts that `option_value` is never requested.
+  - Options: `option list --fields=option_name,size_bytes,autoload`, and the same with `--transients`, because WP-CLI leaves transients out by default. Both are merged; if either fails, `Options` fails. Autoloaded means `yes`, `on`, `auto` or `auto-on`. `Transients` counts `_transient_` and `_site_transient_` names without their `_timeout_` pairs. The test asserts that `option_value` is never requested.
   - If one command fails, the other's facts are kept and only its own kind is marked failed.
   - Content shows the total, the ten largest tables and the autoloaded total, but not option names, and mentions `list_autoloaded_options`.
   - Cron: `next_run_gmt` parsed as UTC, and events grouped by hook in the content.

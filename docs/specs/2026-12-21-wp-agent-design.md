@@ -228,7 +228,7 @@ type Rule struct {
 | `check_core_updates` | yes | none | `core check-update` |
 | `list_plugins` | yes | none | `plugin list` |
 | `list_themes` | yes | none | `theme list` |
-| `db_overview` | yes | none | `db size --tables --all-tables-with-prefix`, `option list` (names, sizes and autoload flags; transients are counted from the names) |
+| `db_overview` | yes | none | `db size --tables --all-tables-with-prefix`, `option list` and `option list --transients` (names, sizes and autoload flags) |
 | `list_cron_events` | yes | none | `cron event list` |
 | `read_error_log` | yes | `contains`, `limit` | log discovery, then the end of the file |
 | `http_check` | yes, on `/` | `path` | HTTP GET from the user's machine |
@@ -251,7 +251,7 @@ A narrowing parameter changes only what the model reads, never the facts. Otherw
 - Calls use `--skip-plugins --skip-themes`, so an audit runs as little site code as possible. The exception is `list_plugins` and `list_themes`, because commercial plugins only report updates when loaded. If `list_plugins` hits a PHP fatal error, it retries with both flags and records a code load failure, which is itself a finding. Timeouts and kills are tool failures, not findings.
 - `wp` is found through the remote `PATH`. Non-interactive SSH sessions often have a reduced one, so `wp_path` can give an absolute path.
 - `--allow-root` is never passed, because it would run site code as root. The error tells the user to connect as the site's owner.
-- Autoloaded options are filtered in Go. WP-CLI's own `--autoload=on` filter misses the `auto` and `auto-on` values that WordPress has used since 6.6.
+- Autoloaded options are filtered in Go. WP-CLI's own `--autoload=on` filter misses the `auto` and `auto-on` values that WordPress has used since 6.6. `option list` also leaves transients out by default, although they can be autoloaded too, so they are read with a second call.
 - Tested against WP-CLI 3.0, 2.12 and 2.10, with output captured from the demo site.
 - PHP notices can be printed before the JSON. The decoder skips leading lines until the JSON starts and fails clearly if there is none.
 - WP-CLI reports the PHP version of the command line, which can differ from the web server's. PHP rules use that version and say so. If a response header exposes a different one, a separate finding points it out.
