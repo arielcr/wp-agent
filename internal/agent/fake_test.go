@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"testing"
 
+	"github.com/stretchr/testify/require"
+
 	"github.com/arielcr/wp-agent/internal/domain"
 )
 
@@ -72,4 +74,18 @@ func textResponse(text string) Response {
 		Message: Message{Role: RoleAssistant, Text: text},
 		Stop:    StopEndTurn,
 	}
+}
+
+// newLoop builds a Loop with default config around model and tools.
+func newLoop(t *testing.T, model Model, tools ...Tool) *Loop {
+	t.Helper()
+	return newLoopWith(t, Config{Model: model, Tools: tools})
+}
+
+// newLoopWith builds a Loop and fails the test when cfg is invalid.
+func newLoopWith(t *testing.T, cfg Config) *Loop {
+	t.Helper()
+	l, err := New(cfg)
+	require.NoError(t, err)
+	return l
 }

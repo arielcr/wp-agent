@@ -140,11 +140,17 @@ type ToolEvent struct {
 
 // Config configures a Loop.
 type Config struct {
-	Model        Model
-	Tools        []Tool
-	Confirmer    Confirmer
-	Approval     domain.Approval
-	Limits       Limits
+	Model Model
+	Tools []Tool
+	// Confirmer approves mutating calls when Approval is ApprovalConfirm. With
+	// no Confirmer, those calls are denied.
+	Confirmer Confirmer
+	// Approval decides what happens to mutating tools: they are left out
+	// (read-only), run after the user agrees (confirm) or run freely (auto).
+	Approval domain.Approval
+	Limits   Limits
+	// FinishPrompt is sent once, as a user message, if the model ends its turn
+	// without a tool call. Empty means the run ends on that turn.
 	FinishPrompt string
 	// Logger receives debug logs. Nil discards them.
 	Logger *slog.Logger

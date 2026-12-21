@@ -41,13 +41,11 @@ type callVerdict struct {
 	reason string
 }
 
-// nextCall decides whether another model call is allowed, and marks the run as
-// final when it must be the last one. A final call is always allowed once
-// announced, even if usage has jumped past the budget since.
-func (l *Loop) nextCall(r *run) callVerdict {
-	if r.final {
-		return callVerdict{reason: r.finalReason}
-	}
+// checkLimits decides whether another model call is allowed and whether it
+// must be the last one. It only reads the run, and applies to a run that is
+// not final yet: once a last call has been announced it is always allowed, even
+// if usage has jumped past the budget since, and the caller handles that.
+func (l *Loop) checkLimits(r *run) callVerdict {
 	lim := l.cfg.Limits
 	if lim.MaxIterations > 0 && r.out.Iterations >= lim.MaxIterations {
 		return callVerdict{reason: reasonIterations}
@@ -65,7 +63,6 @@ func (l *Loop) nextCall(r *run) callVerdict {
 	if reason == "" {
 		return callVerdict{allowed: true}
 	}
-	r.final, r.finalReason = true, reason
 	return callVerdict{allowed: true, last: true, reason: reason}
 }
 
@@ -92,9 +89,9 @@ func modelErrorReason(ctx context.Context, err error) string {
 	return reasonModelError + err.Error()
 }
 
-// stopReason returns the reason a model stop ends the run, or an empty string
+// endingStop returns the reason a model stop ends the run, or an empty string
 // when the stop is an ordinary one.
-func stopReason(s StopReason) string {
+func endingStop(s StopReason) string {
 	switch s {
 	case StopRefusal:
 		return reasonRefused

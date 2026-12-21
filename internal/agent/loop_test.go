@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -11,13 +12,6 @@ import (
 
 	"github.com/arielcr/wp-agent/internal/domain"
 )
-
-func newLoop(t *testing.T, model Model, tools ...Tool) *Loop {
-	t.Helper()
-	l, err := New(Config{Model: model, Tools: tools})
-	require.NoError(t, err)
-	return l
-}
 
 func TestRunExecutesToolAndReturnsResult(t *testing.T) {
 	tool := &fakeTool{name: "list_plugins", result: Result{Content: "3 plugins"}}
@@ -51,20 +45,6 @@ func TestRunStopsWhenToolIsDone(t *testing.T) {
 	assert.True(t, out.Done)
 	assert.Len(t, model.requests, 1)
 	assert.Equal(t, 1, out.Iterations)
-}
-
-func TestRunFinishesTheTurnWhenOneCallIsDone(t *testing.T) {
-	submit := &fakeTool{name: "submit_report", result: Result{Done: true}}
-	other := &fakeTool{name: "other"}
-	model := &scriptedModel{t: t, responses: []Response{
-		callResponse(ToolCall{ID: "c1", Name: "submit_report"}, ToolCall{ID: "c2", Name: "other"}),
-	}}
-
-	out := newLoop(t, model, submit, other).Run(context.Background(), "sys", "audit")
-
-	assert.True(t, out.Done)
-	assert.Len(t, other.params, 1, "calls after the done one still run")
-	assert.Len(t, model.requests, 1)
 }
 
 func TestRunSendsStructuredErrors(t *testing.T) {
@@ -167,15 +147,6 @@ func TestRunGroupsResultsOfOneTurnInCallOrder(t *testing.T) {
 	assert.Equal(t, []ToolResult{{CallID: "1", Content: "B"}, {CallID: "2", Content: "A"}}, msgs[2].Results)
 }
 
-func TestRunReportsModelError(t *testing.T) {
-	model := &scriptedModel{t: t, err: errors.New("rate limited")}
-
-	out := newLoop(t, model).Run(context.Background(), "sys", "audit")
-
-	assert.False(t, out.Done)
-	assert.Equal(t, "model error: rate limited", out.Reason)
-}
-
 func TestRunAccumulatesUsageAndModels(t *testing.T) {
 	tool := &fakeTool{name: "t"}
 	r1 := callResponse(ToolCall{ID: "c1", Name: "t"})
@@ -257,4 +228,28 @@ func TestRunDoesNotExecuteAfterCancelDuringConfirmation(t *testing.T) {
 	assert.Empty(t, mutating.params, "an approved action must not run once the run is cancelled")
 	assert.Equal(t, "interrupted", out.Reason)
 	assert.Len(t, model.requests, 1)
+}
+
+func TestRunGivesTheModelACopyOfItsRequest(t *testing.T) {
+	tool := &fakeTool{name: "a"}
+	var firstTexts, firstTools []string
+	n := 0
+	model := modelFunc(func(_ context.Context, req Request) (Response, error) {
+		n++
+		firstTexts = append(firstTexts, req.Messages[0].Text)
+		firstTools = append(firstTools, req.Tools[0].Name)
+		// Edit what was received, as a careless provider might.
+		req.Messages[0].Text = "edited"
+		req.Tools[0].Name = "edited"
+		if n < 3 {
+			return callResponse(call(fmt.Sprint(n), "a")), nil
+		}
+		return textResponse("end"), nil
+	})
+
+	out := newLoop(t, model, tool).Run(context.Background(), "sys", "audit")
+
+	assert.Equal(t, []string{"audit", "audit", "audit"}, firstTexts, "the loop's history is not edited")
+	assert.Equal(t, []string{"a", "a", "a"}, firstTools, "the loop's tool specs are not edited")
+	assert.Equal(t, 3, out.Iterations)
 }

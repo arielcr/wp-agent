@@ -2,6 +2,7 @@ package agent
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -9,7 +10,6 @@ import (
 	"io"
 	"log/slog"
 	"slices"
-	"sort"
 	"time"
 
 	"github.com/arielcr/wp-agent/internal/domain"
@@ -63,7 +63,7 @@ func New(cfg Config) (*Loop, error) {
 		l.specs = append(l.specs, ToolSpec{Name: name, Description: t.Description(), Schema: t.Schema()})
 	}
 	// A stable order keeps the prompt cache prefix identical between runs.
-	sort.Slice(l.specs, func(i, j int) bool { return l.specs[i].Name < l.specs[j].Name })
+	slices.SortFunc(l.specs, func(a, b ToolSpec) int { return cmp.Compare(a.Name, b.Name) })
 	return l, nil
 }
 
@@ -85,8 +85,14 @@ type run struct {
 	finalReason string
 }
 
-// request builds a Request with its own copy of the history, so a model that
-// keeps it never sees it change.
+// markFinal records that the next model call is the last one, and why.
+func (r *run) markFinal(reason string) {
+	r.final, r.finalReason = true, reason
+}
+
+// request builds a Request with its own copy of the history and the tool
+// specs. A model that edits the slices it receives cannot change the loop's
+// own history, which has to stay append-only.
 func (r *run) request(specs []ToolSpec) Request {
 	return Request{System: r.system, Tools: slices.Clone(specs), Messages: slices.Clone(r.history)}
 }
@@ -132,7 +138,7 @@ func (l *Loop) Run(ctx context.Context, system, first string) Outcome {
 		r.history = append(r.history, resp.Message)
 
 		// A refused or truncated turn may hold partial calls: never run them.
-		if reason := stopReason(resp.Stop); reason != "" {
+		if reason := endingStop(resp.Stop); reason != "" {
 			r.out.Reason = reason
 			return r.out
 		}
@@ -148,31 +154,33 @@ func (l *Loop) Run(ctx context.Context, system, first string) Outcome {
 	}
 }
 
-// endTurn handles a model turn without tool calls. It appends FinishPrompt
-// and reports false when the model gets one more chance, or fills the outcome
-// and reports true.
+// endTurn handles a model turn without tool calls. It reports whether the run
+// ended. When it did not, the model has been asked once to finish.
 func (l *Loop) endTurn(r *run, text string) bool {
-	wasFinal := r.final
-	verdict := l.nextCall(r)
-	asking := l.cfg.FinishPrompt != "" && !r.finishSent
-	if asking && verdict.allowed {
-		// Keep the answer in case the follow-up fails or comes back empty.
-		if text != "" {
-			r.out.Text = text
-		}
-		r.finishSent = true
-		r.history = append(r.history, Message{Role: RoleUser, Text: l.cfg.FinishPrompt})
-		return false
-	}
+	// Keep the answer in case the follow-up fails or comes back empty.
 	if text != "" {
 		r.out.Text = text
 	}
-	// The reason is empty when the model simply ended its turn. A limit only
-	// shows when this was its last call or it prevented the finish prompt.
-	if wasFinal || (asking && !verdict.allowed) {
-		r.out.Reason = verdict.reason
+	if r.final {
+		// This was the announced last call.
+		r.out.Reason = r.finalReason
+		return true
 	}
-	return true
+	if l.cfg.FinishPrompt == "" || r.finishSent {
+		// The model simply ended its turn.
+		return true
+	}
+	verdict := l.checkLimits(r)
+	if !verdict.allowed {
+		r.out.Reason = verdict.reason
+		return true
+	}
+	if verdict.last {
+		r.markFinal(verdict.reason)
+	}
+	r.finishSent = true
+	r.history = append(r.history, Message{Role: RoleUser, Text: l.cfg.FinishPrompt})
+	return false
 }
 
 // toolTurn runs the calls of one turn and reports whether the run ended.
@@ -189,7 +197,6 @@ func (l *Loop) toolTurn(ctx context.Context, r *run, calls []ToolCall) bool {
 	turn := l.runCalls(ctx, toolCtx, r.out.Iterations, calls)
 	switch {
 	case turn.done:
-		r.history = append(r.history, Message{Role: RoleUser, Results: turn.results})
 		r.out.Done = true
 		return true
 	case interruption(ctx) != "":
@@ -198,13 +205,18 @@ func (l *Loop) toolTurn(ctx context.Context, r *run, calls []ToolCall) bool {
 	case turn.connLost:
 		r.out.Reason = reasonConnLost
 		return true
+	case r.final:
+		// This was the announced last call and it did not submit.
+		r.out.Reason = r.finalReason
+		return true
 	}
-	verdict := l.nextCall(r)
+	verdict := l.checkLimits(r)
 	if !verdict.allowed {
 		r.out.Reason = verdict.reason
 		return true
 	}
 	if verdict.last {
+		r.markFinal(verdict.reason)
 		// Part of the last result, so the history stays a plain
 		// alternation of assistant and user messages.
 		last := &turn.results[len(turn.results)-1]
@@ -231,17 +243,25 @@ func (l *Loop) runCalls(ctx, toolCtx context.Context, iteration int, calls []Too
 		if ctx.Err() != nil {
 			break
 		}
-		res, done, connLost := l.runCall(toolCtx, iteration, call)
-		turn.results = append(turn.results, res)
-		turn.done = turn.done || done
-		turn.connLost = turn.connLost || connLost
+		c := l.runCall(toolCtx, iteration, call)
+		turn.results = append(turn.results, c.result)
+		turn.done = turn.done || c.done
+		turn.connLost = turn.connLost || c.connLost
 	}
 	return turn
 }
 
-// runCall executes one call and reports it to the logger and OnTool. It also
-// reports whether the call was done and whether it lost the connection.
-func (l *Loop) runCall(ctx context.Context, iteration int, call ToolCall) (ToolResult, bool, bool) {
+// callOutcome is what one executed call tells the loop.
+type callOutcome struct {
+	result ToolResult
+	// done is true when the call succeeded and its result ends the run.
+	done bool
+	// connLost is true when the call failed with a lost connection.
+	connLost bool
+}
+
+// runCall executes one call and reports it to the logger and OnTool.
+func (l *Loop) runCall(ctx context.Context, iteration int, call ToolCall) callOutcome {
 	params := call.Params
 	if len(params) == 0 {
 		params = json.RawMessage(`{}`)
@@ -255,15 +275,25 @@ func (l *Loop) runCall(ctx context.Context, iteration int, call ToolCall) (ToolR
 		out.IsError = true
 		out.Content = errorContent(err)
 	}
-	l.log.Debug("tool call", "iteration", iteration, "tool", call.Name, "params", string(params),
-		"duration", elapsed, "result_bytes", len(out.Content), "error", err)
+	attrs := []any{
+		"iteration", iteration, "tool", call.Name, "params", string(params),
+		"duration", elapsed, "result_bytes", len(out.Content),
+	}
+	if err != nil {
+		attrs = append(attrs, "error", err)
+	}
+	l.log.Debug("tool call", attrs...)
 	if l.cfg.OnTool != nil {
 		l.cfg.OnTool(ToolEvent{
 			Iteration: iteration, Name: call.Name, Params: params,
 			Summary: res.Summary, Err: err, Duration: elapsed,
 		})
 	}
-	return out, err == nil && res.Done, domain.KindOf(err) == domain.KindConnectionLost
+	return callOutcome{
+		result:   out,
+		done:     err == nil && res.Done,
+		connLost: domain.KindOf(err) == domain.KindConnectionLost,
+	}
 }
 
 // execute finds and runs the named tool.

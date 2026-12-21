@@ -31,13 +31,6 @@ func withUsage(r Response, u domain.Usage) Response {
 	return r
 }
 
-func newLoopWith(t *testing.T, cfg Config) *Loop {
-	t.Helper()
-	l, err := New(cfg)
-	require.NoError(t, err)
-	return l
-}
-
 func call(id, name string) ToolCall { return ToolCall{ID: id, Name: name} }
 
 func TestRunWarnsBeforeLimit(t *testing.T) {
@@ -48,10 +41,23 @@ func TestRunWarnsBeforeLimit(t *testing.T) {
 		usage domain.Usage
 		// sleep is how long the tool takes, on the fake clock.
 		sleep time.Duration
+		// noticeAt is the index of the request whose last message carries the
+		// notice, and want are the results of that message.
+		noticeAt int
+		want     []ToolResult
 	}{
-		{name: "iterations", limits: Limits{MaxIterations: 3}},
-		{name: "tokens", limits: Limits{MaxTokens: 100}, usage: domain.Usage{Input: 50, Output: 40}},
-		{name: "timeout", limits: Limits{Timeout: 100 * time.Second}, sleep: 91 * time.Second},
+		{
+			name: "iterations", limits: Limits{MaxIterations: 3}, noticeAt: 2,
+			want: []ToolResult{{CallID: "2", Content: "data"}, {CallID: "3", Content: "data\n\n" + lastStepNotice}},
+		},
+		{
+			name: "tokens", limits: Limits{MaxTokens: 100}, usage: domain.Usage{Input: 50, Output: 40}, noticeAt: 1,
+			want: []ToolResult{{CallID: "1", Content: "data\n\n" + lastStepNotice}},
+		},
+		{
+			name: "timeout", limits: Limits{Timeout: 100 * time.Second}, sleep: 91 * time.Second, noticeAt: 1,
+			want: []ToolResult{{CallID: "1", Content: "data\n\n" + lastStepNotice}},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -66,21 +72,13 @@ func TestRunWarnsBeforeLimit(t *testing.T) {
 
 				l.Run(context.Background(), "sys", "audit")
 
-				if tt.name == "iterations" {
-					// The notice is due after the second turn.
-					assert.Equal(t, "data", lastResultContent(model.requests[1]))
-					msg := model.requests[2].Messages[len(model.requests[2].Messages)-1]
-					assert.Equal(t, []ToolResult{
-						{CallID: "2", Content: "data"},
-						{CallID: "3", Content: "data\n\n" + lastStepNotice},
-					}, msg.Results)
-					return
+				for i := 1; i < tt.noticeAt; i++ {
+					assert.NotContains(t, lastResultContent(model.requests[i]), lastStepNotice, "no notice before request %d", tt.noticeAt)
 				}
-				// The notice is due after the first turn.
-				msgs := model.requests[1].Messages
-				require.Len(t, msgs, 3, "the notice is not a separate message")
-				assert.Equal(t, []ToolResult{{CallID: "1", Content: "data\n\n" + lastStepNotice}}, msgs[2].Results)
-				assert.Equal(t, "", msgs[2].Text)
+				msgs := model.requests[tt.noticeAt].Messages
+				require.Len(t, msgs, 2*tt.noticeAt+1, "the notice is not a separate message")
+				assert.Equal(t, tt.want, msgs[len(msgs)-1].Results)
+				assert.Empty(t, msgs[len(msgs)-1].Text)
 			})
 		})
 	}
@@ -200,7 +198,7 @@ func TestRunWithoutFinishPromptEndsOnText(t *testing.T) {
 	out := newLoop(t, model).Run(context.Background(), "sys", "audit")
 
 	assert.Equal(t, "bye", out.Text)
-	assert.Empty(t, out.Reason, "the model simply ended its turn, even with MaxIterations spent")
+	assert.Empty(t, out.Reason, "the model simply ended its turn")
 }
 
 func TestRunSimpleEndIsNotALimitEvenWhenIterationsAreSpent(t *testing.T) {
@@ -276,7 +274,8 @@ func TestRunHandlesParallelCallsWithDone(t *testing.T) {
 	assert.True(t, out.Done)
 	assert.Len(t, a.params, 1)
 	assert.Len(t, submit.params, 1)
-	assert.Len(t, b.params, 1)
+	assert.Len(t, b.params, 1, "calls after the done one still run")
+	assert.Len(t, model.requests, 1)
 }
 
 // confirmerFunc adapts a function to the Confirmer interface.
@@ -670,4 +669,40 @@ func TestNewRejectsNegativeLimits(t *testing.T) {
 			assert.ErrorContains(t, err, tt.want)
 		})
 	}
+}
+
+func TestRunReportsAFullToolEvent(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		boom := errors.New("boom")
+		tool := &fakeTool{
+			name: "t", result: Result{Summary: "3 plugins"}, err: boom,
+			hook: func(context.Context) { time.Sleep(3 * time.Second) },
+		}
+		model := &scriptedModel{t: t, responses: []Response{
+			callResponse(call("1", "t")),
+			callResponse(ToolCall{ID: "2", Name: "t", Params: json.RawMessage(`{"a":1}`)}),
+			textResponse("end"),
+		}}
+		var events []ToolEvent
+		l := newLoopWith(t, Config{Model: model, Tools: []Tool{tool}, OnTool: func(e ToolEvent) { events = append(events, e) }})
+
+		l.Run(context.Background(), "sys", "audit")
+
+		assert.Equal(t, []ToolEvent{
+			{Iteration: 1, Name: "t", Params: json.RawMessage(`{}`), Summary: "3 plugins", Err: boom, Duration: 3 * time.Second},
+			{Iteration: 2, Name: "t", Params: json.RawMessage(`{"a":1}`), Summary: "3 plugins", Err: boom, Duration: 3 * time.Second},
+		}, events)
+	})
+}
+
+func TestRunDoesNotEndWhenADoneToolFails(t *testing.T) {
+	submit := &fakeTool{name: "submit", result: Result{Done: true}, err: errors.New("invalid report")}
+	model := &scriptedModel{t: t, responses: []Response{callResponse(call("1", "submit")), textResponse("end")}}
+
+	out := newLoop(t, model, submit).Run(context.Background(), "sys", "audit")
+
+	assert.False(t, out.Done, "a failed submission does not finish the run")
+	assert.Len(t, model.requests, 2)
+	assert.True(t, model.requests[1].Messages[2].Results[0].IsError)
+	assert.Equal(t, "end", out.Text)
 }
