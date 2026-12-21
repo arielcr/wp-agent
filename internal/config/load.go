@@ -1,0 +1,228 @@
+package config
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"runtime"
+	"time"
+
+	"github.com/goccy/go-yaml"
+	"github.com/goccy/go-yaml/token"
+)
+
+// maxFileSize is the largest config file we read.
+const maxFileSize = 1 << 20
+
+// Defaults, used for every key the file leaves out.
+const (
+	defaultModel         = "claude-sonnet-5-5"
+	defaultEffort        = "medium"
+	defaultMaxIterations = 20
+	defaultMaxTokens     = 200_000
+	defaultTimeout       = 10 * time.Minute
+)
+
+// file is the YAML document as written. Pointers tell a key that is absent
+// from one that is zero, because an explicit 0 limit is an error.
+type file struct {
+	Model  fileModel           `yaml:"model"`
+	Limits fileLimits          `yaml:"limits"`
+	Sites  map[string]fileSite `yaml:"sites"`
+}
+
+type fileModel struct {
+	Name   string `yaml:"name"`
+	Effort string `yaml:"effort"`
+}
+
+type fileLimits struct {
+	MaxIterations *int    `yaml:"max_iterations"`
+	MaxTokens     *int64  `yaml:"max_tokens"`
+	Timeout       *string `yaml:"timeout"`
+}
+
+type fileSite struct {
+	URL       string        `yaml:"url"`
+	Transport string        `yaml:"transport"`
+	SSH       *fileSSH      `yaml:"ssh"`
+	Docker    *fileDocker   `yaml:"docker"`
+	Path      string        `yaml:"path"`
+	Notes     string        `yaml:"notes"`
+	WPPath    string        `yaml:"wp_path"`
+	ErrorLog  string        `yaml:"error_log"`
+	HTTPAuth  *fileHTTPAuth `yaml:"http_auth"`
+}
+
+type fileSSH struct {
+	Host string `yaml:"host"`
+}
+
+type fileDocker struct {
+	Container string `yaml:"container"`
+}
+
+type fileHTTPAuth struct {
+	UsernameEnv string `yaml:"username_env"`
+	PasswordEnv string `yaml:"password_env"`
+}
+
+// Load reads and validates one config file. An empty path means the global
+// file. Environment variables and notes files are not checked here, because
+// other sites may be fine: they are checked when a site is used.
+func Load(path string) (Config, error) {
+	if path == "" {
+		var err error
+		if path, err = globalPath(); err != nil {
+			return Config{}, err
+		}
+	}
+	data, err := readFile(path)
+	if err != nil {
+		return Config{}, err
+	}
+	f, err := parse(path, data)
+	if err != nil {
+		return Config{}, err
+	}
+	f.applyDefaults()
+	if problems := f.validate(); len(problems) > 0 {
+		return Config{}, problemsError(path, problems)
+	}
+	return f.config(path), nil
+}
+
+// globalPath is $XDG_CONFIG_HOME/wp-agent/config.yaml, or
+// ~/.config/wp-agent/config.yaml when that is unset or relative. It is the
+// same on every system, macOS and Windows included.
+func globalPath() (string, error) {
+	base := os.Getenv("XDG_CONFIG_HOME")
+	if !filepath.IsAbs(base) {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", fmt.Errorf("can't find the global config file: no home directory (%w). Pass the file with --config", err)
+		}
+		base = filepath.Join(home, ".config")
+	}
+	return filepath.Join(base, "wp-agent", "config.yaml"), nil
+}
+
+// readFile reads the file. On unix it refuses one that its group or others
+// can write to, because the file chooses programs and files on servers.
+func readFile(path string) ([]byte, error) {
+	f, err := os.Open(path) //nolint:gosec // The user chose this config path.
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, fmt.Errorf("there is no config file at %s. Copy config.example.yaml there and edit it, or pass another file with --config", path)
+		}
+		return nil, fmt.Errorf("can't read the config file %s: %w", path, err)
+	}
+	defer f.Close() //nolint:errcheck // Read-only use.
+
+	info, err := f.Stat()
+	if err != nil {
+		return nil, fmt.Errorf("can't read the config file %s: %w", path, err)
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("the config file %s is not a regular file", path)
+	}
+	if runtime.GOOS != "windows" && info.Mode().Perm()&0o022 != 0 {
+		return nil, fmt.Errorf("the config file %s can be changed by other users, and it chooses programs and files on your servers. Run: chmod go-w %s", path, path)
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxFileSize+1))
+	if err != nil {
+		return nil, fmt.Errorf("can't read the config file %s: %w", path, err)
+	}
+	if len(data) > maxFileSize {
+		return nil, fmt.Errorf("the config file %s is larger than 1 MB", path)
+	}
+	return data, nil
+}
+
+// parse decodes the YAML strictly: an unknown key is an error.
+func parse(path string, data []byte) (file, error) {
+	var f file
+	if err := yaml.UnmarshalWithOptions(data, &f, yaml.Strict()); err != nil && !errors.Is(err, io.EOF) {
+		return file{}, yamlError(path, err)
+	}
+	return f, nil
+}
+
+// yamlError turns a decoder error into one line with the file and line, and
+// leaves out the source excerpt the decoder prints.
+func yamlError(path string, err error) error {
+	var pos interface {
+		GetMessage() string
+		GetToken() *token.Token
+	}
+	if errors.As(err, &pos) {
+		if tok := pos.GetToken(); tok != nil && tok.Position != nil {
+			return fmt.Errorf("%s:%d: %s", path, tok.Position.Line, pos.GetMessage())
+		}
+		return fmt.Errorf("%s: %s", path, pos.GetMessage())
+	}
+	return fmt.Errorf("%s: %w", path, err)
+}
+
+func (f *file) applyDefaults() {
+	if f.Model.Name == "" {
+		f.Model.Name = defaultModel
+	}
+	if f.Model.Effort == "" {
+		f.Model.Effort = defaultEffort
+	}
+	if f.Limits.MaxIterations == nil {
+		v := defaultMaxIterations
+		f.Limits.MaxIterations = &v
+	}
+	if f.Limits.MaxTokens == nil {
+		v := int64(defaultMaxTokens)
+		f.Limits.MaxTokens = &v
+	}
+	if f.Limits.Timeout == nil {
+		v := defaultTimeout.String()
+		f.Limits.Timeout = &v
+	}
+}
+
+// config converts a validated file. The timeout is known to parse.
+func (f file) config(path string) Config {
+	timeout, _ := time.ParseDuration(*f.Limits.Timeout)
+	c := Config{
+		Model: Model{Name: f.Model.Name, Effort: f.Model.Effort},
+		Limits: Limits{
+			MaxIterations: *f.Limits.MaxIterations,
+			MaxTokens:     *f.Limits.MaxTokens,
+			Timeout:       timeout,
+		},
+		Sites: make(map[string]Site, len(f.Sites)),
+		path:  path,
+	}
+	dir := filepath.Dir(path)
+	for name, s := range f.Sites {
+		site := Site{
+			Name:      name,
+			URL:       s.URL,
+			Transport: s.Transport,
+			Path:      s.Path,
+			Notes:     s.Notes,
+			WPPath:    s.WPPath,
+			ErrorLog:  s.ErrorLog,
+			dir:       dir,
+		}
+		if s.SSH != nil {
+			site.SSH = SSH{Host: s.SSH.Host}
+		}
+		if s.Docker != nil {
+			site.Docker = Docker{Container: s.Docker.Container}
+		}
+		if s.HTTPAuth != nil {
+			site.HTTPAuth = &HTTPAuth{UsernameEnv: s.HTTPAuth.UsernameEnv, PasswordEnv: s.HTTPAuth.PasswordEnv}
+		}
+		c.Sites[name] = site
+	}
+	return c
+}

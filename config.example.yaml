@@ -1,0 +1,39 @@
+# wp-agent configuration. Copy this file to ~/.config/wp-agent/config.yaml
+# (or $XDG_CONFIG_HOME/wp-agent/config.yaml) and edit it.
+#
+# This file never holds a secret. Passwords come from environment variables
+# whose names you give here. Keep the file writable only by you: it chooses
+# programs and files on your servers.
+
+model:
+  name: claude-sonnet-5-5   # claude-opus-5-5 is available too
+  effort: medium            # low, medium, high, xhigh or max
+
+# Bounds for one run. Every value must be greater than 0.
+limits:
+  max_iterations: 20        # tool-use turns
+  max_tokens: 200000        # tokens the model may use
+  timeout: 10m              # total time, such as 90s or 10m
+
+sites:
+  # A site reached over SSH.
+  staging:
+    url: https://staging.example.com
+    transport: ssh          # ssh or docker
+    ssh:
+      host: example-staging # an alias from ~/.ssh/config, or user@host
+    path: /var/www/html     # the WordPress directory on the server
+    notes: notes/staging.md # optional context for the model, inside this file's directory, up to 16 KB
+    wp_path: /usr/local/bin/wp          # optional: where WP-CLI is installed
+    error_log: /var/log/php/staging.log # optional: the PHP error log
+    http_auth:              # optional: for a site behind basic auth
+      username_env: STAGING_USER        # names of environment variables,
+      password_env: STAGING_PASSWORD    # never the values
+
+  # The demo site. It works after `make demo-up`.
+  demo:
+    url: http://localhost:8080
+    transport: docker
+    docker:
+      container: wp-agent-demo-cli
+    path: /var/www/html
