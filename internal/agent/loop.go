@@ -29,6 +29,10 @@ func New(cfg Config) (*Loop, error) {
 	if cfg.Model == nil {
 		return nil, errors.New("agent: model is required")
 	}
+	if lim := cfg.Limits; lim.MaxIterations < 0 || lim.MaxTokens < 0 || lim.Timeout < 0 {
+		return nil, fmt.Errorf("agent: limits must not be negative (MaxIterations %d, MaxTokens %d, Timeout %s)",
+			lim.MaxIterations, lim.MaxTokens, lim.Timeout)
+	}
 	switch cfg.Approval {
 	case domain.ApprovalReadOnly, domain.ApprovalConfirm, domain.ApprovalAuto:
 	default:
@@ -69,6 +73,10 @@ type run struct {
 	history []Message
 	out     Outcome
 	start   time.Time
+	// toolDeadline is when tools stop being allowed to run while the run is not
+	// final, so the last model call keeps its share of the timeout. It is zero
+	// when there is no timeout.
+	toolDeadline time.Time
 	// finishSent is true once FinishPrompt has been appended.
 	finishSent bool
 	// final is true once the next model call has been announced as the last
@@ -105,6 +113,9 @@ func (l *Loop) Run(ctx context.Context, system, first string) Outcome {
 		defer cancel()
 	}
 	r := &run{system: system, history: []Message{{Role: RoleUser, Text: first}}, start: time.Now()}
+	if timeout := l.cfg.Limits.Timeout; timeout > 0 {
+		r.toolDeadline = r.start.Add(timeout * (100 - warnTimeoutPercent) / 100)
+	}
 	for {
 		if reason := interruption(ctx); reason != "" {
 			r.out.Reason = reason
@@ -145,11 +156,17 @@ func (l *Loop) endTurn(r *run, text string) bool {
 	verdict := l.nextCall(r)
 	asking := l.cfg.FinishPrompt != "" && !r.finishSent
 	if asking && verdict.allowed {
+		// Keep the answer in case the follow-up fails or comes back empty.
+		if text != "" {
+			r.out.Text = text
+		}
 		r.finishSent = true
 		r.history = append(r.history, Message{Role: RoleUser, Text: l.cfg.FinishPrompt})
 		return false
 	}
-	r.out.Text = text
+	if text != "" {
+		r.out.Text = text
+	}
 	// The reason is empty when the model simply ended its turn. A limit only
 	// shows when this was its last call or it prevented the finish prompt.
 	if wasFinal || (asking && !verdict.allowed) {
@@ -160,7 +177,16 @@ func (l *Loop) endTurn(r *run, text string) bool {
 
 // toolTurn runs the calls of one turn and reports whether the run ended.
 func (l *Loop) toolTurn(ctx context.Context, r *run, calls []ToolCall) bool {
-	turn := l.runCalls(ctx, r.out.Iterations, calls)
+	// While the run is not final, tools stop at the tool deadline so the last
+	// model call keeps its share of the timeout. On the final turn they get
+	// the run's own context.
+	toolCtx := ctx
+	if !r.final && !r.toolDeadline.IsZero() {
+		var cancel context.CancelFunc
+		toolCtx, cancel = context.WithDeadline(ctx, r.toolDeadline)
+		defer cancel()
+	}
+	turn := l.runCalls(ctx, toolCtx, r.out.Iterations, calls)
 	switch {
 	case turn.done:
 		r.history = append(r.history, Message{Role: RoleUser, Results: turn.results})
@@ -197,15 +223,15 @@ type turnResult struct {
 	connLost bool
 }
 
-// runCalls executes calls one at a time, in order, and stops early only when
-// ctx is done.
-func (l *Loop) runCalls(ctx context.Context, iteration int, calls []ToolCall) turnResult {
+// runCalls executes calls one at a time, in order, with toolCtx. It stops early
+// only when the run's own ctx is done.
+func (l *Loop) runCalls(ctx, toolCtx context.Context, iteration int, calls []ToolCall) turnResult {
 	turn := turnResult{results: make([]ToolResult, 0, len(calls))}
 	for _, call := range calls {
 		if ctx.Err() != nil {
 			break
 		}
-		res, done, connLost := l.runCall(ctx, iteration, call)
+		res, done, connLost := l.runCall(toolCtx, iteration, call)
 		turn.results = append(turn.results, res)
 		turn.done = turn.done || done
 		turn.connLost = turn.connLost || connLost
@@ -286,6 +312,8 @@ func (l *Loop) confirm(ctx context.Context, tool Tool, params json.RawMessage) e
 		return denied("the confirmation failed", err)
 	case !ok:
 		return denied("the user declined it", nil)
+	case ctx.Err() != nil:
+		return denied("time ran out or the run was cancelled while it waited for approval", ctx.Err())
 	default:
 		return nil
 	}

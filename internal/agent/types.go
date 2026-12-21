@@ -156,7 +156,10 @@ type Config struct {
 type Outcome struct {
 	// Done is true when a tool ended the run.
 	Done bool
-	// Text is the model's final text when it ended its turn without a tool.
+	// Text is the latest non-empty text the model gave when it ended its turn
+	// without a tool call. It is kept even when the follow-up call fails or
+	// comes back empty. When Done is true, the tool's submission wins and Text
+	// is only a fallback.
 	Text string
 	// Reason explains why the run did not finish normally.
 	Reason     string

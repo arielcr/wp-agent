@@ -279,6 +279,11 @@ func TestRunHandlesParallelCallsWithDone(t *testing.T) {
 	assert.Len(t, b.params, 1)
 }
 
+// confirmerFunc adapts a function to the Confirmer interface.
+type confirmerFunc func(ctx context.Context, a Action) (bool, error)
+
+func (f confirmerFunc) Confirm(ctx context.Context, a Action) (bool, error) { return f(ctx, a) }
+
 type fakeConfirmer struct {
 	answer  bool
 	err     error
@@ -555,4 +560,114 @@ func TestDeadlineEndsRunWithTimeout(t *testing.T) {
 			assert.Len(t, model.requests, 1)
 		})
 	})
+}
+
+// honorsContext is a tool hook that works for d, or until its context is done.
+func honorsContext(d time.Duration) func(context.Context) {
+	return func(ctx context.Context) {
+		select {
+		case <-time.After(d):
+		case <-ctx.Done():
+		}
+	}
+}
+
+func TestToolsLeaveRoomForTheLastTurn(t *testing.T) {
+	t.Run("five slow calls in one turn", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			tool := &fakeTool{name: "t", result: Result{Content: "data"}, hook: honorsContext(25 * time.Second)}
+			submit := &fakeTool{name: "submit", result: Result{Done: true}}
+			model := &scriptedModel{t: t, responses: []Response{
+				callResponse(call("1", "t"), call("2", "t"), call("3", "t"), call("4", "t"), call("5", "t")),
+				callResponse(call("6", "submit")),
+			}}
+			l := newLoopWith(t, Config{Model: model, Tools: []Tool{tool, submit}, Limits: Limits{Timeout: 100 * time.Second}})
+
+			out := l.Run(context.Background(), "sys", "audit")
+
+			assert.True(t, out.Done)
+			assert.Empty(t, out.Reason)
+			require.Len(t, model.requests, 2)
+			assert.Contains(t, lastResultContent(model.requests[1]), lastStepNotice)
+		})
+	})
+	t.Run("a slow call before the submission", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			slow := &fakeTool{name: "slow", hook: func(ctx context.Context) { <-ctx.Done() }}
+			submit := &fakeTool{name: "submit", result: Result{Done: true}}
+			model := &scriptedModel{t: t, responses: []Response{callResponse(call("1", "slow"), call("2", "submit"))}}
+			l := newLoopWith(t, Config{Model: model, Tools: []Tool{slow, submit}, Limits: Limits{Timeout: 100 * time.Second}})
+
+			out := l.Run(context.Background(), "sys", "audit")
+
+			assert.True(t, out.Done)
+			assert.Len(t, submit.params, 1)
+		})
+	})
+	t.Run("the last turn gets the whole deadline", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			var deadlines []time.Duration
+			start := time.Now()
+			tool := &fakeTool{name: "t", hook: func(ctx context.Context) {
+				d, _ := ctx.Deadline()
+				deadlines = append(deadlines, d.Sub(start))
+				time.Sleep(95 * time.Second)
+			}}
+			model := &scriptedModel{t: t, responses: []Response{callResponse(call("1", "t")), callResponse(call("2", "t"))}}
+			l := newLoopWith(t, Config{Model: model, Tools: []Tool{tool}, Limits: Limits{Timeout: 100 * time.Second}})
+
+			out := l.Run(context.Background(), "sys", "audit")
+
+			assert.Equal(t, []time.Duration{90 * time.Second, 100 * time.Second}, deadlines)
+			assert.Equal(t, "timeout", out.Reason)
+		})
+	})
+}
+
+func TestTimeoutReserveBoundaryIsInclusive(t *testing.T) {
+	tests := []struct {
+		name       string
+		sleep      time.Duration
+		wantNotice bool
+	}{
+		{name: "11 percent remains", sleep: 89 * time.Second},
+		{name: "exactly 10 percent remains", sleep: 90 * time.Second, wantNotice: true},
+		{name: "9 percent remains", sleep: 91 * time.Second, wantNotice: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				tool := &fakeTool{name: "t", result: Result{Content: "data"}, hook: func(context.Context) { time.Sleep(tt.sleep) }}
+				model := &scriptedModel{t: t, responses: []Response{callResponse(call("1", "t")), textResponse("end")}}
+				l := newLoopWith(t, Config{Model: model, Tools: []Tool{tool}, Limits: Limits{Timeout: 100 * time.Second}})
+
+				l.Run(context.Background(), "sys", "audit")
+
+				got := lastResultContent(model.requests[1])
+				if tt.wantNotice {
+					assert.Equal(t, "data\n\n"+lastStepNotice, got)
+				} else {
+					assert.Equal(t, "data", got)
+				}
+			})
+		})
+	}
+}
+
+func TestNewRejectsNegativeLimits(t *testing.T) {
+	tests := []struct {
+		name   string
+		limits Limits
+		want   string
+	}{
+		{name: "iterations", limits: Limits{MaxIterations: -1}, want: "MaxIterations"},
+		{name: "tokens", limits: Limits{MaxTokens: -1}, want: "MaxTokens"},
+		{name: "timeout", limits: Limits{Timeout: -time.Second}, want: "Timeout"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := New(Config{Model: &scriptedModel{t: t}, Limits: tt.limits})
+			assert.ErrorContains(t, err, tt.want)
+		})
+	}
 }

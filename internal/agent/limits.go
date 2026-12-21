@@ -23,8 +23,9 @@ const (
 )
 
 // warnTokenPercent is the share of the token budget after which the next model
-// call is the last one. warnTimeoutPercent is the share of the timeout that
-// must still remain for the run to carry on.
+// call is the last one. warnTimeoutPercent is the share of the timeout kept
+// for the last call: tools stop that early, and the next call is the last one
+// once this much or less remains.
 const (
 	warnTokenPercent   = 90
 	warnTimeoutPercent = 10
@@ -58,7 +59,7 @@ func (l *Loop) nextCall(r *run) callVerdict {
 		reason = reasonIterations
 	case lim.MaxTokens > 0 && r.out.Usage.Billable()*100 >= lim.MaxTokens*warnTokenPercent:
 		reason = reasonTokens
-	case lim.Timeout > 0 && (lim.Timeout-time.Since(r.start))*100 < lim.Timeout*warnTimeoutPercent:
+	case lim.Timeout > 0 && (lim.Timeout-time.Since(r.start))*100 <= lim.Timeout*warnTimeoutPercent:
 		reason = reasonTimeout
 	}
 	if reason == "" {

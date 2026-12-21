@@ -204,3 +204,57 @@ func TestNewRejectsNilModel(t *testing.T) {
 	_, err := New(Config{})
 	assert.Error(t, err)
 }
+
+func TestRunKeepsTheTextWhenTheFollowUpFails(t *testing.T) {
+	tests := []struct {
+		name       string
+		followUp   func() (Response, error)
+		wantReason string
+	}{
+		{
+			name:       "the call fails",
+			followUp:   func() (Response, error) { return Response{}, errors.New("overloaded") },
+			wantReason: "model error: overloaded",
+		},
+		{
+			name:     "the answer is empty",
+			followUp: func() (Response, error) { return textResponse(""), nil },
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			n := 0
+			model := modelFunc(func(context.Context, Request) (Response, error) {
+				n++
+				if n == 1 {
+					return textResponse("my findings"), nil
+				}
+				return tt.followUp()
+			})
+			l := newLoopWith(t, Config{Model: model, FinishPrompt: "Please submit."})
+
+			out := l.Run(context.Background(), "sys", "audit")
+
+			assert.Equal(t, "my findings", out.Text)
+			assert.Equal(t, tt.wantReason, out.Reason)
+			assert.False(t, out.Done)
+		})
+	}
+}
+
+func TestRunDoesNotExecuteAfterCancelDuringConfirmation(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	mutating := &fakeTool{name: "flush_cache", perm: domain.PermissionMutating}
+	confirmer := confirmerFunc(func(context.Context, Action) (bool, error) {
+		cancel()
+		return true, nil
+	})
+	model := &scriptedModel{t: t, responses: []Response{callResponse(call("1", "flush_cache"))}}
+	l := newLoopWith(t, Config{Model: model, Tools: []Tool{mutating}, Approval: domain.ApprovalConfirm, Confirmer: confirmer})
+
+	out := l.Run(ctx, "sys", "audit")
+
+	assert.Empty(t, mutating.params, "an approved action must not run once the run is cancelled")
+	assert.Equal(t, "interrupted", out.Reason)
+	assert.Len(t, model.requests, 1)
+}
