@@ -282,7 +282,7 @@ A narrowing parameter changes only what the model reads, never the facts. Otherw
 |---|---|---|---|
 | `home-page-error` | home response | Unreachable or 5xx (4xx or a redirect that leaves the site: warning) | critical |
 | `code-load-failure` | code load | PHP fatal error when plugins and theme are loaded | critical |
-| `recent-fatal-errors` | error log | Fatal error last seen within 7 days (older: info) | critical |
+| `recent-fatal-errors` | error log | Fatal error last seen within 7 days (without a date: warning, older: info) | critical |
 | `php-end-of-life` | site | PHP version no longer gets security fixes (within 90 days: info) | warning |
 | `core-update` | core updates | Newer core available (minor: warning, major: info) | warning |
 | `plugin-updates` | plugins | Updates available and installable | warning |
@@ -299,7 +299,7 @@ A narrowing parameter changes only what the model reads, never the facts. Otherw
 | `inactive-plugins` | plugins | Installed but inactive | info |
 | `slow-ttfb` | home page | Median TTFB over 800 ms | info |
 | `php-version-mismatch` | site, home page | The web server exposes a PHP version other than WP-CLI's | info |
-| `security-headers` | home page | Common security headers missing | info |
+| `security-headers` | home response, home page | Common security headers missing | info |
 | `many-transients` | options | More than 1,000 transients | info |
 
 - The three leftover rules share one small Go table that maps well-known prefixes to plugin slugs. They only state what the table knows. Unknown prefixes are left for the model to trace with `find_in_code`. This keeps rules certain and gives the model real work.

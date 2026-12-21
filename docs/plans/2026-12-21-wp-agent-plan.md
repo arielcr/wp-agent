@@ -468,7 +468,7 @@ func All(now func() time.Time) []Rule // in the order of the spec's table
 func Evaluate(rs []Rule, f domain.Facts) ([]domain.Finding, []domain.Skipped)
 ```
 
-- [ ] **Step 1: Failing tests.** One table test per rule, covering each severity, the boundary and a case that doesn't fire. Exact boundaries: autoload fires above 800,000 bytes; TTFB above 800 ms; transients above 1,000; a fatal error exactly 7 days old is critical, and older is info; PHP support ending in 90 days or less is info, and already ended is warning; two active page caches fire, one active and one inactive don't.
+- [ ] **Step 1: Failing tests.** One table test per rule, covering each severity, the boundary and a case that doesn't fire. Exact boundaries: autoload fires above 800,000 bytes; TTFB above 800 ms; transients above 1,000; a fatal error exactly 7 days old is critical, one without a date is warning, and older is info; PHP support ending in 90 days or less is info, and already ended is warning; two active page caches fire, one active and one inactive don't.
   - `TestEvaluateReportsMissingFacts`: a rule with a missing fact is in `Skipped` with the recorded reason. When nobody tried to gather it, the reason is empty: rules don't know tool names, and Task 16 fills it in.
   - `TestFindingsAreSortedBySeverity`: critical first, table order within a severity.
   - `TestFindingIDsAreUniqueAndStable`: `blocked-update/acme-forms`.
