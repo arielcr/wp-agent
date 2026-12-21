@@ -1,0 +1,421 @@
+# wp-agent: design
+
+Status: approved
+Date: 2026-12-21
+
+Items marked **(call)** are choices made while writing this document rather than original requirements. They were reviewed and approved with the rest.
+
+## 1. Intent
+
+wp-agent is an open-source CLI, written in Go, that audits WordPress sites. It connects over SSH, uses WP-CLI and a few HTTP checks as tools, and runs an agent loop in which an LLM investigates what the checks found.
+
+```
+wp-agent audit --site staging
+wp-agent ask --site staging "why is the site slow?"
+```
+
+It is a public portfolio project. Someone reading the repository should see senior-level, idiomatic Go, and someone running it should get an audit they would act on. Code quality, structure and documentation count as much as features.
+
+### Goals
+
+- A repeatable audit: two runs on an unchanged site give the same findings, severities and exit code. The one exception is response time, which depends on the network, so it is only ever an `info` finding.
+- A real investigation: after the checks, the model decides what to look into and explains causes.
+- Safe by default: nothing changes on the site, and no model output reaches a shell.
+- Easy to extend: a new tool or rule never touches the loop.
+
+### Non-goals
+
+- Fixing sites. One mutating tool is added at the end to prove the permission system.
+- Generic SSH automation, or any tool that runs a command chosen by the model.
+- Auditing every site of a multisite network. The MVP reports that a site is multisite and audits the main site.
+- A rule engine, a DSL or user-defined rules.
+
+### Anti-goals
+
+The project has failed, even if it works, if:
+
+- the audit is a fixed script with an LLM summary at the end;
+- a model can change a severity or an exit code;
+- a check is skipped without the report saying so;
+- the code reads like Java: layers, factories and interfaces that have one implementation and no test that needs them.
+
+## 2. Approaches considered
+
+Where should the rules that produce findings live?
+
+1. **Inside each tool.** Fewest parts. But some findings need facts from two tools (a blocked update needs the plugin list and the PHP version), so tools would call each other.
+2. **A separate rule set over collected facts. Chosen.** Tools return typed facts. Rules are small functions over those facts. `audit` and `ask` share one path, the loop knows nothing about rules, and each rule is trivial to table-test. The cost is one more concept, and in `ask` some rules stay unevaluated.
+3. **Checks exposed as tools.** Each check gathers its own data and judges it. Cross-tool findings are easy, but commands are repeated over SSH and the model sees two overlapping kinds of tool.
+
+## 3. Behavior
+
+### 3.1 `audit`
+
+1. Open the connection. If that fails, stop with exit code 3.
+2. Run the **baseline**: eight tools, always the same, always in the same order. No model is involved.
+3. Evaluate the rules on the collected facts. **Findings and exit code are final here.** Nothing the model does later changes them, not even a successful retry of a tool that failed.
+4. Start the agent loop. The first message carries the baseline output, the findings with their IDs, the tools that failed, and the site notes if there are any.
+5. The model investigates with any read-only tool until it calls `submit_report`, or a limit is reached.
+6. Assemble and print the report.
+
+```
+Baseline   8 checks, 3 findings
+Investigating
+  → list_autoloaded_options(limit=10)
+  → find_in_code("acme_cache_")      no matches in installed code
+
+WARNING  Autoloaded options are 2.4 MB                [rule: autoload-size]
+         Cause: 1.9 MB is acme_cache_*, and no installed code uses it.
+         Likely left behind by a removed plugin.
+
+Model observations (don't affect severity or exit code)
+  • The log errors stop on the date of the last plugin update.
+```
+
+This is the agreed format, and the README uses it. Progress goes to stderr and the report to stdout.
+
+`audit --no-llm` stops after step 3. It needs no API key, so it suits cron, CI and anyone trying the repo. Without that flag, missing model credentials are a configuration error reported before connecting, with a hint about `--no-llm`. **(call)**
+
+### 3.2 `ask`
+
+The loop starts with the question and no facts. The model picks its tools. After each call, rules whose facts are complete run, and new findings are appended to that tool's result, with their rule-defined severity. A fact is written once per run, so repeating a call can't make a finding disappear.
+
+The report has the answer, the findings that came up, the model's observations, and a **Not evaluated** section listing every rule that lacked facts and which tool would provide them:
+
+```
+Not evaluated in this run
+  leftover-tables    needs list_plugins
+  page-cache-miss    needs http_check
+```
+
+`audit` shows the same section, with the reason. There are two kinds of reason:
+
+- **Failed:** the data exists but couldn't be read, for example after a timeout. This counts towards exit code 3.
+- **Not applicable:** there is nothing to judge, for example no error log was found or a check was turned off by a flag. This doesn't affect the exit code.
+
+### 3.3 The model's report
+
+The model finishes by calling `submit_report`:
+
+| Field | Meaning |
+|---|---|
+| `summary` | Short overall reading. In `ask`, the answer |
+| `explanations[]` | `finding_id`, `cause`, `recommendation` |
+| `observations[]` | `title`, `detail`, `evidence` (what it saw and with which tool) |
+
+There is no severity field. An unknown `finding_id` returns an error the model can correct. If the model ends its turn without calling the tool, it is asked once to do so. If it still doesn't, its text becomes the summary. The provider's "force this tool" option isn't used, because current Claude models reject it.
+
+If the API fails, refuses or runs out of budget, the report still has every rule finding and says the investigation is incomplete and why.
+
+### 3.4 Exit codes **(call)**
+
+| Code | Meaning |
+|---|---|
+| 0 | Completed, no finding at or above `--fail-on` |
+| 1 | At least one finding at or above `--fail-on` (`info`, `warning`, `critical`, `none`; default `critical`) |
+| 2 | Usage or configuration error |
+| 3 | Could not complete: no connection, or some facts failed and nothing reached the threshold |
+
+Only rule findings count. A failed or incomplete investigation never changes the exit code of `audit`. `ask` returns 0 when there is an answer, 3 when there isn't, 2 for usage errors, and ignores `--fail-on`.
+
+### 3.5 Commands and flags
+
+- `audit`, `ask`, `init`, `version`.
+- `--site` (optional when only one site is configured), `--output text|json`, `--fail-on`, `--no-llm`, `--strict-read-only`, `--approval`, `--non-interactive`, `--model`, `--max-iterations`, `--timeout`, `--config`, `--verbose`.
+- `--verbose` logs every loop iteration with `log/slog`: tool, parameters, duration, result size, tokens.
+- JSON output carries `schema_version`, findings, observations, unevaluated rules, investigation status and token usage.
+- `init` asks for the first site interactively, tests the connection and writes the global config. It never asks for or stores a secret.
+
+## 4. Architecture
+
+Ports and adapters, with each interface declared in the package that uses it. There is no `ports` package.
+
+```
+cmd/wp-agent/          main: wiring only
+internal/
+  domain/              Finding, Severity, Report, Observation, Facts, Permission
+  agent/               the loop; declares Model, Tool, Confirmer
+  tools/               one file per tool; declares Runner, Prober
+  wpcli/               builds WP-CLI argument lists, decodes JSON into facts
+  rules/               the list of rules
+  audit/               use cases Audit and Ask: baseline, rule evaluation, report
+  sanitize/            truncation, secret masking, control characters
+  adapter/
+    anthropic/         Model
+    sshexec/           Runner over the system ssh binary
+    dockerexec/        Runner over docker exec
+    httpprobe/         Prober
+    terminal/          Confirmer
+  config/              loading, precedence, validation
+  render/              text and JSON
+  cli/                 cobra commands
+```
+
+Dependencies point inward: `domain` imports nothing from the project, `agent` imports only `domain`, and adapters are imported only by the wiring.
+
+### 4.1 Core types
+
+Signatures are indicative.
+
+```go
+// package agent
+type Model interface {
+    Next(ctx context.Context, req Request) (Response, error)
+}
+
+type Tool interface {
+    Name() string
+    Description() string
+    Schema() json.RawMessage
+    Permission() domain.Permission
+    Execute(ctx context.Context, params json.RawMessage) (Result, error)
+}
+
+type Result struct {
+    Content string       // what the model reads
+    Facts   domain.Facts // what the rules read; zero when there are none
+    Done    bool         // ends the loop (submit_report)
+}
+
+type Confirmer interface {
+    Confirm(ctx context.Context, action Action) (bool, error)
+}
+
+// package tools
+type Runner interface {
+    Run(ctx context.Context, argv []string) (Output, error)
+}
+
+// package rules
+type Rule struct {
+    ID    string
+    Needs []domain.FactKind
+    Check func(domain.Facts) []domain.Finding
+}
+```
+
+- `domain.Facts` is a struct with one pointer per kind. `nil` means not gathered, and a reason is kept next to it (failed or not applicable).
+- Kinds are small, so one failed command doesn't discard the rest of a tool's data: site, core updates, plugins, update blocks, code load, themes, tables, options, transients, cron, error log, home response, home page. *Update blocks* exists only when WP-CLI can report them. *Home response* is the outcome of the request. *Home page* (timing and headers) exists only when the configured host answered 200, so no rule judges the wrong page.
+- Rules are one slice, in report order. Evaluation is a loop over it: missing facts put the rule under "not evaluated", otherwise `Check` runs. That is the whole mechanism.
+- Findings are always recomputed from all the facts, so there is no incremental state to get wrong.
+- Finding IDs are stable: the rule ID, plus a subject when a rule can fire more than once (`blocked-update/acme-forms`).
+- In `ask`, rule evaluation is attached to tools as a wrapper in the `audit` package. The loop never learns that rules exist.
+
+### 4.2 The loop
+
+- Runs until a result has `Done`, or it reaches the iteration limit (default 20), the token budget (default 200,000, not counting input read from the prompt cache) or the total timeout (default 10 minutes, baseline included). All are configurable. **(call)**
+- Every limit keeps room for one last turn. When any of them is close, the tool result itself tells the model to submit now, so its explanations aren't lost.
+- Tool calls run one at a time. Shared hosts limit processes, and ordered logs are easier to follow. **(call)**
+- Tool failures go back to the model as structured errors with a `kind`: `invalid_params`, `unknown_tool`, `timeout`, `killed_by_host`, `connection_lost`, `denied`, `failed`. They never crash the loop. `connection_lost` ends the investigation, because every later call would fail too.
+- Cancelling the context (Ctrl-C) stops the running tool, closes the connection and prints what is known so far.
+- History is append-only. Claude models tie their thinking blocks to the exact conversation, and append-only history keeps the prompt cache valid.
+- An assistant turn carries the provider's original content as an opaque value that only its adapter reads. This keeps the loop provider-neutral without losing what a provider needs back.
+
+### 4.3 Anthropic adapter
+
+- Official Go SDK (`anthropic-sdk-go/v2`), Messages API, with streaming accumulated inside the adapter.
+- Default model `claude-sonnet-5-5` at `medium` effort. An audit can use up to 20 iterations and 200,000 tokens, so the default has to be affordable to try. `claude-opus-5-5` is available through the config or `--model`.
+- Prompt caching on the system prompt, the tools and the conversation tail.
+- **Refusals:** safety classifiers can decline security-related content, and an audit full of error logs is exactly that. The adapter turns on server-side fallback (beta), so another model answers inside the same call. That model is billed at its own price, and the README says so. If that is refused too, the loop gets a typed refusal and the investigation is marked incomplete. **(call)**
+- Retries are the SDK's. Credentials use the SDK's own resolution, so `ANTHROPIC_API_KEY` and an `ant auth login` session both work.
+
+## 5. Tools
+
+| Tool | Baseline | Parameters | Source |
+|---|---|---|---|
+| `site_info` | yes | none | `core version`, `cli info`, `config list` for named constants, active theme |
+| `check_core_updates` | yes | none | `core check-update` |
+| `list_plugins` | yes | none | `plugin list` |
+| `list_themes` | yes | none | `theme list` |
+| `db_overview` | yes | none | `db size --tables --all-tables-with-prefix`, `option list` (names and sizes), `transient list` (names) |
+| `list_cron_events` | yes | none | `cron event list` |
+| `read_error_log` | yes | `contains`, `limit` | log discovery, then the end of the file |
+| `http_check` | yes, on `/` | `path` | HTTP GET from the user's machine |
+| `list_autoloaded_options` | no | `prefix`, `limit` | `option list`: names and sizes, never values |
+| `find_in_code` | no | `text`, `limit` | fixed-string search in `wp-content` |
+| `submit_report` | no | see 3.3 | none |
+
+A narrowing parameter changes only what the model reads, never the facts. Otherwise a filtered log could hide a finding. For `http_check`, only the home page produces facts.
+
+### 5.1 WP-CLI
+
+- Every call uses `--format=json` and is decoded into typed facts. Table output is never parsed. **One exception:** `wp core version` has no JSON output. It prints a single value, which is validated against a version pattern.
+- `wp eval` is never used, not even with constant code.
+- `wp config list` is always called with `--strict` and a fixed list of harmless constants. Database credentials, keys and salts are never requested.
+- **WP-CLI older than 2.12 still works, with one check less.** Many shared hosts ship their own version and users can't upgrade it. Those versions can't tell a blocked update from an installable one, so:
+  - the run continues and prints a warning with an upgrade hint;
+  - `blocked-update` is not evaluated, with the reason "WP-CLI version too old". This doesn't affect the exit code;
+  - `plugin-updates` and `theme-updates` say that some updates may not be installable;
+  - output differences are handled, such as empty output instead of an empty list when core is up to date.
+- Calls use `--skip-plugins --skip-themes`, so an audit runs as little site code as possible. The exception is `list_plugins` and `list_themes`, because commercial plugins only report updates when loaded. If `list_plugins` hits a PHP fatal error, it retries with both flags and records a code load failure, which is itself a finding. Timeouts and kills are tool failures, not findings.
+- `wp` is found through the remote `PATH`. Non-interactive SSH sessions often have a reduced one, so `wp_path` can give an absolute path.
+- `--allow-root` is never passed, because it would run site code as root. The error tells the user to connect as the site's owner.
+- PHP notices can be printed before the JSON. The decoder skips leading lines until the JSON starts and fails clearly if there is none.
+- WP-CLI reports the PHP version of the command line, which can differ from the web server's. PHP rules use that version and say so. If a response header exposes a different one, a separate finding points it out.
+
+### 5.2 `read_error_log`
+
+- **Discovery**, first match wins: `error_log` in the site config, a path in `WP_DEBUG_LOG`, `wp-content/debug.log`, then `php_errorlog` and `error_log` in the web root. If nothing is found, the result lists the paths that were tried and the log rules are not applicable.
+- Fetches at most the last 2 MB. The `contains` filter is a fixed string applied in Go, so it never reaches the server.
+- Groups repeated entries after removing timestamps and variable numbers. Each group has a level, count, first seen and last seen.
+- If the log is under the web root, an HTTP request checks whether it is publicly readable. Only the status is kept.
+
+### 5.3 `http_check`
+
+- The scheme and host always come from the site config. The model supplies only a path, which must start with a single `/`. The final URL is parsed again and rejected if its host changed. Query strings and `/wp-cron.php` are rejected, because on WordPress a plain GET can add to a cart or run scheduled jobs.
+- Redirects are followed only within the same host. A redirect elsewhere is reported, not followed.
+- Records status, total time, TTFB, and cache and security headers. The home page is requested three times in a row: the last response shows whether a cache is working, and TTFB is the median.
+- Timing is measured from the user's machine, and the report says so.
+
+### 5.4 `find_in_code`
+
+- `grep` with fixed strings only, limited to PHP files in `plugins`, `themes` and `mu-plugins`.
+- 3 to 200 characters, no line breaks, at most 50 results, 20-second timeout.
+- Returns the plugin or theme, file and line number, but not the line's content, since code can hold hardcoded keys. **(call)**
+
+## 6. Rules
+
+| ID | Needs | Fires when | Severity |
+|---|---|---|---|
+| `home-page-error` | home response | Unreachable or 5xx (4xx or a redirect to another host: warning) | critical |
+| `code-load-failure` | code load | PHP fatal error when plugins and theme are loaded | critical |
+| `recent-fatal-errors` | error log | Fatal error last seen within 7 days (older: info) | critical |
+| `php-end-of-life` | site | PHP version no longer gets security fixes (within 90 days: info) | warning |
+| `core-update` | core updates | Newer core available (minor: warning, major: info) | warning |
+| `plugin-updates` | plugins | Updates available and installable | warning |
+| `theme-updates` | themes | Updates available and installable | warning |
+| `blocked-update` | update blocks | An update exists but the site doesn't meet its requirements, such as the PHP version | warning |
+| `public-error-log` | error log | The log is publicly readable | warning |
+| `debug-display` | site | Errors are shown to visitors | warning |
+| `autoload-size` | options | Autoloaded options over 800 KB | warning |
+| `cache-overlap` | plugins | Two or more page-cache plugins active | warning |
+| `page-cache-miss` | home page | A cache header is present and the last request still misses (no cache header at all: info) | warning |
+| `leftover-tables` | tables, plugins | Tables of a known plugin that isn't installed | info |
+| `leftover-options` | options, plugins | Autoloaded options of a known plugin that isn't installed | info |
+| `orphaned-cron` | cron, plugins | Events of a known plugin that isn't installed | info |
+| `inactive-plugins` | plugins | Installed but inactive | info |
+| `slow-ttfb` | home page | Median TTFB over 800 ms | info |
+| `php-version-mismatch` | site, home page | The web server exposes a PHP version other than WP-CLI's | info |
+| `security-headers` | home page | Common security headers missing | info |
+| `many-transients` | transients | More than 1,000 transients | info |
+
+- The three leftover rules share one small Go table that maps well-known prefixes to plugin slugs. They only state what the table knows. Unknown prefixes are left for the model to trace with `find_in_code`. This keeps rules certain and gives the model real work.
+- Thresholds are Go constants. Rules that depend on the date receive the clock.
+- A test checks that the baseline supplies the facts of every rule, so `audit` can always evaluate all of them.
+
+## 7. Execution and security
+
+### 7.1 SSH
+
+- Uses the system `ssh` binary, so `~/.ssh/config`, agents, jump hosts and `known_hosts` work as usual. It never prompts (`BatchMode`).
+- One master connection per run, opened explicitly at the start and reused by every call (`ControlMaster`). It is closed at the end. `ControlPersist` with a short idle time cleans up if the process is killed.
+- The master's output must not share a pipe with the CLI, or waiting for it can hang.
+- The socket lives in a private temp directory with a very short name, because socket paths are limited to about 104 characters and macOS temp paths already use half of that.
+- Windows OpenSSH has no multiplexing. Windows builds open one connection per call. **(call)**
+- **Quoting happens in one function.** Tools hand over an argument list. The SSH adapter quotes every argument for a POSIX shell and rejects NUL bytes. It is tested with a table of hostile inputs, a round trip through a real `sh`, and a fuzz test.
+- Exit code 255 is ambiguous: a lost connection, a PHP fatal error and a killed process can all produce it. They are told apart in this order: a PHP fatal message in the output, then whether the master connection is still alive. With no fatal message and a live master, or with exit code 137, the error is "killed by host", with a hint about hosting limits.
+- Each tool has its own timeout, 30 seconds by default. Stopping the local client doesn't stop the remote command, so commands run under the server's `timeout` utility when it has one, in Docker too. That is checked once per run. Without it, only the local side stops, and the verbose log says so.
+
+### 7.2 Docker
+
+`docker exec` with an argument list and a container name from the config. No shell is involved. It serves the demo site and local development.
+
+### 7.3 What "read-only" means
+
+No changes to content, configuration or code. Two documented exceptions:
+
+1. **Update data.** Listing plugins, themes and core updates refreshes the update data that WordPress caches in its database, as the dashboard does.
+2. **Site code runs.** WP-CLI loads WordPress, and `list_plugins` and `list_themes` also load plugins and the theme. That code does whatever it does on any page load, which can include writing its own options.
+
+`--strict-read-only` reduces both to the minimum **(call)**: no update refresh, no plugins or theme loaded, and the core update check is skipped, because WP-CLI has no way to run it without refreshing. The report says that update data may be stale and lists what wasn't evaluated. Must-use plugins still load, because WP-CLI can't skip them.
+
+### 7.4 Permissions
+
+- Every tool declares `ReadOnly` or `Mutating`.
+- `--approval read-only` (default): mutating tools aren't offered to the model.
+- `--approval confirm`: they are offered, and each call needs a yes in the terminal.
+- `--approval auto`: no confirmation. Only the flag can set it, never a config file. **(call)**
+- Non-interactive runs (the flag, or no terminal) can't confirm, so `confirm` means denied there.
+- `audit` never offers mutating tools, in any mode. **(call)**
+
+### 7.5 Data and prompt injection
+
+- All tool output goes through one sanitizer before it reaches the model, the logs or the report. It limits size and says what was cut, masks credentials, tokens and email addresses, and removes control characters.
+- Site content is untrusted: a log line can contain instructions. The system prompt says so, but the real protection is structural. There are no command-running tools, the host is fixed, mutating tools are off by default, and severities are out of the model's reach.
+- The README states what is sent to the LLM provider.
+
+### 7.6 Configuration
+
+Precedence: flags, environment (`WP_AGENT_*`), `./.wp-agent.yaml`, then `~/.config/wp-agent/config.yaml` (XDG). Sites merge by name. A project entry replaces the global entry with the same name.
+
+```yaml
+model:
+  name: claude-sonnet-5-5
+sites:
+  staging:
+    url: https://staging.example.com
+    transport: ssh
+    ssh:
+      host: example-staging        # alias from ~/.ssh/config, or user@host
+    path: /var/www/html
+    notes: notes/staging.md        # optional context for the model
+    # Global config only:
+    wp_path: /usr/local/bin/wp     # optional
+    error_log: /var/log/php/staging.log   # optional
+    http_auth:                     # optional, for protected staging sites
+      username_env: STAGING_USER
+      password_env: STAGING_PASSWORD
+  demo:
+    url: http://localhost:8080
+    transport: docker
+    docker:
+      container: wp-agent-demo-cli
+    path: /var/www/html
+```
+
+A project config can come from a cloned repository, so it is treated as untrusted **(call)**:
+
+- `wp_path`, `error_log` and `http_auth` are accepted only in the global config. Otherwise a cloned repository could choose a program or file on a server you can reach, or send a password to a URL it controls. In a project config they are an error.
+- A project site replaces the global one entirely, so it can't inherit those settings with a different URL.
+- `notes` must be inside the directory of the config file that names it, and has a size limit.
+- Host and container names are validated and can't start with `-`.
+- No setting runs a command on the user's machine.
+
+## 8. The mutating tool: `update_plugin`
+
+Last milestone. It takes one plugin slug, which must be in the installed list and have an installable update. The confirmation shows the site, the plugin and both versions. Afterwards the tool checks the installed version and the home page, and gives the command that would restore the previous version. It makes no backup, and the prompt says so.
+
+## 9. Quality
+
+- **Tests:** table-driven with testify.
+  - Loop: a scripted fake model, no API key.
+  - Tools: a fake runner, with JSON captured from the demo site.
+  - Rules: facts in, findings out.
+  - Anthropic adapter: a local HTTP server.
+  - SSH adapter: a stub `ssh` in unit tests, and a real SSH container behind an `integration` build tag.
+- **End to end:** CI runs `audit --no-llm` against the demo site.
+- **Demo site:** docker-compose with WordPress, a database and WP-CLI, plus a seed script that plants known problems (a fictional plugin's leftovers, overlapping cache plugins, a public log). The README output comes from it and anyone can reproduce it.
+- **Tooling:** golangci-lint, Makefile, GitHub Actions for lint and tests.
+- **Docs:** README in English with demo output, a Mermaid architecture diagram, how the loop works, quick start, how to add a tool, how to add a rule, roadmap. MIT license.
+- **History:** conventional commits, one logical step each.
+- **Privacy:** examples use `example.com` and fictional plugins. Nothing in the repository comes from a real site.
+
+## 10. Order of work
+
+1. Project skeleton, CI, domain types, and the loop with the fake model.
+2. Docker and SSH runners, WP-CLI layer, baseline tools, rules, demo site: `audit --no-llm` works.
+3. Anthropic adapter, investigation tools, `audit` and `ask` complete, README with a quick start. **Tag v0.1.0**, installable with `go install`, so there is a usable public version early.
+4. Full config precedence, `init`, non-interactive mode, JSON output, complete README.
+5. Release automation: GoReleaser binaries and a Homebrew tap.
+6. `update_plugin` and the approval modes.
+
+Roadmap, not in this design: MCP server mode, Gemini and OpenAI adapters, multisite networks, file integrity checks.
+
+## 11. Left to the builder
+
+- Exact Go signatures, file names inside packages and the system prompt text.
+- Which headers identify a cache hit, and which plugins count as page caches.
+- The initial contents of the prefix table.
+- Masking patterns, output limits per tool and the grouping algorithm for log entries.
+- Remote utilities, as long as they work with both GNU and BusyBox versions.
+- Libraries: cobra for commands and `goccy/go-yaml` for config are the starting point. The module path is `github.com/arielcr/wp-agent`.
