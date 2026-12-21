@@ -6,11 +6,13 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/arielcr/wp-agent/internal/agent"
 	"github.com/arielcr/wp-agent/internal/domain"
 	"github.com/arielcr/wp-agent/internal/wpcli"
 )
@@ -225,6 +227,74 @@ func TestEveryBaselineToolProvidesFacts(t *testing.T) {
 	got := Provides("http_check", nil)
 	got[0] = domain.FactSite
 	assert.Equal(t, domain.FactHomeResponse, Provides("http_check", nil)[0], "a caller can not change the map")
+}
+
+// TestBadJSONFailsEveryCaller checks each command whose output is decoded:
+// broken JSON, and output with no JSON at all, fail what the command was for.
+// Only check_core_updates reads output without JSON as an answer: old WP-CLI
+// prints nothing when core is up to date.
+func TestBadJSONFailsEveryCaller(t *testing.T) {
+	tests := []struct {
+		tool string
+		argv []string
+		// kind is the fact that fails when the tool itself still works.
+		kind domain.FactKind
+	}{
+		{tool: "site_info", argv: cliInfoArgv},
+		{tool: "site_info", argv: constantsArgv},
+		{tool: "site_info", argv: activeThemeArgv},
+		{tool: "list_plugins", argv: pluginListArgv},
+		{tool: "list_themes", argv: themeListArgv},
+		{tool: "db_overview", argv: dbSizeArgv, kind: domain.FactTables},
+		{tool: "db_overview", argv: optionListArg, kind: domain.FactOptions},
+		{tool: "db_overview", argv: transientsArg, kind: domain.FactOptions},
+		{tool: "list_cron_events", argv: cronArgv},
+		{tool: "check_core_updates", argv: coreCheckArgv},
+	}
+	for _, tt := range tests {
+		for name, out := range map[string]string{
+			"broken JSON": `[{"name":"acme",`,
+			"no JSON":     loginBanner + "Success: nothing to say.\n",
+		} {
+			t.Run(tt.tool+" "+subcommand(tt.argv)+", "+name, func(t *testing.T) {
+				r := baselineRunner(t, "3.0", false).Answer(tt.argv, Output{Stdout: out})
+				var tool agent.Tool
+				for _, b := range New(Env{Runner: r, Prober: newFakeProber(t), WP: acme}).Baseline() {
+					if b.Name() == tt.tool {
+						tool = b
+					}
+				}
+
+				res, err := tool.Execute(context.Background(), nil)
+
+				if tt.tool == "check_core_updates" && name == "no JSON" {
+					require.NoError(t, err)
+					assert.Empty(t, res.Facts.CoreUpdates.Updates, "old WP-CLI says nothing when core is up to date")
+					return
+				}
+				if tt.kind == "" {
+					require.Error(t, err)
+					return
+				}
+				require.NoError(t, err)
+				assert.False(t, res.Facts.Has(tt.kind))
+				require.Len(t, res.Facts.Missing, 1)
+				assert.Equal(t, tt.kind, res.Facts.Missing[0].Kind)
+				assert.True(t, res.Facts.Missing[0].Failed)
+			})
+		}
+	}
+}
+
+// subcommand returns the words of a WP-CLI command line that aren't flags.
+func subcommand(argv []string) string {
+	var words []string
+	for _, a := range argv[1:] {
+		if !strings.HasPrefix(a, "-") {
+			words = append(words, a)
+		}
+	}
+	return strings.Join(words, " ")
 }
 
 func TestProvidesDependsOnTheCall(t *testing.T) {

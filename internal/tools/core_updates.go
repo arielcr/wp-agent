@@ -60,7 +60,8 @@ func (t *coreUpdates) Execute(ctx context.Context, raw json.RawMessage) (agent.R
 	}
 	// Old WP-CLI prints nothing, not an empty list, when core is up to date,
 	// and what the account prints on login can come before that nothing. So
-	// output without any JSON means no updates.
+	// output without any JSON means no updates. JSON that doesn't parse is
+	// an error, never "up to date".
 	rows, err := wpcli.Decode[[]coreUpdateRow](out.Stdout)
 	if err != nil && !errors.Is(err, wpcli.ErrNoJSON) {
 		return agent.Result{}, err

@@ -107,6 +107,7 @@ func TestIntegrationBaselineAgainstDemo(t *testing.T) {
 	require.NotNil(t, errLog.ErrorLog, "the demo has an error log")
 	assert.Equal(t, "/var/www/html/wp-content/debug.log", errLog.ErrorLog.Path)
 	assert.True(t, errLog.ErrorLog.Public, "the seeded log is served over HTTP")
+	assert.Equal(t, demoURL+"/wp-content/debug.log", errLog.ErrorLog.URL)
 	assert.Empty(t, errLog.Notices)
 	var fatal []domain.LogGroup
 	for _, g := range errLog.ErrorLog.Groups {

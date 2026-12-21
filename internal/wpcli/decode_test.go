@@ -52,13 +52,30 @@ func TestDecode(t *testing.T) {
 }
 
 func TestDecodeSaysWhenThereIsNoJSON(t *testing.T) {
-	for _, in := range []string{"", " \n", "Welcome to acme hosting\n", "[21-Dec-2026 10:00:00 UTC] PHP Warning:  boom\n"} {
+	for _, in := range []string{"", " \n", "Welcome to acme hosting\n", "Success: WordPress is at the latest version.\n"} {
 		_, err := wpcli.Decode[[]item](in)
 		require.ErrorIs(t, err, wpcli.ErrNoJSON, "%q", in)
 	}
-	_, err := wpcli.Decode[[]item](`{"name":"a"}`)
-	require.Error(t, err)
-	assert.NotErrorIs(t, err, wpcli.ErrNoJSON, "JSON of another shape is JSON")
+}
+
+// A line that starts like JSON and doesn't parse is broken output, never "no
+// JSON": a caller could read that as an empty answer.
+func TestDecodeFailsOnBrokenJSON(t *testing.T) {
+	for _, in := range []string{
+		`[{"version":"8.0","update_type":"major"`,
+		"Welcome to acme hosting\n[{\"name\":",
+		`{"name":"a"`,
+		"[",
+		"[21-Dec-2026 10:00:00 UTC] PHP Warning:  boom\n",
+		`{"name":"a"}`, // JSON of another shape
+	} {
+		_, err := wpcli.Decode[[]item](in)
+		require.Error(t, err, "%q", in)
+		assert.NotErrorIs(t, err, wpcli.ErrNoJSON, "%q", in)
+	}
+	got, err := wpcli.Decode[[]item]("[21-Dec-2026 10:00:00 UTC] PHP Warning:  boom\n[{\"name\":\"a\"}]")
+	require.NoError(t, err, "a later line can still hold the JSON")
+	assert.Equal(t, []item{{"a"}}, got)
 }
 
 func TestDecodeObject(t *testing.T) {

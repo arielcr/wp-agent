@@ -53,12 +53,13 @@ func (t *listCronEvents) Execute(ctx context.Context, raw json.RawMessage) (agen
 	if err != nil {
 		return agent.Result{}, err
 	}
-	var rows []cronRow
-	// WP-CLI may print nothing, not an empty list, when nothing is scheduled.
-	if strings.TrimSpace(out.Stdout) != "" {
-		if rows, err = wpcli.Decode[[]cronRow](out.Stdout); err != nil {
-			return agent.Result{}, err
-		}
+	// With nothing scheduled, WP-CLI 2.10, 2.12 and 3.0 all print [], not
+	// nothing: list_() turns the "no_events" error into an empty list and
+	// hands it to the JSON formatter. So output without JSON, a login banner
+	// alone included, means the command didn't work, and the check fails.
+	rows, err := wpcli.Decode[[]cronRow](out.Stdout)
+	if err != nil {
+		return agent.Result{}, err
 	}
 
 	facts := &domain.CronFacts{}

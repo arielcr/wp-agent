@@ -114,7 +114,7 @@ func TestListCronEventsNextRunIsTheFirstReadableOne(t *testing.T) {
 }
 
 func TestListCronEventsNone(t *testing.T) {
-	for _, out := range []string{`[]`, ``} {
+	for _, out := range []string{`[]`, loginBanner + `[]`} {
 		r := newFakeRunner(t).Answer(cronArgv, Output{Stdout: out})
 
 		res, err := testSet(t, r).listCronEvents().Execute(context.Background(), nil)
@@ -123,6 +123,20 @@ func TestListCronEventsNone(t *testing.T) {
 		assert.NotNil(t, res.Facts.Cron)
 		assert.Empty(t, res.Facts.Cron.Events)
 		assert.Equal(t, "0 events, 0 hooks", res.Summary)
+	}
+}
+
+// WP-CLI 2.10, 2.12 and 3.0 all print [] when nothing is scheduled, so output
+// without any JSON, a login banner alone included, means the command didn't
+// work: it must fail, not report an empty schedule.
+func TestListCronEventsWithoutJSONFails(t *testing.T) {
+	for _, out := range []string{``, "\n", loginBanner, `[{"hook":"a_hook",`} {
+		r := newFakeRunner(t).Answer(cronArgv, Output{Stdout: out})
+
+		res, err := testSet(t, r).listCronEvents().Execute(context.Background(), nil)
+
+		require.Error(t, err, "%q", out)
+		assert.Nil(t, res.Facts.Cron)
 	}
 }
 

@@ -324,11 +324,11 @@ type ErrorLogFacts struct {
 	Bytes int64
 	// Public is true when the log can be fetched over HTTP.
 	Public bool
-	// URLPath is where the log was requested over HTTP, relative to the site's
-	// address and escaped, such as "/wp-content/debug.log". It is empty when
-	// that was not checked.
-	URLPath string
-	Groups  []LogGroup
+	// URL is the address where anyone can fetch the log, such as
+	// "https://example.com/blog/wp-content/debug.log". It is set only when
+	// Public is.
+	URL    string
+	Groups []LogGroup
 }
 
 func (f *ErrorLogFacts) clone() *ErrorLogFacts {

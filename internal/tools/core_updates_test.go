@@ -82,11 +82,20 @@ func TestCheckCoreUpdatesErrors(t *testing.T) {
 		require.Error(t, err)
 		assert.Nil(t, res.Facts.CoreUpdates)
 	})
-	t.Run("JSON of another shape", func(t *testing.T) {
-		r := newFakeRunner(t).Answer(coreCheckArgv, Output{Stdout: `{"version":"8.0"}`})
-		_, err := testSet(t, r).coreUpdates().Execute(context.Background(), nil)
-		require.Error(t, err)
-	})
+	// Never "up to date": an update could be hidden in what didn't parse.
+	for name, out := range map[string]string{
+		"JSON of another shape":   `{"version":"8.0"}`,
+		"cut JSON":                `[{"version":"8.0","update_type":"major"`,
+		"cut JSON after a banner": loginBanner + `[{"version":"8.0",`,
+		"an opening bracket":      "[\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newFakeRunner(t).Answer(coreCheckArgv, Output{Stdout: out})
+			res, err := testSet(t, r).coreUpdates().Execute(context.Background(), nil)
+			require.Error(t, err)
+			assert.Nil(t, res.Facts.CoreUpdates)
+		})
+	}
 }
 
 func TestCheckCoreUpdatesStrictRunsNothing(t *testing.T) {

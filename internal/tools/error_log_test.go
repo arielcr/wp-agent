@@ -557,25 +557,27 @@ func TestErrorLogPublic(t *testing.T) {
 	}
 }
 
-func TestErrorLogKeepsTheURLPathItRequested(t *testing.T) {
-	const name = "/srv/acme/logs/my log.txt"
+// TestErrorLogKeepsThePublicURL uses a site in a subdirectory: the prober
+// adds the site's path, so the address is the one it answered at.
+func TestErrorLogKeepsThePublicURL(t *testing.T) {
+	const blog = "https://example.com/blog/wp-content/debug.log"
 	for _, tt := range []struct {
 		name string
 		res  Response
 		err  error
 		want string
 	}{
-		{"public", publicResponse("https://example.com/logs/my%20log.txt", 200, "text/plain"), nil, "/logs/my%20log.txt"},
-		{"not public", publicResponse("https://example.com/logs/my%20log.txt", 403, "text/html"), nil, "/logs/my%20log.txt"},
+		{"public", publicResponse(blog, 200, "text/plain"), nil, blog},
+		{"not public", publicResponse(blog, 403, "text/html"), nil, ""},
 		{"not checked", Response{}, &domain.ToolError{Kind: domain.KindFailed, Message: "TLS certificate expired"}, ""},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			r := newLogRunner(t, constantsOut(`WP_DEBUG_LOG="`+name+`"`)).file(name, sampleLog)
-			p := newFakeProber(t).Then("/logs/my%20log.txt", tt.res, tt.err)
+			r := newLogRunner(t, constantsOut(`WP_DEBUG_LOG=false`)).file(pathDebug, sampleLog)
+			p := newFakeProber(t).Then("/wp-content/debug.log", tt.res, tt.err)
 			res, err := runErrorLog(t, errorLogSet(r, p, ""), "")
 			require.NoError(t, err)
-			assert.Equal(t, tt.want, res.Facts.ErrorLog.URLPath)
-			assert.Equal(t, name, res.Facts.ErrorLog.Path)
+			assert.Equal(t, tt.want, res.Facts.ErrorLog.URL)
+			assert.Equal(t, pathDebug, res.Facts.ErrorLog.Path)
 		})
 	}
 }

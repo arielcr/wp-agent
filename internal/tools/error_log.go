@@ -127,7 +127,7 @@ func (t *readErrorLog) Execute(ctx context.Context, raw json.RawMessage) (agent.
 	if found.size > 0 && len(entries) == 0 {
 		notices = append(notices, fmt.Sprintf("The error log %s has content, but no entries could be read from it.", found.path))
 	}
-	facts := domain.ErrorLogFacts{Path: found.path, Bytes: found.size, Public: public.public, URLPath: public.urlPath, Groups: groups}
+	facts := domain.ErrorLogFacts{Path: found.path, Bytes: found.size, Public: public.public, URL: public.url, Groups: groups}
 
 	view := logView{found: found, entries: len(entries), groups: groups, limit: limit, public: public, note: note}
 	if p.Contains != "" {
@@ -352,6 +352,9 @@ type publicness struct {
 	// urlPath is the path that was requested, relative to the site's address.
 	// It is set only when checked is.
 	urlPath string
+	// url is the address the site answered at, set only when public is. For
+	// a site in a subdirectory it includes the site's path.
+	url string
 }
 
 // checkPublic asks the site for a log under the WordPress directory. It is
@@ -382,7 +385,11 @@ func (t *readErrorLog) checkPublic(ctx context.Context, logPath string) (publicn
 	final, err := url.Parse(res.URL)
 	atWant := err == nil && strings.HasSuffix(final.EscapedPath(), want)
 	public := res.Status == 200 && res.RefusedRedirect == "" && atWant && !isHTML(res.Header.Get("Content-Type"))
-	return publicness{public: public, checked: true, urlPath: want}, nil, nil
+	p := publicness{public: public, checked: true, urlPath: want}
+	if public {
+		p.url = res.URL
+	}
+	return p, nil, nil
 }
 
 // isHTML reports whether a Content-Type header names an HTML page.

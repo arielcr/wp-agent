@@ -1,6 +1,7 @@
 package wpcli
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,9 +11,9 @@ import (
 	"github.com/arielcr/wp-agent/internal/sanitize"
 )
 
-// ErrNoJSON is the error of Decode for output that holds no JSON value at all:
-// empty output, or only text such as PHP notices or what an account prints on
-// login.
+// ErrNoJSON is the error of Decode for output with no line that starts like
+// JSON: empty output, or only text such as PHP notices or what an account
+// prints on login. JSON that doesn't parse is a different error.
 var ErrNoJSON = errors.New("wp-cli printed no JSON")
 
 // maxQuote limits how much of the output an error message repeats, in characters.
@@ -27,12 +28,16 @@ const maxQuote = 200
 // JSON value parses into T. Text after that value is ignored. If a value
 // parses as JSON but has the wrong shape for T, Decode goes on to the next
 // candidate, and returns the first such error when none fits.
+//
+// When no candidate parses, the output is broken, such as JSON cut short, and
+// Decode says so. It returns ErrNoJSON only when there is no candidate at all,
+// so that a caller can never read broken output as an empty answer.
 func Decode[T any](stdout string) (T, error) {
 	var zero T
 	if strings.TrimSpace(stdout) == "" {
 		return zero, fmt.Errorf("%w: the output is empty", ErrNoJSON)
 	}
-	var shapeErr error
+	var shapeErr, syntaxErr error
 	rest := stdout
 	for rest != "" {
 		line, next, _ := strings.Cut(rest, "\n")
@@ -41,7 +46,11 @@ func Decode[T any](stdout string) (T, error) {
 			// The value may span lines, so decode from here to the end.
 			start := len(stdout) - len(rest) + (len(line) - len(trimmed))
 			var raw json.RawMessage
-			if err := json.NewDecoder(strings.NewReader(stdout[start:])).Decode(&raw); err == nil {
+			err := json.NewDecoder(strings.NewReader(stdout[start:])).Decode(&raw)
+			switch {
+			case err != nil && syntaxErr == nil:
+				syntaxErr = fmt.Errorf("wp-cli printed JSON that doesn't parse, from %q: %w", sanitize.Cut(trimmed, maxQuote), err)
+			case err == nil:
 				var v T
 				err := json.Unmarshal(raw, &v)
 				if err == nil {
@@ -54,8 +63,8 @@ func Decode[T any](stdout string) (T, error) {
 		}
 		rest = next
 	}
-	if shapeErr != nil {
-		return zero, shapeErr
+	if err := cmp.Or(shapeErr, syntaxErr); err != nil {
+		return zero, err
 	}
 	return zero, fmt.Errorf("%w, first line: %q", ErrNoJSON, sanitize.Cut(format.FirstLine(stdout), maxQuote))
 }

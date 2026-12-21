@@ -74,12 +74,13 @@ func TestRecentFatalErrors(t *testing.T) {
 func TestPublicErrorLog(t *testing.T) {
 	public := logFacts()
 	public.ErrorLog.Public = true
-	public.ErrorLog.URLPath = "/wp-content/debug.log"
+	// A site in a subdirectory: the address must keep its path.
+	public.ErrorLog.URL = "https://example.com/blog/wp-content/debug.log"
 	runCases(t, "public-error-log", []ruleCase{
 		{"private", logFacts(), nil},
 		{"public", public, &want{
 			domain.SeverityWarning, "The error log can be read over HTTP",
-			[]string{"Anyone can fetch the error log at /wp-content/debug.log on the site (the file /var/www/html/wp-content/debug.log)."},
+			[]string{"Anyone can fetch the error log at https://example.com/blog/wp-content/debug.log (the file /var/www/html/wp-content/debug.log)."},
 			[]string{"outside the web root", "Don't just delete it"},
 		}},
 	})
