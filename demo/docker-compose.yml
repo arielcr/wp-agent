@@ -3,11 +3,13 @@
 # a throwaway value and every port is bound to localhost only.
 #
 # The images are pinned as tag@digest so the README's sample output, the
-# fixtures and the tests stay reproducible: the tag is for readers, the
-# digest is the real pin. To move to newer images, change the tags and digests
-# here and in sshd/Dockerfile (which uses the cli image), run demo/seed.sh
-# again, recapture the fixtures (make capture-fixtures) and update the
-# expected versions in the tests.
+# fixtures and the tests stay reproducible: the tag is for readers, the digest
+# is the real pin. Two inputs still come live: update data from wordpress.org
+# (so the newest version an update offers can change), and the Alpine packages
+# that sshd/Dockerfile installs. To move to newer images, change the tags and
+# digests here and in sshd/Dockerfile (which uses the cli image), run
+# demo/seed.sh again, recapture the fixtures (make capture-fixtures) and update
+# the expected versions in the tests.
 name: wp-agent-demo
 
 services:
