@@ -195,7 +195,7 @@ type Rule struct {
 ```
 
 - `domain.Facts` is a struct with one pointer per kind. `nil` means not gathered, and a reason is kept next to it (failed or not applicable).
-- Kinds are small, so one failed command doesn't discard the rest of a tool's data: site, core updates, plugins, update blocks, code load, themes, tables, options, transients, cron, error log, home response, home page. *Update blocks* exists only when WP-CLI can report them. *Home response* is the outcome of the request. *Home page* (timing and headers) exists only when the configured host answered 200, so no rule judges the wrong page.
+- Kinds are small, so one failed command doesn't discard the rest of a tool's data: site, core updates, plugins, update blocks, code load, themes, tables, options, cron, error log, home response, home page. *Update blocks* exists only when WP-CLI can report them. *Home response* is the outcome of the request. *Home page* (timing and headers) exists only when the configured host answered 200, so no rule judges the wrong page.
 - Rules are one slice, in report order. Evaluation is a loop over it: missing facts put the rule under "not evaluated", otherwise `Check` runs. That is the whole mechanism.
 - Findings are always recomputed from all the facts, so there is no incremental state to get wrong.
 - Finding IDs are stable: the rule ID, plus a subject when a rule can fire more than once (`blocked-update/acme-forms`).
@@ -206,7 +206,7 @@ type Rule struct {
 - Runs until a result has `Done`, or it reaches the iteration limit (default 20), the token budget (default 200,000, not counting input read from the prompt cache) or the total timeout (default 10 minutes, baseline included). All are configurable. **(call)**
 - Every limit keeps room for one last turn. When any of them is close, the tool result itself tells the model to submit now, so its explanations aren't lost.
 - Tool calls run one at a time. Shared hosts limit processes, and ordered logs are easier to follow. **(call)**
-- Tool failures go back to the model as structured errors with a `kind`: `invalid_params`, `unknown_tool`, `timeout`, `killed_by_host`, `connection_lost`, `denied`, `failed`. They never crash the loop. `connection_lost` ends the investigation, because every later call would fail too.
+- Tool failures go back to the model as structured errors with a `kind`: `invalid_params`, `unknown_tool`, `timeout`, `killed_by_host`, `connection_lost`, `site_fatal` (PHP fatal error), `denied`, `failed`. They never crash the loop. `connection_lost` ends the investigation, because every later call would fail too.
 - Cancelling the context (Ctrl-C) stops the running tool, closes the connection and prints what is known so far.
 - History is append-only. Claude models tie their thinking blocks to the exact conversation, and append-only history keeps the prompt cache valid.
 - An assistant turn carries the provider's original content as an opaque value that only its adapter reads. This keeps the loop provider-neutral without losing what a provider needs back.
@@ -227,7 +227,7 @@ type Rule struct {
 | `check_core_updates` | yes | none | `core check-update` |
 | `list_plugins` | yes | none | `plugin list` |
 | `list_themes` | yes | none | `theme list` |
-| `db_overview` | yes | none | `db size --tables --all-tables-with-prefix`, `option list` (names and sizes), `transient list` (names) |
+| `db_overview` | yes | none | `db size --tables --all-tables-with-prefix`, `option list` (names, sizes and autoload flags; transients are counted from the names) |
 | `list_cron_events` | yes | none | `cron event list` |
 | `read_error_log` | yes | `contains`, `limit` | log discovery, then the end of the file |
 | `http_check` | yes, on `/` | `path` | HTTP GET from the user's machine |
@@ -250,6 +250,7 @@ A narrowing parameter changes only what the model reads, never the facts. Otherw
 - Calls use `--skip-plugins --skip-themes`, so an audit runs as little site code as possible. The exception is `list_plugins` and `list_themes`, because commercial plugins only report updates when loaded. If `list_plugins` hits a PHP fatal error, it retries with both flags and records a code load failure, which is itself a finding. Timeouts and kills are tool failures, not findings.
 - `wp` is found through the remote `PATH`. Non-interactive SSH sessions often have a reduced one, so `wp_path` can give an absolute path.
 - `--allow-root` is never passed, because it would run site code as root. The error tells the user to connect as the site's owner.
+- Autoloaded options are filtered in Go. WP-CLI's own `--autoload=on` filter misses the `auto` and `auto-on` values that WordPress has used since 6.6.
 - PHP notices can be printed before the JSON. The decoder skips leading lines until the JSON starts and fails clearly if there is none.
 - WP-CLI reports the PHP version of the command line, which can differ from the web server's. PHP rules use that version and say so. If a response header exposes a different one, a separate finding points it out.
 
@@ -297,7 +298,7 @@ A narrowing parameter changes only what the model reads, never the facts. Otherw
 | `slow-ttfb` | home page | Median TTFB over 800 ms | info |
 | `php-version-mismatch` | site, home page | The web server exposes a PHP version other than WP-CLI's | info |
 | `security-headers` | home page | Common security headers missing | info |
-| `many-transients` | transients | More than 1,000 transients | info |
+| `many-transients` | options | More than 1,000 transients | info |
 
 - The three leftover rules share one small Go table that maps well-known prefixes to plugin slugs. They only state what the table knows. Unknown prefixes are left for the model to trace with `find_in_code`. This keeps rules certain and gives the model real work.
 - Thresholds are Go constants. Rules that depend on the date receive the clock.
