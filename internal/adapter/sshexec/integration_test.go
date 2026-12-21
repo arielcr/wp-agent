@@ -69,7 +69,7 @@ func openDemo(t *testing.T) (r *sshexec.Runner, tmp string) {
 		t.Skipf("the demo SSH server is not running (%v): run `make demo-up demo-ssh-up`", err)
 	}
 	_ = conn.Close()
-	r = sshexec.New(demoHost)
+	r = sshexec.New(demoHost, nil)
 	require.NoError(t, r.Open(t.Context()))
 	t.Cleanup(func() { _ = r.Close() })
 	return r, tmp
@@ -178,7 +178,7 @@ func TestIntegrationCancelDuringCommandThenClose(t *testing.T) {
 
 func TestIntegrationUnknownHost(t *testing.T) {
 	demoEnv(t)
-	r := sshexec.New("wp-agent-no-such-host")
+	r := sshexec.New("wp-agent-no-such-host", nil)
 
 	err := r.Open(t.Context())
 
@@ -220,7 +220,7 @@ func TestIntegrationEndedMasterIsConnectionLostAndNothingRuns(t *testing.T) {
 
 	require.Error(t, err)
 	assert.Equal(t, domain.KindConnectionLost, domain.KindOf(err))
-	other := sshexec.New(demoHost)
+	other := sshexec.New(demoHost, nil)
 	require.NoError(t, other.Open(t.Context()))
 	t.Cleanup(func() { _ = other.Close() })
 	assert.Equal(t, 1, run(t, other, "test", "-e", marker).ExitCode, "the command must not have run")

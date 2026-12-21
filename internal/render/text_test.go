@@ -135,6 +135,48 @@ func TestTextGolden(t *testing.T) {
 	}
 }
 
+// TestNotEvaluatedGroupsFailures checks that a failure shared by several rules,
+// such as a wrong path, reads as one problem with the rules it affects.
+func TestNotEvaluatedGroupsFailures(t *testing.T) {
+	const noWP = "WP-CLI found no WordPress installation at /srv/wrong. Check the path in the site's configuration."
+	failed := func(rule string, reasons ...string) domain.Skipped {
+		s := domain.Skipped{RuleID: rule}
+		for _, r := range reasons {
+			s.Missing = append(s.Missing, domain.MissingFact{Kind: domain.FactSite, Failed: true, Reason: r})
+		}
+		return s
+	}
+	r := baseReport()
+	r.NotEvaluated = []domain.Skipped{
+		failed("code-load-failure", noWP),
+		{RuleID: "recent-fatal-errors", Missing: []domain.MissingFact{{Kind: domain.FactErrorLog, Reason: "no error log found"}}},
+		failed("php-end-of-life", noWP),
+		failed("home-page-error", "The connection was refused."),
+		// Its other failure is the same problem: one is enough.
+		failed("leftover-tables", noWP, "not run: the connection was lost"),
+		{RuleID: "blocked-update", Missing: []domain.MissingFact{
+			{Kind: domain.FactPluginBlocks, Reason: "WP-CLI version too old"},
+			{Kind: domain.FactThemeBlocks, Failed: true, Reason: noWP},
+		}},
+	}
+
+	got := text(t, r, false)
+
+	want := `
+Not evaluated in this run
+  FAILED  WP-CLI found no WordPress installation at /srv/wrong. Check the path in the site's
+          configuration.
+          Rules: code-load-failure, php-end-of-life, leftover-tables, blocked-update
+  FAILED  The connection was refused.
+          Rules: home-page-error
+  recent-fatal-errors  no error log found
+  blocked-update       WP-CLI version too old
+`
+	_, section, ok := strings.Cut(got, "see below.\n")
+	require.True(t, ok, got)
+	assert.Equal(t, want, section)
+}
+
 var escapes = regexp.MustCompile(`\x1b\[[0-9;]*m`)
 
 func TestTextLayout(t *testing.T) {
@@ -194,7 +236,8 @@ func TestTextGivesOneFailurePerRule(t *testing.T) {
 
 	got := text(t, r, false)
 
-	assert.Contains(t, got, "\n  leftover-tables    FAILED  not run: the audit was interrupted\n                     needs list_cron_events\n")
+	assert.Contains(t, got, "\n  FAILED  not run: the audit was interrupted\n          Rules: leftover-tables\n")
+	assert.Contains(t, got, "\n  leftover-tables    needs list_cron_events\n", "a reason that isn't a failure still shows")
 	assert.NotContains(t, got, "stopped")
 }
 

@@ -28,7 +28,7 @@ const (
 // demo site and checks the problems the seed script plants. It only reads from
 // the demo, which other tests share.
 func TestIntegrationBaselineAgainstDemo(t *testing.T) {
-	r := dockerexec.New(demoContainer)
+	r := dockerexec.New(demoContainer, nil)
 	if err := r.Open(t.Context()); err != nil {
 		t.Skipf("the demo container is not running (%v): run `make demo-up`", err)
 	}

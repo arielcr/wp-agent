@@ -47,6 +47,7 @@ func (t *coreUpdates) Execute(ctx context.Context, raw json.RawMessage) (agent.R
 			Content: "The core update check was not run: --strict-read-only turns it off, " +
 				"because WP-CLI can't run it without refreshing the update data that WordPress caches.\n",
 			Summary: strictReason,
+			NotRun:  true,
 			Facts: domain.Facts{Missing: []domain.MissingFact{
 				{Kind: domain.FactCoreUpdates, Failed: false, Reason: strictReason},
 			}},

@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -144,54 +145,79 @@ func (p *printer) paragraphs(text string) {
 	}
 }
 
+// notEvaluated lists the rules that were not evaluated. Failures come first,
+// one per reason with the rules it affects, because one problem, such as a
+// wrong path, often stops many rules. A rule is listed under its first failure
+// only: one is enough to explain why it was not evaluated. Then come the rules
+// with other reasons, such as a fact that no tool tried to gather.
 func (p *printer) notEvaluated(skipped []domain.Skipped) {
 	if len(skipped) == 0 {
 		return
 	}
-	column := ruleWidth
-	for _, s := range skipped {
-		column = max(column, len(s.RuleID)+2)
-	}
 	p.heading("Not evaluated in this run")
-	for _, s := range skipped {
-		left := "  " + s.RuleID + pad(s.RuleID, column)
-		for _, reason := range p.reasons(s.Missing) {
-			p.block(left+reason.label, 2+column+reason.width, reason.text)
+	failures, others := groupFailures(skipped)
+	label, indent := "  "+p.paint(red, "FAILED")+"  ", len("  FAILED  ")
+	for _, f := range failures {
+		p.block(label, indent, f.reason)
+		p.block(strings.Repeat(" ", indent), indent, "Rules: "+strings.Join(f.rules, ", "))
+	}
+
+	column := ruleWidth
+	for _, o := range others {
+		column = max(column, len(o.rule)+2)
+	}
+	for _, o := range others {
+		left := "  " + o.rule + pad(o.rule, column)
+		for _, reason := range o.reasons {
+			p.block(left, 2+column, reason)
 			left = strings.Repeat(" ", 2+column)
 		}
 	}
 }
 
-// reason is why a rule was not evaluated. A failure has a label, which takes
-// up width columns.
-type reason struct {
-	label string
-	width int
-	text  string
+// failure is a reason for failed facts and the rules it stopped.
+type failure struct {
+	reason string
+	rules  []string
 }
 
-// reasons returns the different reasons of a rule, with at most one failure:
-// one is enough to explain why the rule was not evaluated, and the others show
-// in the rules that need only them. After Ctrl-C, for example, a rule can have a
-// fact that was stopped and one that was never gathered.
-func (p *printer) reasons(missing []domain.MissingFact) []reason {
-	var out []reason
-	seen := map[domain.MissingFact]bool{}
-	failed := false
-	for _, m := range missing {
-		m.Kind = ""
-		if seen[m] || m.Failed && failed {
-			continue
+// otherReasons are the different reasons of a rule that are not failures.
+type otherReasons struct {
+	rule    string
+	reasons []string
+}
+
+// groupFailures returns the failures in the order they first appear, each with
+// the rules whose first failed fact has that reason, and the rules that have
+// other reasons, with those reasons.
+func groupFailures(skipped []domain.Skipped) ([]failure, []otherReasons) {
+	var failures []failure
+	var others []otherReasons
+	for _, s := range skipped {
+		var first string
+		var rest []string
+		for _, m := range s.Missing {
+			reason := cmp.Or(m.Reason, "no reason was given")
+			switch {
+			case m.Failed && first == "":
+				first = reason
+			case !m.Failed && !slices.Contains(rest, reason):
+				rest = append(rest, reason)
+			}
 		}
-		seen[m] = true
-		failed = failed || m.Failed
-		r := reason{text: cmp.Or(m.Reason, "no reason was given")}
-		if m.Failed {
-			r.label, r.width = p.paint(red, "FAILED")+"  ", len("FAILED  ")
+		if first != "" {
+			i := slices.IndexFunc(failures, func(f failure) bool { return f.reason == first })
+			if i < 0 {
+				failures = append(failures, failure{reason: first})
+				i = len(failures) - 1
+			}
+			failures[i].rules = append(failures[i].rules, s.RuleID)
 		}
-		out = append(out, r)
+		if len(rest) > 0 {
+			others = append(others, otherReasons{rule: s.RuleID, reasons: rest})
+		}
 	}
-	return out
+	return failures, others
 }
 
 func (p *printer) notices(notices []string) {

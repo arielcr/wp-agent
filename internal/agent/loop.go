@@ -286,7 +286,7 @@ func (l *Loop) runCall(ctx context.Context, iteration int, call ToolCall) callOu
 	if l.cfg.OnTool != nil {
 		l.cfg.OnTool(ToolEvent{
 			Iteration: iteration, Name: call.Name, Params: params,
-			Summary: res.Summary, Warn: res.Warn, Err: err, Duration: elapsed,
+			Summary: res.Summary, Warn: res.Warn, NotRun: res.NotRun, Err: err, Duration: elapsed,
 		})
 	}
 	return callOutcome{

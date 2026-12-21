@@ -61,6 +61,8 @@ const quoteProbe = "q'\"\\\\ \\' $HOME $(id) `id`; * ? | & < > ! # ~\n  two  spa
 // Open and Close must not run at the same time as Run.
 type Runner struct {
 	host string
+	// secretEnv names environment variables that ssh must not get.
+	secretEnv []string
 	// binary is the ssh executable. Tests replace it.
 	binary string
 	// goos is the operating system. Tests replace it: Windows OpenSSH has no
@@ -78,9 +80,16 @@ type Runner struct {
 }
 
 // New returns a Runner for host: an alias from ~/.ssh/config, or user@host.
-func New(host string) *Runner {
-	return &Runner{host: host, binary: "ssh", goos: runtime.GOOS, graceTime: graceTime, openTimeout: openTimeout}
+// secretEnv names environment variables that ssh must not get, such as those
+// that hold the site's HTTP credentials: a SendEnv in the user's configuration
+// would send them to the host. wp-agent's own variables are always left out:
+// see process.Environ.
+func New(host string, secretEnv []string) *Runner {
+	return &Runner{host: host, secretEnv: secretEnv, binary: "ssh", goos: runtime.GOOS, graceTime: graceTime, openTimeout: openTimeout}
 }
+
+// environ is the environment of every ssh call.
+func (r *Runner) environ() []string { return process.Environ(r.secretEnv) }
 
 // Open starts the master connection, checks that commands survive the host's
 // login shell and detects the timeout utility. If any step fails nothing is
@@ -242,6 +251,7 @@ func (r *Runner) startMaster(ctx context.Context) error {
 	defer cancel()
 	cmd := exec.CommandContext(runCtx, r.binary, args...) //nolint:gosec // A fixed program with an argument list: no shell is involved.
 	cmd.Stdout, cmd.Stderr = logFile, logFile
+	cmd.Env = r.environ()
 	err = cmd.Run()
 	if err == nil {
 		return nil
@@ -313,7 +323,7 @@ func (r *Runner) exec(ctx context.Context, argv []string, deadline time.Duration
 	if err != nil {
 		return tools.Output{}, &domain.ToolError{Kind: domain.KindFailed, Message: "The command can't be sent to the host.", Err: err}
 	}
-	out, err := process.Run(ctx, r.binary, r.commandArgs(line+exitSuffix), deadline, maxOutput)
+	out, err := process.Run(ctx, r.binary, r.commandArgs(line+exitSuffix), r.environ(), deadline, maxOutput)
 	if err != nil {
 		return tools.Output{}, err
 	}
@@ -339,7 +349,7 @@ func (r *Runner) shutdown() error {
 	ctx, cancel := context.WithTimeout(context.Background(), closeTimeout)
 	defer cancel()
 	// A master that is gone or never started is fine: only the directory counts.
-	_, _ = process.Run(ctx, r.binary, r.controlArgs("exit"), closeTimeout, maxProbeOutput)
+	_, _ = process.Run(ctx, r.binary, r.controlArgs("exit"), r.environ(), closeTimeout, maxProbeOutput)
 	if err := os.RemoveAll(r.dir); err != nil {
 		return fmt.Errorf("removing the SSH control directory: %w", err)
 	}

@@ -7,8 +7,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
+	"slices"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -21,16 +24,17 @@ import (
 // block Run until it exits.
 const waitDelay = time.Second
 
-// Run runs name with args, never through a shell and with no stdin. A
+// Run runs name with args, never through a shell and with no stdin. env is the
+// program's whole environment: nil gives it none, never this process's. A
 // non-zero exit code is not an error: it comes back in the Output.
 //
 // The program is stopped when deadline passes, which is a *domain.ToolError of
 // kind timeout, and when stdout or stderr passes maxOutput bytes, which is
 // kind failed. Stopping the local program doesn't stop a command running on
 // the other side of a connection, which is why the runners also run it under
-// the remote "timeout" utility. When ctx ends, the error wraps ctx.Err(), as a timeout if it
-// was a deadline and as is if it was cancelled.
-func Run(ctx context.Context, name string, args []string, deadline time.Duration, maxOutput int64) (tools.Output, error) {
+// the remote "timeout" utility. When ctx ends, the error wraps ctx.Err(): as a
+// timeout if it was a deadline, and as is if it was cancelled.
+func Run(ctx context.Context, name string, args, env []string, deadline time.Duration, maxOutput int64) (tools.Output, error) {
 	runCtx, cancel := context.WithTimeout(ctx, deadline)
 	defer cancel()
 
@@ -40,6 +44,8 @@ func Run(ctx context.Context, name string, args []string, deadline time.Duration
 
 	cmd := exec.CommandContext(runCtx, name, args...) //nolint:gosec // The caller passes a fixed program and an argument list: no shell is involved.
 	cmd.Stdout, cmd.Stderr = stdout, stderr
+	// A nil Env would pass on this process's environment.
+	cmd.Env = append([]string{}, env...)
 	cmd.WaitDelay = waitDelay
 
 	err := cmd.Run()
@@ -81,6 +87,28 @@ func Run(ctx context.Context, name string, args []string, deadline time.Duration
 		}
 	}
 	return tools.Output{}, fmt.Errorf("running %s: %w", name, err)
+}
+
+// secretPrefixes start the names of the variables that hold wp-agent's own
+// settings and the model's credentials.
+var secretPrefixes = []string{"ANTHROPIC_", "WP_AGENT_"}
+
+// Environ returns the environment of this process for a program that connects
+// to the site, without wp-agent's secrets: every variable whose name starts
+// with ANTHROPIC_ or WP_AGENT_, and the variables named in hide, such as those
+// that hold the site's HTTP credentials. A SendEnv in the user's ssh
+// configuration would otherwise send them to the audited host.
+func Environ(hide []string) []string {
+	var out []string
+	for _, kv := range os.Environ() {
+		name, _, _ := strings.Cut(kv, "=")
+		secret := slices.Contains(hide, name) ||
+			slices.ContainsFunc(secretPrefixes, func(p string) bool { return strings.HasPrefix(name, p) })
+		if !secret {
+			out = append(out, kv)
+		}
+	}
+	return out
 }
 
 // WithTimeout returns argv prefixed with the "timeout" utility, so the remote

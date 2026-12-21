@@ -32,6 +32,7 @@ func missingOf(r domain.Report) map[domain.FactKind]domain.MissingFact {
 func TestAuditRunsBaselineInOrder(t *testing.T) {
 	fakes := goodBaseline()
 	fakes[7].result.Warn = true
+	fakes[1].result.NotRun = true
 	var events []agent.ToolEvent
 
 	report := New(Config{
@@ -58,6 +59,8 @@ func TestAuditRunsBaselineInOrder(t *testing.T) {
 	assert.Equal(t, 8, report.PlannedChecks)
 	assert.True(t, events[7].Warn, "the home page answered 503")
 	assert.False(t, events[0].Warn)
+	assert.True(t, events[1].NotRun, "a flag turned the check off")
+	assert.False(t, events[0].NotRun)
 	assert.Equal(t, "audit", report.Mode)
 	assert.Equal(t, domain.SiteRef{Name: "demo", URL: "http://localhost:8080"}, report.Site)
 	assert.Equal(t, testNow, report.GeneratedAt)

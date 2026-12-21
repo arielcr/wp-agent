@@ -36,6 +36,13 @@ func TestCheckWarns(t *testing.T) {
 	assert.Equal(t, "  \x1b[33m!\x1b[0m http_check          503, first byte in 30 ms", Check(e, true))
 }
 
+func TestCheckMarksACheckThatDidNotRun(t *testing.T) {
+	e := agent.ToolEvent{Name: "check_core_updates", Summary: "turned off by --strict-read-only", NotRun: true}
+
+	assert.Equal(t, "  ○ check_core_updates  turned off by --strict-read-only", Check(e, false))
+	assert.Equal(t, "  \x1b[2m○\x1b[0m check_core_updates  turned off by --strict-read-only", Check(e, true))
+}
+
 func TestCheckIsOneShortLine(t *testing.T) {
 	line := Check(agent.ToolEvent{Name: "site_info", Err: errors.New(strings.Repeat("größer ", 60))}, false)
 
@@ -57,6 +64,7 @@ func TestProgressColorDoesNotChangeTheText(t *testing.T) {
 		{Name: "site_info", Summary: "WordPress 7.2"},
 		{Name: "site_info", Err: errors.New("too slow")},
 		{Name: "http_check", Summary: "503", Warn: true},
+		{Name: "check_core_updates", Summary: "turned off", NotRun: true},
 	} {
 		colored := Check(e, true)
 		assert.Contains(t, colored, "\x1b[")

@@ -16,12 +16,15 @@ const toolWidth = 20
 
 // Check returns the progress line of a finished baseline check: its name and
 // its summary, or a short form of its error. A result that warns, such as a
-// home page that doesn't answer, has a mark of its own.
+// home page that doesn't answer, and a check that a flag turned off have marks
+// of their own.
 func Check(e agent.ToolEvent, color bool) string {
 	mark, text := paint(color, green, "✓"), e.Summary
 	switch {
 	case e.Err != nil:
 		mark, text = paint(color, red, "✗"), e.Err.Error()
+	case e.NotRun:
+		mark = paint(color, dim, "○")
 	case e.Warn:
 		mark = paint(color, yellow, "!")
 	}

@@ -2,7 +2,10 @@ package process_test
 
 import (
 	"context"
+	"os"
 	"runtime"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -22,11 +25,14 @@ func skipOnWindows(t *testing.T) {
 
 func sh(script string) (string, []string) { return "sh", []string{"-c", script} }
 
+// environ is the environment of the programs the tests run.
+var environ = os.Environ()
+
 func TestRunCapturesOutputAndExitCode(t *testing.T) {
 	skipOnWindows(t)
 	name, args := sh(`printf out; printf err >&2; exit 3`)
 
-	out, err := process.Run(t.Context(), name, args, 5*time.Second, 1024)
+	out, err := process.Run(t.Context(), name, args, environ, 5*time.Second, 1024)
 
 	require.NoError(t, err)
 	assert.Equal(t, "out", out.Stdout)
@@ -38,7 +44,7 @@ func TestRunPassesArgumentsUntouched(t *testing.T) {
 	skipOnWindows(t)
 	arg := `a b "c" 'd' $(echo x) ; | *`
 
-	out, err := process.Run(t.Context(), "sh", []string{"-c", `printf %s "$1"`, "sh", arg}, 5*time.Second, 1024)
+	out, err := process.Run(t.Context(), "sh", []string{"-c", `printf %s "$1"`, "sh", arg}, environ, 5*time.Second, 1024)
 
 	require.NoError(t, err)
 	assert.Equal(t, arg, out.Stdout)
@@ -49,7 +55,7 @@ func TestRunOwnDeadlineIsTimeout(t *testing.T) {
 	name, args := sh(`sleep 5`)
 
 	start := time.Now()
-	_, err := process.Run(t.Context(), name, args, 100*time.Millisecond, 1024)
+	_, err := process.Run(t.Context(), name, args, environ, 100*time.Millisecond, 1024)
 
 	assert.Equal(t, domain.KindTimeout, domain.KindOf(err))
 	assert.Less(t, time.Since(start), 3*time.Second)
@@ -61,7 +67,7 @@ func TestRunCallerDeadlineIsTimeoutWrappingDeadlineExceeded(t *testing.T) {
 	defer cancel()
 	name, args := sh(`sleep 5`)
 
-	_, err := process.Run(ctx, name, args, time.Minute, 1024)
+	_, err := process.Run(ctx, name, args, environ, time.Minute, 1024)
 
 	assert.Equal(t, domain.KindTimeout, domain.KindOf(err))
 	assert.ErrorIs(t, err, context.DeadlineExceeded)
@@ -73,7 +79,7 @@ func TestRunCallerCancelWrapsCanceled(t *testing.T) {
 	time.AfterFunc(100*time.Millisecond, cancel)
 	name, args := sh(`sleep 5`)
 
-	_, err := process.Run(ctx, name, args, time.Minute, 1024)
+	_, err := process.Run(ctx, name, args, environ, time.Minute, 1024)
 
 	require.ErrorIs(t, err, context.Canceled)
 	var te *domain.ToolError
@@ -87,7 +93,7 @@ func TestRunOutputOverLimitStopsProgram(t *testing.T) {
 			name, args := sh(`yes x >&` + stream)
 
 			start := time.Now()
-			_, err := process.Run(t.Context(), name, args, 10*time.Second, 1000)
+			_, err := process.Run(t.Context(), name, args, environ, 10*time.Second, 1000)
 
 			require.Error(t, err)
 			assert.Equal(t, domain.KindFailed, domain.KindOf(err))
@@ -101,7 +107,7 @@ func TestRunOutputAtLimitIsFine(t *testing.T) {
 	skipOnWindows(t)
 	name, args := sh(`printf 12345`)
 
-	out, err := process.Run(t.Context(), name, args, 5*time.Second, 5)
+	out, err := process.Run(t.Context(), name, args, environ, 5*time.Second, 5)
 
 	require.NoError(t, err)
 	assert.Equal(t, "12345", out.Stdout)
@@ -112,7 +118,7 @@ func TestRunDoesNotHangWhenGrandchildKeepsPipeOpen(t *testing.T) {
 	name, args := sh(`sleep 4 & echo done`)
 
 	start := time.Now()
-	out, err := process.Run(t.Context(), name, args, 30*time.Second, 1024)
+	out, err := process.Run(t.Context(), name, args, environ, 30*time.Second, 1024)
 
 	require.NoError(t, err)
 	assert.Equal(t, "done\n", out.Stdout)
@@ -120,7 +126,7 @@ func TestRunDoesNotHangWhenGrandchildKeepsPipeOpen(t *testing.T) {
 }
 
 func TestRunMissingProgram(t *testing.T) {
-	_, err := process.Run(t.Context(), "wp-agent-no-such-program", nil, time.Second, 1024)
+	_, err := process.Run(t.Context(), "wp-agent-no-such-program", nil, environ, time.Second, 1024)
 
 	require.Error(t, err)
 	assert.Equal(t, domain.KindFailed, domain.KindOf(err))
@@ -145,5 +151,49 @@ func TestWithTimeout(t *testing.T) {
 			assert.Equal(t, tt.want, process.WithTimeout(argv, tt.d))
 			assert.Equal(t, []string{"wp", "x"}, argv, "the input must not change")
 		})
+	}
+}
+
+func TestRunPassesOnlyTheGivenEnvironment(t *testing.T) {
+	skipOnWindows(t)
+	t.Setenv("ACME_PASSWORD", "example-password")
+
+	for _, tt := range []struct {
+		name string
+		env  []string
+		want string
+	}{
+		{"the given variables", []string{"ACME_A=1"}, "ACME_A=1\n"},
+		{"nil is none, not this process's", nil, ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			out, err := process.Run(t.Context(), "/usr/bin/env", nil, tt.env, 5*time.Second, 1<<16)
+
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, out.Stdout)
+		})
+	}
+}
+
+func TestEnvironLeavesOutSecrets(t *testing.T) {
+	t.Setenv("ANTHROPIC_API_KEY", "sk-ant-example-key")
+	t.Setenv("ANTHROPIC_BASE_URL", "https://example.com")
+	t.Setenv("WP_AGENT_MODEL", "claude-sonnet-5-5")
+	t.Setenv("ACME_LOGIN", "editor")
+	t.Setenv("ACME_PASSWORD", "example-password")
+	t.Setenv("ACME_UNRELATED", "kept")
+	t.Setenv("MY_ANTHROPIC_NOTE", "kept too")
+
+	var names []string
+	for _, kv := range process.Environ([]string{"ACME_LOGIN", "ACME_PASSWORD"}) {
+		name, _, _ := strings.Cut(kv, "=")
+		names = append(names, name)
+	}
+
+	for _, gone := range []string{"ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL", "WP_AGENT_MODEL", "ACME_LOGIN", "ACME_PASSWORD"} {
+		assert.False(t, slices.Contains(names, gone), "%s is passed on", gone)
+	}
+	for _, kept := range []string{"ACME_UNRELATED", "MY_ANTHROPIC_NOTE", "PATH"} {
+		assert.True(t, slices.Contains(names, kept), "%s is left out", kept)
 	}
 }

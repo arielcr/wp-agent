@@ -38,7 +38,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 func newRootCmd(stdout, stderr io.Writer) *cobra.Command {
 	root := &cobra.Command{
 		Use:   "wp-agent",
-		Short: "Audit WordPress sites over SSH and investigate the findings with an LLM",
+		Short: "Audit WordPress sites over SSH and report what needs attention",
 		// finish prints every error, once and without the usage text.
 		SilenceUsage:  true,
 		SilenceErrors: true,

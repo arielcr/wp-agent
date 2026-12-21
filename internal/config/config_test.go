@@ -333,7 +333,7 @@ func TestConfig_Site(t *testing.T) {
 		require.NoError(t, err)
 		_, err = cfg.Site("")
 		require.Error(t, err)
-		assert.Contains(t, err.Error(), "demo, staging")
+		assert.Contains(t, err.Error(), "so pick one with --site. Known sites: demo, staging")
 	})
 	t.Run("empty name with no sites", func(t *testing.T) {
 		cfg, err := loadString(t, "")

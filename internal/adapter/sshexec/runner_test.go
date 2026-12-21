@@ -70,7 +70,7 @@ PATH="$dir/remote:$PATH"
 ` + body + "\n"
 	bin := filepath.Join(dir, "ssh")
 	require.NoError(t, os.WriteFile(bin, []byte(script), 0o755)) //nolint:gosec // A test stub must be executable.
-	r := New("example-host")
+	r := New("example-host", nil)
 	r.binary = bin
 	r.openTimeout = 10 * time.Second
 	t.Cleanup(func() { _ = r.Close() })
@@ -133,6 +133,44 @@ func TestOpenStartsMasterWithTheFullOptionSet(t *testing.T) {
 		"-o", "ControlPersist=900", "-o", "ControlPath=" + cp,
 		"--", "example-host",
 	}, s.calls(t)[0])
+}
+
+// TestSSHNeverGetsTheSecrets checks every kind of ssh call: a SendEnv in the
+// user's configuration would send these variables to the host.
+func TestSSHNeverGetsTheSecrets(t *testing.T) {
+	t.Setenv("ANTHROPIC_API_KEY", "sk-ant-example-key")
+	t.Setenv("WP_AGENT_TEST_VALUE", "x")
+	t.Setenv("ACME_PASSWORD", "example-password")
+	t.Setenv("ACME_UNRELATED", "kept")
+	// A command that ends with 255 makes the runner check the master.
+	s := stubSSH(t, `env > "$dir/env-$mode-$n"
+case $mode in
+  master|check|exit) exit 0 ;;
+  cmd) case $cmd in *"'die'"*) exit 255 ;; esac; exec sh -c "$cmd" ;;
+esac`)
+	s.r.secretEnv = []string{"ACME_PASSWORD"}
+
+	require.NoError(t, s.r.Open(t.Context()))
+	_, err := s.r.Run(t.Context(), tools.Command{Argv: []string{"die"}})
+	require.NoError(t, err)
+	require.NoError(t, s.r.Close())
+
+	files, err := filepath.Glob(filepath.Join(s.dir, "env-*"))
+	require.NoError(t, err)
+	var modes []string
+	for _, f := range files {
+		b, err := os.ReadFile(f) //nolint:gosec // The path is in the test's own temp directory.
+		require.NoError(t, err)
+		env := string(b)
+		for _, gone := range []string{"ANTHROPIC_API_KEY=", "WP_AGENT_TEST_VALUE=", "ACME_PASSWORD="} {
+			assert.NotContains(t, env, gone, filepath.Base(f))
+		}
+		assert.Contains(t, env, "ACME_UNRELATED=kept", filepath.Base(f))
+		modes = append(modes, strings.Split(filepath.Base(f), "-")[1])
+	}
+	for _, mode := range []string{"master", "cmd", "check", "exit"} {
+		assert.Contains(t, modes, mode, "no %s call was checked", mode)
+	}
 }
 
 func TestEveryCallHasTheSafeOptions(t *testing.T) {
@@ -375,7 +413,7 @@ exit 0`)
 }
 
 func TestOpenSshMissing(t *testing.T) {
-	r := New("example-host")
+	r := New("example-host", nil)
 	r.binary = "wp-agent-no-such-ssh"
 
 	err := r.Open(t.Context())

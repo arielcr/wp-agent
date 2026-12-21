@@ -27,7 +27,7 @@ func stubDocker(t *testing.T, body string) (r *Runner, argsFile string) {
 	script := "#!/bin/sh\nprintf '%s\\n' \"$@\" > '" + argsFile + "'\n" + body + "\n"
 	bin := filepath.Join(dir, "docker")
 	require.NoError(t, os.WriteFile(bin, []byte(script), 0o755)) //nolint:gosec // A test stub must be executable.
-	r = New("wp-cli")
+	r = New("wp-cli", nil)
 	r.binary = bin
 	return r, argsFile
 }
@@ -48,6 +48,28 @@ func TestRunPassesArgumentsUntouched(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, tools.Output{Stdout: "out", Stderr: "err", ExitCode: 2}, out)
 	assert.Equal(t, append([]string{"exec", "wp-cli"}, argv...), recordedArgs(t, argsFile))
+}
+
+func TestDockerNeverGetsTheSecrets(t *testing.T) {
+	t.Setenv("ANTHROPIC_API_KEY", "sk-ant-example-key")
+	t.Setenv("WP_AGENT_TEST_VALUE", "x")
+	t.Setenv("ACME_PASSWORD", "example-password")
+	t.Setenv("ACME_UNRELATED", "kept")
+	stub, argsFile := stubDocker(t, `env > "${0%/docker}/env"; exit 0`)
+	r := New("wp-cli", []string{"ACME_PASSWORD"})
+	r.binary = stub.binary
+
+	require.NoError(t, r.Open(t.Context()))
+	_, err := r.Run(t.Context(), tools.Command{Argv: []string{"wp", "x"}, Timeout: time.Second})
+	require.NoError(t, err)
+
+	b, err := os.ReadFile(filepath.Join(filepath.Dir(argsFile), "env")) //nolint:gosec // The path is in the test's own temp directory.
+	require.NoError(t, err)
+	env := string(b)
+	for _, gone := range []string{"ANTHROPIC_API_KEY=", "WP_AGENT_TEST_VALUE=", "ACME_PASSWORD="} {
+		assert.NotContains(t, env, gone)
+	}
+	assert.Contains(t, env, "ACME_UNRELATED=kept")
 }
 
 func TestRunBeforeOpenHasNoRemoteTimeout(t *testing.T) {
@@ -112,7 +134,7 @@ func TestOpenConnectionProblems(t *testing.T) {
 }
 
 func TestOpenDockerMissing(t *testing.T) {
-	r := New("wp-cli")
+	r := New("wp-cli", nil)
 	r.binary = "wp-agent-no-such-docker"
 
 	err := r.Open(t.Context())
@@ -250,5 +272,5 @@ func TestInvalidContainerNames(t *testing.T) {
 }
 
 func TestCloseReturnsNil(t *testing.T) {
-	assert.NoError(t, New("wp-cli").Close())
+	assert.NoError(t, New("wp-cli", nil).Close())
 }

@@ -102,4 +102,5 @@ func TestCheckCoreUpdatesStrictRunsNothing(t *testing.T) {
 	}}, res.Facts.Missing)
 	assert.Contains(t, res.Content, "--strict-read-only")
 	assert.Equal(t, "turned off by --strict-read-only", res.Summary)
+	assert.True(t, res.NotRun)
 }

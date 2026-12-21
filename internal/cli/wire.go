@@ -40,12 +40,18 @@ func wire(site config.Site, strictReadOnly bool) (connection, *tools.Set, error)
 		return nil, nil, fmt.Errorf("site %q: %w", site.Name, err)
 	}
 
+	// The program that connects to the site doesn't get the variables of its
+	// HTTP credentials.
+	var secretEnv []string
+	if site.HTTPAuth != nil {
+		secretEnv = []string{site.HTTPAuth.UsernameEnv, site.HTTPAuth.PasswordEnv}
+	}
 	var conn connection
 	switch site.Transport {
 	case config.TransportSSH:
-		conn = sshexec.New(site.SSH.Host)
+		conn = sshexec.New(site.SSH.Host, secretEnv)
 	case config.TransportDocker:
-		conn = dockerexec.New(site.Docker.Container)
+		conn = dockerexec.New(site.Docker.Container, secretEnv)
 	default:
 		return nil, nil, fmt.Errorf("site %q: unknown transport %q", site.Name, site.Transport)
 	}

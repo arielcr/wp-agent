@@ -26,6 +26,8 @@ const (
 // an argument list.
 type Runner struct {
 	container string
+	// secretEnv names environment variables that docker must not get.
+	secretEnv []string
 	// binary is the docker executable. Tests replace it.
 	binary    string
 	graceTime time.Duration
@@ -33,9 +35,12 @@ type Runner struct {
 	hasTimeout bool
 }
 
-// New returns a Runner for the named container.
-func New(container string) *Runner {
-	return &Runner{container: container, binary: "docker", graceTime: graceTime}
+// New returns a Runner for the named container. secretEnv names environment
+// variables that docker must not get, such as those that hold the site's HTTP
+// credentials. wp-agent's own variables are always left out: see
+// process.Environ.
+func New(container string, secretEnv []string) *Runner {
+	return &Runner{container: container, secretEnv: secretEnv, binary: "docker", graceTime: graceTime}
 }
 
 // Open checks, once, whether the container has the timeout utility. Without
@@ -107,7 +112,7 @@ func (r *Runner) validate() error {
 // exec runs "docker exec <container> argv...".
 func (r *Runner) exec(ctx context.Context, argv []string, deadline time.Duration, maxOutput int64) (tools.Output, error) {
 	args := append([]string{"exec", r.container}, argv...)
-	out, err := process.Run(ctx, r.binary, args, deadline, maxOutput)
+	out, err := process.Run(ctx, r.binary, args, process.Environ(r.secretEnv), deadline, maxOutput)
 	if err != nil {
 		return tools.Output{}, err
 	}

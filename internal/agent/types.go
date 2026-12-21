@@ -53,6 +53,9 @@ type Result struct {
 	// Warn marks a result that reports a problem although the tool worked,
 	// such as a home page that doesn't answer. Progress output shows it.
 	Warn bool
+	// NotRun marks a result of a tool that checked nothing, because a flag
+	// turned it off. Progress output shows it.
+	NotRun bool
 	// Done ends the run after the current turn.
 	Done bool
 }
@@ -138,10 +141,10 @@ type ToolEvent struct {
 	Name      string
 	Params    json.RawMessage
 	Summary   string
-	// Warn is the result's Warn.
-	Warn     bool
-	Err      error
-	Duration time.Duration
+	// Warn and NotRun are the result's.
+	Warn, NotRun bool
+	Err          error
+	Duration     time.Duration
 }
 
 // Config configures a Loop.

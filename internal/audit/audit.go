@@ -131,7 +131,9 @@ func (a *Auditor) runTool(ctx context.Context, t agent.Tool) error {
 	}
 	a.log.Debug("baseline check", attrs...)
 	if a.cfg.OnTool != nil {
-		a.cfg.OnTool(agent.ToolEvent{Name: t.Name(), Params: params, Summary: res.Summary, Warn: res.Warn, Err: err, Duration: elapsed})
+		a.cfg.OnTool(agent.ToolEvent{
+			Name: t.Name(), Params: params, Summary: res.Summary, Warn: res.Warn, NotRun: res.NotRun, Err: err, Duration: elapsed,
+		})
 	}
 	return err
 }

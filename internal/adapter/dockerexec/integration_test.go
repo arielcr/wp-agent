@@ -23,7 +23,7 @@ const demoContainer = "wp-agent-demo-cli"
 // demo isn't running.
 func openDemo(t *testing.T) *dockerexec.Runner {
 	t.Helper()
-	r := dockerexec.New(demoContainer)
+	r := dockerexec.New(demoContainer, nil)
 	if err := r.Open(t.Context()); err != nil {
 		t.Skipf("the demo container is not running (%v): run `make demo-up`", err)
 	}
@@ -69,7 +69,7 @@ func TestIntegrationTimeoutStopsTheCommand(t *testing.T) {
 }
 
 func TestIntegrationUnknownContainer(t *testing.T) {
-	r := dockerexec.New("wp-agent-no-such-container")
+	r := dockerexec.New("wp-agent-no-such-container", nil)
 
 	err := r.Open(t.Context())
 
@@ -84,7 +84,7 @@ func TestIntegrationMissingProgram(t *testing.T) {
 	// Before Open there is no remote timeout, after it there is: both must
 	// report exit code 127.
 	opened := openDemo(t)
-	unopened := dockerexec.New(demoContainer)
+	unopened := dockerexec.New(demoContainer, nil)
 
 	for name, r := range map[string]*dockerexec.Runner{"before open": unopened, "after open": opened} {
 		t.Run(name, func(t *testing.T) {

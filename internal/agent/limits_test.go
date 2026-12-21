@@ -707,6 +707,18 @@ func TestRunPassesTheWarningOn(t *testing.T) {
 	assert.True(t, events[0].Warn)
 }
 
+func TestRunPassesNotRunOn(t *testing.T) {
+	tool := &fakeTool{name: "t", result: Result{Summary: "turned off", NotRun: true}}
+	model := &scriptedModel{t: t, responses: []Response{callResponse(call("1", "t")), textResponse("end")}}
+	var events []ToolEvent
+	l := newLoopWith(t, Config{Model: model, Tools: []Tool{tool}, OnTool: func(e ToolEvent) { events = append(events, e) }})
+
+	l.Run(context.Background(), "sys", "audit")
+
+	require.Len(t, events, 1)
+	assert.True(t, events[0].NotRun)
+}
+
 func TestRunDoesNotEndWhenADoneToolFails(t *testing.T) {
 	submit := &fakeTool{name: "submit", result: Result{Done: true}, err: errors.New("invalid report")}
 	model := &scriptedModel{t: t, responses: []Response{callResponse(call("1", "submit")), textResponse("end")}}

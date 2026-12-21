@@ -86,7 +86,7 @@ func (c Config) Site(name string) (Site, error) {
 		case 1:
 			name = names[0]
 		default:
-			return Site{}, fmt.Errorf("%s defines several sites, so pick one by name. Known sites: %s", c.path, strings.Join(names, ", "))
+			return Site{}, fmt.Errorf("%s defines several sites, so pick one with --site. Known sites: %s", c.path, strings.Join(names, ", "))
 		}
 	}
 	s, ok := c.Sites[name]

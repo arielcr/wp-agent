@@ -58,7 +58,7 @@ func (r *Runner) connectionLost(ctx context.Context, out tools.Output) (lost boo
 	if !r.multiplexed() {
 		return looksLikeSSHFailure(out.Stderr), detail, nil
 	}
-	check, err := process.Run(ctx, r.binary, r.controlArgs("check"), checkTimeout, maxProbeOutput)
+	check, err := process.Run(ctx, r.binary, r.controlArgs("check"), r.environ(), checkTimeout, maxProbeOutput)
 	if err != nil {
 		return false, "", err
 	}

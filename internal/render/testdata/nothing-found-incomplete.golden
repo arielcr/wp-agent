@@ -4,4 +4,5 @@ Audit of demo (http://localhost:8080)
 These checks found nothing to report, but some rules were not evaluated: see below.
 
 Not evaluated in this run
-  plugin-updates     FAILED  The command did not finish within 1m0s and was stopped.
+  FAILED  The command did not finish within 1m0s and was stopped.
+          Rules: plugin-updates

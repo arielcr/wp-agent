@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -182,11 +183,13 @@ func TestAuditTimeoutFlag(t *testing.T) {
 func TestAuditStrictReadOnly(t *testing.T) {
 	s := newStubSite(t)
 
-	code, stdout, _ := runCLI(t.Context(), "audit", "--no-llm", "--config", s.config, "--strict-read-only", "--fail-on", "none")
+	code, stdout, stderr := runCLI(t.Context(), "audit", "--no-llm", "--config", s.config, "--strict-read-only", "--fail-on", "none")
 
 	assert.Equal(t, 0, code, "a check that is turned off is not a failure")
 	assert.Contains(t, stdout, "turned off by --strict-read-only")
 	assert.Contains(t, stdout, "Update data may be stale")
+	assert.Contains(t, stderr, "  ○ check_core_updates  turned off by --strict-read-only\n", "it didn't run")
+	assert.Contains(t, stderr, "  ✓ list_plugins")
 }
 
 func TestAuditVerbose(t *testing.T) {
@@ -224,6 +227,42 @@ func TestAuditSendsCredentials(t *testing.T) {
 	assert.Equal(t, "editor", user)
 	assert.Equal(t, "example-password", password)
 	assert.NotContains(t, stdout+stderr, "example-password")
+}
+
+// TestAuditKeepsSecretsFromTheConnection checks that ssh never gets the
+// variables of wp-agent's own secrets: an ssh configuration with SendEnv would
+// send them to the audited host.
+func TestAuditKeepsSecretsFromTheConnection(t *testing.T) {
+	s := newStubSite(t)
+	b, err := os.ReadFile(s.config)
+	require.NoError(t, err)
+	config := s.write("auth.yaml", string(b)+"    http_auth: {username_env: ACME_LOGIN, password_env: ACME_PASSWORD}\n")
+	t.Setenv("ACME_LOGIN", "editor-login-name")
+	t.Setenv("ACME_PASSWORD", "example-password")
+	t.Setenv("ANTHROPIC_API_KEY", "sk-ant-example-key")
+	t.Setenv("WP_AGENT_TEST_VALUE", "wp-agent-own-value")
+	t.Setenv("ACME_UNRELATED", "kept-as-it-is")
+
+	code, _, stderr := runCLI(t.Context(), "audit", "--no-llm", "--config", config)
+
+	assert.Equal(t, 1, code, stderr)
+	env, err := os.ReadFile(filepath.Join(s.dir, "env"))
+	require.NoError(t, err)
+	// Only names go into a failure message: the environment is the user's.
+	seen := map[string]bool{}
+	var leaked []string
+	for line := range strings.Lines(string(env)) {
+		name, value, _ := strings.Cut(strings.TrimSuffix(line, "\n"), "=")
+		seen[name] = true
+		for _, secret := range []string{"editor-login-name", "example-password", "sk-ant-example-key", "wp-agent-own-value"} {
+			if strings.Contains(value, secret) && !slices.Contains(leaked, name) {
+				leaked = append(leaked, name)
+			}
+		}
+	}
+	assert.Empty(t, leaked, "these variables took a secret to ssh")
+	assert.True(t, seen["ACME_UNRELATED"], "other variables reach ssh")
+	assert.True(t, seen["PATH"])
 }
 
 func TestTimeoutHelpSaysWhenItStarts(t *testing.T) {

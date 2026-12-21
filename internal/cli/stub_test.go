@@ -29,6 +29,7 @@ type stubSite struct {
 }
 
 const sshScript = `#!/bin/sh
+env >> 'DIR/env'
 case " $* " in
   *" -M "*) echo open >> 'DIR/calls'; [ ! -f 'DIR/refuse' ] || { cat 'DIR/refuse' >&2; exit 255; }; exit 0 ;;
   *" -O exit "*) echo close >> 'DIR/calls'; [ ! -f 'DIR/slow-close' ] || sleep 4; exit 0 ;;
