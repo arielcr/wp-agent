@@ -230,10 +230,12 @@ func TestRunHostileArgumentsArriveUnchanged(t *testing.T) {
 		// The shell's own printf echoes the argument. The printf program
 		// can't be trusted to: uutils coreutils (Ubuntu 26.04) drops a "--"
 		// that comes right after the format, so "--" would look mangled.
-		out, err := s.r.Run(t.Context(), command("sh", "-c", `printf '%s' "$1"`, "sh", arg))
+		// "$#" proves that one argument arrived: an empty one dropped on the
+		// way would still print as an empty string.
+		out, err := s.r.Run(t.Context(), command("sh", "-c", `printf '%s:%s' "$#" "$1"`, "sh", arg))
 
 		require.NoError(t, err, "arg %q", arg)
-		assert.Equal(t, arg, out.Stdout)
+		assert.Equal(t, "1:"+arg, out.Stdout)
 	}
 }
 

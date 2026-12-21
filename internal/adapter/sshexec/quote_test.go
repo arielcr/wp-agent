@@ -11,7 +11,7 @@ import (
 
 var hostile = []string{
 	"", " ", "a b", "'", "''", `"`, `\`, `\'`, `'\`, `a\`, "$(id)", "`id`", "; rm -rf /", "&& id", "| id", "> /tmp/x",
-	"$HOME", "${HOME}", "~", "*", "a\nb", "\n", "-rf", "--", "é", "!!", "#x", "a\tb", "\r", "'\"'\"'", `\\`, `\n`,
+	"$HOME", "${HOME}", "~", "*", "a\nb", "\n", "-rf", "-n", "-e", "%s", "--", "é", "!!", "#x", "a\tb", "\r", "'\"'\"'", `\\`, `\n`,
 }
 
 // roundTrip runs printf through a real sh and returns what it printed.
