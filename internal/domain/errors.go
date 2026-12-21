@@ -1,6 +1,9 @@
 package domain
 
-import "errors"
+import (
+	"errors"
+	"strings"
+)
 
 // ErrorKind classifies a tool failure so the model can react to it.
 type ErrorKind string
@@ -24,10 +27,14 @@ type ToolError struct {
 	Err     error
 }
 
-// Error implements error. It includes the wrapped error when there is one.
+// Error implements error. It includes the wrapped error when there is one:
+// after a colon, or as a sentence of its own when Message ends with a period.
 func (e *ToolError) Error() string {
-	if e.Err == nil {
+	switch {
+	case e.Err == nil:
 		return e.Message
+	case strings.HasSuffix(e.Message, "."):
+		return e.Message + " " + e.Err.Error()
 	}
 	return e.Message + ": " + e.Err.Error()
 }
