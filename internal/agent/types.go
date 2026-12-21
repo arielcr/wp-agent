@@ -1,0 +1,167 @@
+// Package agent runs a model with tools in a loop. It knows nothing about
+// WordPress, SSH or any model provider: those arrive through the Model and
+// Tool interfaces.
+package agent
+
+import (
+	"context"
+	"encoding/json"
+	"log/slog"
+	"time"
+
+	"github.com/arielcr/wp-agent/internal/domain"
+)
+
+// Model is one conversation turn with a language model.
+type Model interface {
+	Next(ctx context.Context, req Request) (Response, error)
+}
+
+// Tool is something the model can call.
+type Tool interface {
+	Name() string
+	Description() string
+	// Schema is the JSON Schema of the tool's parameters.
+	Schema() json.RawMessage
+	Permission() domain.Permission
+	// Execute runs the tool. Return a domain.ToolError when the model should
+	// react to the kind of failure.
+	Execute(ctx context.Context, params json.RawMessage) (Result, error)
+}
+
+// Confirmer asks the user to approve a mutating action.
+type Confirmer interface {
+	Confirm(ctx context.Context, a Action) (bool, error)
+}
+
+// Action describes a mutating tool call waiting for approval.
+type Action struct {
+	Tool        string
+	Description string
+	Params      json.RawMessage
+}
+
+// Result is what a tool returns.
+type Result struct {
+	// Content goes back to the model.
+	Content string
+	// Summary is one line for progress output.
+	Summary string
+	// Facts are the facts the tool gathered, if any.
+	Facts domain.Facts
+	// Done ends the run after the current turn.
+	Done bool
+}
+
+// Role is the author of a message.
+type Role string
+
+// Message roles.
+const (
+	RoleUser      Role = "user"
+	RoleAssistant Role = "assistant"
+)
+
+// ToolCall is a tool invocation requested by the model.
+type ToolCall struct {
+	ID     string
+	Name   string
+	Params json.RawMessage
+}
+
+// ToolResult answers one ToolCall.
+type ToolResult struct {
+	CallID  string
+	Content string
+	IsError bool
+}
+
+// Message is one entry of the conversation history.
+type Message struct {
+	Role    Role
+	Text    string
+	Calls   []ToolCall
+	Results []ToolResult
+	// Provider holds provider-specific data (for example thinking blocks)
+	// that the loop passes back untouched.
+	Provider any
+}
+
+// ToolSpec describes a tool to the model.
+type ToolSpec struct {
+	Name        string
+	Description string
+	Schema      json.RawMessage
+}
+
+// Request is what the loop sends to the model.
+type Request struct {
+	System   string
+	Tools    []ToolSpec
+	Messages []Message
+}
+
+// StopReason says why the model stopped generating.
+type StopReason string
+
+// Stop reasons.
+const (
+	StopEndTurn   StopReason = "end_turn"
+	StopToolUse   StopReason = "tool_use"
+	StopMaxTokens StopReason = "max_tokens"
+	StopRefusal   StopReason = "refusal"
+)
+
+// Response is what the model returns.
+type Response struct {
+	Message Message
+	Stop    StopReason
+	Usage   domain.Usage
+	// Model is the name of the model that answered.
+	Model string
+}
+
+// Limits bound a run. A zero field means no limit.
+type Limits struct {
+	MaxIterations int
+	MaxTokens     int64
+	Timeout       time.Duration
+}
+
+// ToolEvent reports one finished tool call, failed or not.
+type ToolEvent struct {
+	Iteration int
+	Name      string
+	Params    json.RawMessage
+	Summary   string
+	Err       error
+	Duration  time.Duration
+}
+
+// Config configures a Loop.
+type Config struct {
+	Model        Model
+	Tools        []Tool
+	Confirmer    Confirmer
+	Approval     domain.Approval
+	Limits       Limits
+	FinishPrompt string
+	// Logger receives debug logs. Nil discards them.
+	Logger *slog.Logger
+	// OnTool is called after every tool call. It may be nil.
+	OnTool func(ToolEvent)
+}
+
+// Outcome is how a run ended.
+type Outcome struct {
+	// Done is true when a tool ended the run.
+	Done bool
+	// Text is the model's final text when it ended its turn without a tool.
+	Text string
+	// Reason explains why the run did not finish normally.
+	Reason     string
+	Iterations int
+	Usage      domain.Usage
+	// Models lists each model that answered, in order of first use.
+	Models []string
+}
