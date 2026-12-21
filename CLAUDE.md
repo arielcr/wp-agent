@@ -28,6 +28,7 @@ Open-source Go CLI that audits WordPress sites over SSH: rule-based findings fir
 - Idiomatic Go, not Java-style. Accept interfaces, return structs.
 - No interface with one implementation unless a test needs it. No abstraction without a second use.
 - Wrap errors with context. Use `domain.ToolError` when the model has to react to the kind of failure.
+- Tools run through `agent.Execute`, which turns a panic into a failed tool. Never call `Tool.Execute` directly outside tests.
 - Pass `context.Context` first, and give every external call a timeout.
 - Log with `log/slog` to stderr. Only the report goes to stdout.
 

@@ -197,6 +197,7 @@ type Rule struct {
 - `domain.Facts` is a struct with one pointer per kind. `nil` means not gathered, and a reason is kept next to it (failed or not applicable).
 - Kinds are small, so one failed command doesn't discard the rest of a tool's data: site, core updates, plugins, update blocks, code load, themes, tables, options, cron, error log, home response, home page. *Update blocks* exists only when WP-CLI can report them. *Home response* is the outcome of the request. *Home page* (timing and headers) exists only when the configured host answered 200, so no rule judges the wrong page.
 - Rules are one slice, in report order. Evaluation is a loop over it: missing facts put the rule under "not evaluated", otherwise `Check` runs. That is the whole mechanism.
+- Stored facts are deep copies, so nothing a tool does afterwards can change them.
 - Findings are always recomputed from all the facts, so there is no incremental state to get wrong.
 - Finding IDs are stable: the rule ID, plus a subject when a rule can fire more than once (`blocked-update/acme-forms`).
 - In `ask`, rule evaluation is attached to tools as a wrapper in the `audit` package. The loop never learns that rules exist.
@@ -206,7 +207,7 @@ type Rule struct {
 - Runs until a result has `Done`, or it reaches the iteration limit (default 20), the token budget (default 200,000, not counting input read from the prompt cache) or the total timeout (default 10 minutes, baseline included). All are configurable. **(call)**
 - Every limit keeps room for one last turn. When any of them is close, the tool result itself tells the model to submit now, so its explanations aren't lost.
 - Tool calls run one at a time. Shared hosts limit processes, and ordered logs are easier to follow. **(call)**
-- Tool failures go back to the model as structured errors with a `kind`: `invalid_params`, `unknown_tool`, `timeout`, `killed_by_host`, `connection_lost`, `site_fatal` (PHP fatal error), `denied`, `failed`. They never crash the loop. `connection_lost` ends the investigation, because every later call would fail too.
+- Tool failures go back to the model as structured errors with a `kind`: `invalid_params`, `unknown_tool`, `timeout`, `killed_by_host`, `connection_lost`, `site_fatal` (PHP fatal error), `denied`, `failed`. They never crash the loop. A panic inside a tool is contained the same way: the tool fails with kind `failed` and a message that asks to report the bug, its facts are marked failed, the stack trace goes to the verbose log and the run continues. In the baseline that counts towards exit code 3. During the investigation it shows in the report, but the exit code is already final. `connection_lost` ends the investigation, because every later call would fail too.
 - Cancelling the context (Ctrl-C) stops the running tool, closes the connection and prints what is known so far.
 - History is append-only. Claude models tie their thinking blocks to the exact conversation, and append-only history keeps the prompt cache valid.
 - An assistant turn carries the provider's original content as an opaque value that only its adapter reads. This keeps the loop provider-neutral without losing what a provider needs back.
@@ -251,6 +252,7 @@ A narrowing parameter changes only what the model reads, never the facts. Otherw
 - `wp` is found through the remote `PATH`. Non-interactive SSH sessions often have a reduced one, so `wp_path` can give an absolute path.
 - `--allow-root` is never passed, because it would run site code as root. The error tells the user to connect as the site's owner.
 - Autoloaded options are filtered in Go. WP-CLI's own `--autoload=on` filter misses the `auto` and `auto-on` values that WordPress has used since 6.6.
+- Tested against WP-CLI 3.0, 2.12 and 2.10, with output captured from the demo site.
 - PHP notices can be printed before the JSON. The decoder skips leading lines until the JSON starts and fails clearly if there is none.
 - WP-CLI reports the PHP version of the command line, which can differ from the web server's. PHP rules use that version and say so. If a response header exposes a different one, a separate finding points it out.
 
