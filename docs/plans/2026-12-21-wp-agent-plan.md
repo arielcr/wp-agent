@@ -122,7 +122,7 @@ type CodeLoadFacts struct{ FatalError string }             // empty when code lo
 type TableFacts struct{ Items []Table }                    // Table{Name, Suffix string; Bytes int64}; Suffix has no prefix
 type OptionFacts struct{ Autoloaded []Option; AutoloadedBytes int64; Transients int } // Option{Name string; Bytes int64}
 type CronFacts struct{ Events []CronEvent }                // CronEvent{Hook string; NextRun time.Time; Recurrence string}
-type ErrorLogFacts struct{ Path string; Bytes int64; Public bool; URLPath string; Groups []LogGroup } // URLPath: where the log was requested, relative to the site's address
+type ErrorLogFacts struct{ Path string; Bytes int64; Public bool; URL string; Groups []LogGroup } // URL: where anyone can fetch the log, set only when Public
 type LogGroup struct{ Level, Message string; Count int; FirstSeen, LastSeen time.Time }
 type HomeResponseFacts struct{ URL string; Status int; RefusedRedirect, RefusedReason, Error string } // a redirect that leaves the site isn't followed
 type HomePageFacts struct{ TTFB time.Duration; Header http.Header }
@@ -370,7 +370,8 @@ func TestQuoteRoundTrip(t *testing.T) {
 - [ ] **Step 4: Failing runner tests** with a stub `ssh` script that records its arguments:
   - Every call has `-o BatchMode=yes -o ConnectTimeout=10 -o ForwardAgent=no -o ClearAllForwardings=yes -o RemoteCommand=none -o LogLevel=ERROR -o ServerAliveInterval=15 -o ServerAliveCountMax=2`.
   - `Open` runs `ssh -M -N -f -T`, those options, `-o ControlPersist=900 -o ControlPath=<dir>/s -- <host>`. Its output goes to a file, not a pipe, because the background master would keep a pipe open and hang `Wait`.
-  - `Open` then sends a probe with every character that matters to a POSIX shell through the login shell, and fails if it doesn't come back unchanged (fish, csh). Text printed on login before it is fine.
+  - `Open` picks a random marker for the connection, then sends a probe with every character that matters to a POSIX shell through the login shell, and fails if it doesn't come back unchanged (fish, csh).
+  - Every command string starts by printing the marker on stdout and on stderr, quoted by `quote`. `Run` drops each stream up to and including the marker, so a login banner on either stream never reaches the caller. A stream without the marker comes back as it is, because the command never started. Tested with a banner on both streams, a banner with text that resembles the marker, and output over the limit; the limit leaves room for the marker.
   - `Run` uses `-o ControlMaster=no -o ProxyCommand=false` with the same `ControlPath`, so a command never opens a connection of its own, and one quoted command string that ends with `; exit $?`, so a command killed by a signal gives 137 or 143, not 255. Remote `timeout` is detected in `Open` and used as in Task 8.
   - `Close` runs `ssh -O exit` and removes the directory. It is safe to call twice or without `Open`.
   - The directory has mode 0700. When `$TMPDIR` would make the socket path longer than 80 bytes, `/tmp` is used.
@@ -379,7 +380,7 @@ func TestQuoteRoundTrip(t *testing.T) {
   - Hosts that `domain.ValidSSHHost` refuses are rejected: an allowlist, because ssh expands the host into `ProxyCommand`.
   - No call gets an `ANTHROPIC_*` or `WP_AGENT_*` variable or one of `secretEnv`.
   - On Windows (`runtime.GOOS`, injected in tests), no multiplexing options are used.
-- [ ] **Step 5:** Run, fails. Implement, passes. The integration test runs against the `sshd` service: a normal command, a hostile argument, `kill -9 $$` giving `killed_by_host`, and no socket left after `Close`.
+- [ ] **Step 5:** Run, fails. Implement, passes. The integration test runs against the `sshd` service: a normal command, a hostile argument, `kill -9 $$` giving `killed_by_host`, no socket left after `Close`, and a command through the demo's `wpbanner` account, whose shell prints a banner on both streams, arriving without it.
 - [ ] **Step 6:** Commit `feat(sshexec): run commands over one shared connection`.
 
 ### Task 10: HTTP prober and `http_check`
@@ -461,7 +462,7 @@ func TestGroupEntriesKeepsStackTraceTogether(t *testing.T) {
   - Discovery follows the spec's order. A missing file moves on to the next one. Nothing found gives *not applicable* and lists the tried paths.
   - The commands are `env LC_ALL=C wc -c` and `env LC_ALL=C tail -c 2097152`. The size is on the last line of `wc`'s output, after any login banner. `contains` never appears in any command.
   - A filter changes the content but not the facts.
-  - A log under the web root is requested through the prober: a 200 at the requested URL itself, not after a redirect and not an HTML page, sets `Public`; 403 doesn't. `URLPath` keeps the path that was requested. A log outside it isn't requested.
+  - A log under the web root is requested through the prober: a 200 at the requested URL itself, not after a redirect and not an HTML page, sets `Public`; 403 doesn't. When it is public, `URL` keeps the address the site answered at, which for a site in a subdirectory (`https://example.com/blog`) includes `/blog`. A log outside it isn't requested.
 - [ ] **Step 3:** Run, fails. Implement. Passes. Commit `feat(tools): add error log discovery and grouping`.
 
 ### Task 14: Rules
