@@ -4,7 +4,8 @@
 # wpbanner is the same account under another name, with zsh as its shell.
 # Its .zshenv, which zsh reads for every command, prints a banner on stdout
 # and stderr, as many shared hosts do. wp-agent must audit it like wpuser.
-FROM wordpress:cli
+# Pinned like the cli service in ../docker-compose.yml: keep the two in step.
+FROM wordpress:cli-3.0.1-php8.3@sha256:50ab25a2d8495c847057edad73787e26b8246c984d238090efe0cc001e93897c
 
 USER root
 RUN apk add --no-cache openssh-server zsh \

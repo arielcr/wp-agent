@@ -1,11 +1,18 @@
 # Demo WordPress site for wp-agent: development target, end-to-end test
 # target and source of the README's sample output. Every credential below is
 # a throwaway value and every port is bound to localhost only.
+#
+# The images are pinned as tag@digest so the README's sample output, the
+# fixtures and the tests stay reproducible: the tag is for readers, the
+# digest is the real pin. To move to newer images, change the tags and digests
+# here and in sshd/Dockerfile (which uses the cli image), run demo/seed.sh
+# again, recapture the fixtures (make capture-fixtures) and update the
+# expected versions in the tests.
 name: wp-agent-demo
 
 services:
   db:
-    image: mariadb:lts
+    image: mariadb:12.3.4@sha256:b34e1f2b9d369e43e98f3345357ad009bbbe05ccba97c83f1ee616b6f614d021
     container_name: wp-agent-demo-db
     environment:
       MARIADB_DATABASE: wordpress
@@ -21,7 +28,7 @@ services:
       retries: 30
 
   wordpress:
-    image: wordpress:latest
+    image: wordpress:7.2.0-php8.3-apache@sha256:8d801e7fb2d029f6c8c98c64e342bd20aff3e35eb0f7a6bb9b7cb303d126bfa4
     container_name: wp-agent-demo-wordpress
     depends_on:
       db:
@@ -45,7 +52,7 @@ services:
   # so both see the same files. init reaps the processes that BusyBox timeout
   # leaves behind: tail, the main process, never would.
   cli:
-    image: wordpress:cli
+    image: wordpress:cli-3.0.1-php8.3@sha256:50ab25a2d8495c847057edad73787e26b8246c984d238090efe0cc001e93897c
     container_name: wp-agent-demo-cli
     init: true
     user: "33:33"
