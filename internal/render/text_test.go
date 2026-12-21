@@ -28,6 +28,7 @@ func baseReport() domain.Report {
 		Site:          domain.SiteRef{Name: "demo", URL: "http://localhost:8080"},
 		GeneratedAt:   time.Date(2026, time.December, 21, 18, 40, 12, 0, time.UTC),
 		Checks:        8,
+		PlannedChecks: 8,
 		Investigation: domain.Investigation{Status: "skipped", Reason: "no model was used"},
 	}
 }
@@ -174,6 +175,27 @@ func TestTextKeepsSiteTextInItsPlace(t *testing.T) {
 	assert.NotContains(t, got, "\nCRITICAL")
 	assert.Contains(t, got, "  • a b\n")
 	assert.Contains(t, got, "  y                  c d\n")
+}
+
+func TestTextSaysHowManyChecksRan(t *testing.T) {
+	r := baseReport()
+	r.Checks = 2
+
+	assert.Contains(t, text(t, r, false), "\n2026-12-21 18:40 UTC. 2 of 8 checks ran, 0 findings.\n")
+}
+
+func TestTextGivesOneFailurePerRule(t *testing.T) {
+	r := baseReport()
+	r.NotEvaluated = []domain.Skipped{{RuleID: "leftover-tables", Missing: []domain.MissingFact{
+		{Kind: domain.FactTables, Failed: true, Reason: "not run: the audit was interrupted"},
+		{Kind: domain.FactPlugins, Failed: true, Reason: "stopped: the audit was interrupted"},
+		{Kind: domain.FactCron, Reason: "needs list_cron_events"},
+	}}}
+
+	got := text(t, r, false)
+
+	assert.Contains(t, got, "\n  leftover-tables    FAILED  not run: the audit was interrupted\n                     needs list_cron_events\n")
+	assert.NotContains(t, got, "stopped")
 }
 
 func TestTextSaysNothingAboutHealth(t *testing.T) {

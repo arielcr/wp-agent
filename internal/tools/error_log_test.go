@@ -717,3 +717,32 @@ func noticesWith(res agent.Result, text string) []string {
 	}
 	return out
 }
+
+// A reason that ends in a period can go in the middle of a sentence.
+func TestErrorLogReasonsInSentences(t *testing.T) {
+	const stopped = "The tail command did not finish within 30s and was stopped"
+	t.Run("unreadable log", func(t *testing.T) {
+		r := newLogRunner(t, constantsOut(`WP_DEBUG_LOG=false`)).file(pathPHP, sampleLog)
+		r.Answer(wcArgv(pathDebug), Output{Stdout: "10 x\n"}).Answer(tailArgv(pathDebug), Output{ExitCode: 124})
+		res, err := runErrorLog(t, errorLogSet(r, nil, ""), "")
+		require.NoError(t, err)
+		notices := noticesWith(res, "exists but could not be read")
+		require.Len(t, notices, 1)
+		assert.Contains(t, notices[0], "("+stopped+"), so its errors")
+	})
+	t.Run("publicness", func(t *testing.T) {
+		r := newLogRunner(t, constantsOut(`WP_DEBUG_LOG=false`)).file(pathDebug, sampleLog)
+		p := newFakeProber(t).Then("/wp-content/debug.log", Response{}, &domain.ToolError{Kind: domain.KindTimeout, Message: "The site did not answer within 10s."})
+		res, err := runErrorLog(t, errorLogSet(r, p, ""), "")
+		require.NoError(t, err)
+		require.Len(t, res.Facts.Notices, 1)
+		assert.True(t, strings.HasSuffix(res.Facts.Notices[0], ": The site did not answer within 10s."), res.Facts.Notices[0])
+	})
+	t.Run("constants", func(t *testing.T) {
+		r := newFakeRunner(t).Answer(constantsArgv, Output{ExitCode: 1, Stderr: "Error: Parse error in wp-config.php."})
+		logRunner{r}.file(pathDebug, sampleLog)
+		res, err := runErrorLog(t, errorLogSet(r, nil, ""), "")
+		require.NoError(t, err)
+		assert.Contains(t, res.Content, "wp-config.php), so the default")
+	})
+}

@@ -172,7 +172,7 @@ func (t *readErrorLog) candidates(ctx context.Context) (paths []string, note str
 	case endsRun(ctx, cerr):
 		return nil, "", cerr
 	default:
-		note = "The wp-config.php constants could not be read (" + cerr.Error() +
+		note = "The wp-config.php constants could not be read (" + format.Clause(cerr.Error()) +
 			"), so the default content directory is assumed."
 	}
 
@@ -222,7 +222,7 @@ type unreadableLog struct{ path, reason string }
 func (f foundLog) notices() []string {
 	var out []string
 	for _, u := range f.unreadable {
-		out = append(out, fmt.Sprintf("The error log %s exists but could not be read (%s), so its errors are not in this report.", u.path, u.reason))
+		out = append(out, fmt.Sprintf("The error log %s exists but could not be read (%s), so its errors are not in this report.", u.path, format.Clause(u.reason)))
 	}
 	return out
 }
@@ -351,7 +351,7 @@ func (t *readErrorLog) checkPublic(ctx context.Context, logPath string) (publicn
 	}
 	notice := func(why string) (publicness, []string, error) {
 		return publicness{}, []string{fmt.Sprintf(
-			"Whether the error log %s is publicly readable could not be checked: %s.", logPath, why)}, nil
+			"Whether the error log %s is publicly readable could not be checked: %s.", logPath, format.Clause(why))}, nil
 	}
 	if t.set.env.Prober == nil {
 		return notice("no HTTP client is available")

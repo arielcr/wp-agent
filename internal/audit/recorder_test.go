@@ -142,3 +142,29 @@ func TestRecorderLogsOnlyThePanicUnsanitized(t *testing.T) {
 	require.Len(t, rec.facts.Missing, 1)
 	assert.Equal(t, err.Error(), rec.facts.Missing[0].Reason)
 }
+
+func TestRecorderKeepsTheHostOfALostConnection(t *testing.T) {
+	const lost = `The SSH connection to "deploy@example.com" was lost. Try "ssh deploy@example.com" by hand.`
+	tests := []struct {
+		name, want string
+		err        error
+	}{
+		{
+			"lost connection", lost + " password=[redacted]",
+			&domain.ToolError{Kind: domain.KindConnectionLost, Message: lost + " password=" + secret},
+		},
+		{"other error", `failed for "[email]"`, &domain.ToolError{Kind: domain.KindFailed, Message: `failed for "jane@example.com"`}},
+		{"plain error", `failed for "[email]"`, errors.New(`failed for "jane@example.com"`)},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := newRecorder()
+
+			_, err := rec.wrap(&fakeTool{name: "site_info", err: tc.err}).Execute(t.Context(), nil)
+
+			require.EqualError(t, err, tc.want)
+			require.Len(t, rec.facts.Missing, 1)
+			assert.Equal(t, tc.want, rec.facts.Missing[0].Reason)
+		})
+	}
+}

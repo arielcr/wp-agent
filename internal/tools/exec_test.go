@@ -52,7 +52,7 @@ func TestExecMapsExitCodes(t *testing.T) {
 	}{
 		{name: "success", out: Output{Stdout: "ok"}},
 		{name: "success even if it mentions an error", out: Output{Stdout: "ok", Stderr: fatal}},
-		{name: "timeout 124", out: Output{ExitCode: 124}, wantKind: domain.KindTimeout},
+		{name: "timeout 124", out: Output{ExitCode: 124}, wantKind: domain.KindTimeout, wantMsg: []string{"within 30s"}},
 		{name: "timeout 143", out: Output{ExitCode: 143}, wantKind: domain.KindTimeout},
 		{name: "killed 137", out: Output{ExitCode: 137}, wantKind: domain.KindKilledByHost, wantMsg: []string{"hosting"}},
 		{name: "not found 127", out: Output{ExitCode: 127}, wantKind: domain.KindFailed, wantMsg: []string{"wp_path"}},

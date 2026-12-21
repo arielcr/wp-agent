@@ -17,6 +17,7 @@ import (
 	"github.com/arielcr/wp-agent/internal/domain"
 	"github.com/arielcr/wp-agent/internal/render"
 	"github.com/arielcr/wp-agent/internal/rules"
+	"github.com/arielcr/wp-agent/internal/tools"
 )
 
 // auditOptions are the flags of the audit command.
@@ -48,7 +49,7 @@ Exit codes:
 			if cmd.Flags().Changed("timeout") && opts.timeout <= 0 {
 				return usageError(errors.New("--timeout must be greater than 0, such as 90s or 10m"))
 			}
-			return runAudit(cmd.Context(), opts, cmd.OutOrStdout(), cmd.ErrOrStderr())
+			return runAudit(cmd.Context(), opts, wire, cmd.OutOrStdout(), cmd.ErrOrStderr())
 		},
 	}
 	f := cmd.Flags()
@@ -62,8 +63,11 @@ Exit codes:
 	return cmd
 }
 
+// wireFunc is wire's type. Tests give runAudit one that makes fakes.
+type wireFunc func(site config.Site, strictReadOnly bool) (connection, *tools.Set, error)
+
 // runAudit audits one site. Every error it returns is an *exitError.
-func runAudit(ctx context.Context, opts auditOptions, stdout, stderr io.Writer) error {
+func runAudit(ctx context.Context, opts auditOptions, wire wireFunc, stdout, stderr io.Writer) error {
 	if !opts.noLLM {
 		return usageError(errors.New("the investigation with a model is not available yet, use --no-llm"))
 	}

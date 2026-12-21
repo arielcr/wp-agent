@@ -31,3 +31,15 @@ func TestCount(t *testing.T) {
 		assert.Equal(t, tc.want, Count(tc.n, tc.noun), "%d %s", tc.n, tc.noun)
 	}
 }
+
+func TestClause(t *testing.T) {
+	for in, want := range map[string]string{
+		"It stopped.":    "It stopped",
+		"It stopped":     "It stopped",
+		"It stopped. \n": "It stopped",
+		"Wait…":          "Wait…",
+		"":               "",
+	} {
+		assert.Equal(t, want, Clause(in), "%q", in)
+	}
+}

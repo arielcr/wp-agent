@@ -15,7 +15,8 @@ import (
 // recorder collects the facts of the tools it wraps. It is the one place where
 // a tool's output is sanitized, so the model, the logs and the progress output
 // never see the original. Facts are kept as they are, because the rules need
-// them: the report sanitizes what the rules make of them.
+// them: the report sanitizes what the rules make of them. Only the reasons of
+// missing facts are sanitized here.
 type recorder struct {
 	log   *slog.Logger
 	facts domain.Facts
@@ -60,7 +61,13 @@ func (t *recordedTool) Execute(ctx context.Context, params json.RawMessage) (age
 		t.rec.markFailed(t.Name(), err.Error())
 		return agent.Result{}, err
 	}
-	t.rec.facts.Merge(res.Facts)
+	facts := res.Facts
+	facts.Missing = make([]domain.MissingFact, len(res.Facts.Missing))
+	for i, m := range res.Facts.Missing {
+		m.Reason = sanitize.Text(m.Reason)
+		facts.Missing[i] = m
+	}
+	t.rec.facts.Merge(facts)
 	res.Content = sanitize.Text(res.Content)
 	res.Summary = sanitize.Text(res.Summary)
 	return res, nil
@@ -87,12 +94,19 @@ func (t *describedTool) Describe(ctx context.Context, params json.RawMessage) (s
 //
 // Once ctx has ended, that is the reason: the error itself would only say
 // "context canceled", or that a command died from the same Ctrl-C.
+//
+// A lost connection keeps user@host readable, although it looks like an email
+// address: the runners write that host from the configuration, and the user has
+// to check it.
 func cleanError(ctx context.Context, err error) error {
-	msg := err.Error()
+	kind, msg := domain.KindOf(err), err.Error()
 	if end := ending(ctx); end != "" {
 		msg = "stopped: " + end
 	}
-	return &domain.ToolError{Kind: domain.KindOf(err), Message: sanitize.Text(msg)}
+	if kind == domain.KindConnectionLost {
+		return &domain.ToolError{Kind: kind, Message: sanitize.KeepHosts(msg)}
+	}
+	return &domain.ToolError{Kind: kind, Message: sanitize.Text(msg)}
 }
 
 // ending says why ctx has ended, or "" while it is live.

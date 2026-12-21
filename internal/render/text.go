@@ -70,8 +70,7 @@ func (p *printer) heading(title string) {
 
 func (p *printer) header(r domain.Report) {
 	p.line(p.paint(bold, fmt.Sprintf("Audit of %s (%s)", r.Site.Name, r.Site.URL)))
-	p.line(r.GeneratedAt.UTC().Format("2006-01-02 15:04 UTC"), ". ",
-		format.Count(r.Checks, "check"), ", ", countFindings(r.Findings), ".")
+	p.line(r.GeneratedAt.UTC().Format("2006-01-02 15:04 UTC"), ". ", countChecks(r), ", ", countFindings(r.Findings), ".")
 	if len(r.Findings) > 0 {
 		return
 	}
@@ -171,17 +170,21 @@ type reason struct {
 	text  string
 }
 
-// reasons returns the different reasons of a rule. A tool that failed gives the
-// same one for each kind of fact it provides.
+// reasons returns the different reasons of a rule, with at most one failure:
+// one is enough to explain why the rule was not evaluated, and the others show
+// in the rules that need only them. After Ctrl-C, for example, a rule can have a
+// fact that was stopped and one that was never gathered.
 func (p *printer) reasons(missing []domain.MissingFact) []reason {
 	var out []reason
 	seen := map[domain.MissingFact]bool{}
+	failed := false
 	for _, m := range missing {
 		m.Kind = ""
-		if seen[m] {
+		if seen[m] || m.Failed && failed {
 			continue
 		}
 		seen[m] = true
+		failed = failed || m.Failed
 		r := reason{text: cmp.Or(m.Reason, "no reason was given")}
 		if m.Failed {
 			r.label, r.width = p.paint(red, "FAILED")+"  ", len("FAILED  ")

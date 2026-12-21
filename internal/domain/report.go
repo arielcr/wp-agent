@@ -37,10 +37,12 @@ type SiteRef struct {
 
 // Report is the result of one audit or ask run.
 type Report struct {
-	Mode          string        `json:"mode"`
-	Site          SiteRef       `json:"site"`
-	GeneratedAt   time.Time     `json:"generated_at"`
+	Mode        string    `json:"mode"`
+	Site        SiteRef   `json:"site"`
+	GeneratedAt time.Time `json:"generated_at"`
+	// Checks is how many checks ran, out of PlannedChecks.
 	Checks        int           `json:"checks"`
+	PlannedChecks int           `json:"planned_checks"`
 	Summary       string        `json:"summary"`
 	Findings      []Finding     `json:"findings"`
 	Explanations  []Explanation `json:"explanations"`

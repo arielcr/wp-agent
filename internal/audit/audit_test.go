@@ -31,6 +31,7 @@ func missingOf(r domain.Report) map[domain.FactKind]domain.MissingFact {
 
 func TestAuditRunsBaselineInOrder(t *testing.T) {
 	fakes := goodBaseline()
+	fakes[7].result.Warn = true
 	var events []agent.ToolEvent
 
 	report := New(Config{
@@ -54,6 +55,9 @@ func TestAuditRunsBaselineInOrder(t *testing.T) {
 	assert.Equal(t, "WordPress 7.2", events[0].Summary)
 
 	assert.Equal(t, 8, report.Checks)
+	assert.Equal(t, 8, report.PlannedChecks)
+	assert.True(t, events[7].Warn, "the home page answered 503")
+	assert.False(t, events[0].Warn)
 	assert.Equal(t, "audit", report.Mode)
 	assert.Equal(t, domain.SiteRef{Name: "demo", URL: "http://localhost:8080"}, report.Site)
 	assert.Equal(t, testNow, report.GeneratedAt)
@@ -98,7 +102,7 @@ func TestAuditGoesOnAfterAFailedTool(t *testing.T) {
 
 func TestAuditStopsWhenTheConnectionIsLost(t *testing.T) {
 	fakes := goodBaseline()
-	fakes[1].err = fmt.Errorf("read: %w", &domain.ToolError{Kind: domain.KindConnectionLost, Message: "the host went away"})
+	fakes[1].err = fmt.Errorf("read: %w", &domain.ToolError{Kind: domain.KindConnectionLost, Message: `the host "deploy@example.com" went away`})
 	events := 0
 
 	report := New(Config{
@@ -110,9 +114,10 @@ func TestAuditStopsWhenTheConnectionIsLost(t *testing.T) {
 		assert.Equal(t, i < 2, f.calls == 1, f.name)
 	}
 	assert.Equal(t, 2, events, "a tool that didn't run has no event")
-	assert.Equal(t, 8, report.Checks)
+	assert.Equal(t, 2, report.Checks, "the checks that ran")
+	assert.Equal(t, 8, report.PlannedChecks)
 	missing := missingOf(report)
-	assert.Equal(t, "read: the host went away", missing[domain.FactCoreUpdates].Reason)
+	assert.Equal(t, `read: the host "deploy@example.com" went away`, missing[domain.FactCoreUpdates].Reason, "the host stays readable")
 	assert.Equal(t, domain.MissingFact{Kind: domain.FactHomePage, Failed: true, Reason: "not run: the connection was lost"}, missing[domain.FactHomePage])
 	assert.NotContains(t, missing, domain.FactSite)
 }
@@ -128,6 +133,8 @@ func TestAuditCancelled(t *testing.T) {
 	for i, f := range fakes {
 		assert.Equal(t, i < 3, f.calls == 1, f.name)
 	}
+	assert.Equal(t, 3, report.Checks, "the third one ran, though it was stopped")
+	assert.Equal(t, 8, report.PlannedChecks)
 	require.Len(t, report.Findings, 1)
 	assert.Equal(t, "php-end-of-life", report.Findings[0].ID)
 	assert.Equal(t, domain.MissingFact{Kind: domain.FactCron, Failed: true, Reason: "not run: the audit was interrupted"},
@@ -191,7 +198,7 @@ func TestToolOutputIsSanitized(t *testing.T) {
 				Facts: domain.Facts{ErrorLog: &domain.ErrorLogFacts{Groups: []domain.LogGroup{{Message: leak}}}, Notices: []string{leak}},
 			}},
 			&fakeTool{name: "list_cron_events", result: agent.Result{
-				Facts: domain.Facts{Missing: []domain.MissingFact{{Kind: domain.FactCron, Failed: true, Reason: leak}}},
+				Facts: domain.Facts{Missing: []domain.MissingFact{{Kind: domain.FactCron, Failed: true, Reason: leak + " jane@example.com"}}},
 			}},
 			&fakeTool{name: "site_info", err: errors.New(leak)},
 		},
@@ -208,7 +215,7 @@ func TestToolOutputIsSanitized(t *testing.T) {
 	}, report.Findings[0])
 	assert.Equal(t, []string{masked}, report.Notices)
 	require.Len(t, report.NotEvaluated, 2)
-	assert.Equal(t, masked, report.NotEvaluated[0].Missing[0].Reason)
+	assert.Equal(t, masked+" [email]", report.NotEvaluated[0].Missing[0].Reason)
 	assert.Equal(t, masked, report.NotEvaluated[1].Missing[0].Reason)
 
 	for name, text := range map[string]string{"events": seen.String(), "logs": logs.String()} {

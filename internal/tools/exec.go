@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/arielcr/wp-agent/internal/domain"
+	"github.com/arielcr/wp-agent/internal/format"
 	"github.com/arielcr/wp-agent/internal/sanitize"
 	"github.com/arielcr/wp-agent/internal/wpcli"
 )
@@ -20,17 +21,22 @@ const (
 	maxExcerpt = 300
 )
 
-// runRaw runs a command through the Runner, with the default timeout and
-// output limit when the command sets none. Errors from the Runner itself, such
-// as a lost connection or an ended context, are returned unchanged. A non-zero
-// exit code is not an error here.
-func (s *Set) runRaw(ctx context.Context, c Command) (Output, error) {
+// withDefaults gives a command the default timeout and output limit when it
+// sets none.
+func withDefaults(c Command) Command {
 	if c.Timeout == 0 {
 		c.Timeout = defaultTimeout
 	}
 	if c.MaxOutput == 0 {
 		c.MaxOutput = defaultMaxOutput
 	}
+	return c
+}
+
+// runRaw runs a command through the Runner. Errors from the Runner itself, such
+// as a lost connection or an ended context, are returned unchanged. A non-zero
+// exit code is not an error here.
+func (s *Set) runRaw(ctx context.Context, c Command) (Output, error) {
 	out, err := s.env.Runner.Run(ctx, c)
 	if err != nil {
 		return Output{}, err
@@ -45,6 +51,7 @@ func (s *Set) runRaw(ctx context.Context, c Command) (Output, error) {
 // fatal error in the output wins over the exit code, because WP-CLI catches
 // the error and exits with 1.
 func (s *Set) run(ctx context.Context, c Command) (Output, error) {
+	c = withDefaults(c) // the messages name its timeout
 	out, err := s.runRaw(ctx, c)
 	if err != nil {
 		return Output{}, err
@@ -61,6 +68,7 @@ func (s *Set) run(ctx context.Context, c Command) (Output, error) {
 // Any other exit code, zero or not, comes back in Output, because what it
 // means depends on the program: the caller reads Stderr.
 func (s *Set) runProgram(ctx context.Context, c Command) (Output, error) {
+	c = withDefaults(c)
 	out, err := s.runRaw(ctx, c)
 	if err != nil {
 		return Output{}, err
@@ -134,7 +142,7 @@ func (s *Set) exitError(c Command, out Output) error {
 	}
 
 	if msg, ok := wpcli.FatalError(out.Stdout + "\n" + out.Stderr); ok {
-		msg = sanitize.Cut(strings.TrimSuffix(msg, "."), maxExcerpt)
+		msg = sanitize.Cut(format.Clause(msg), maxExcerpt)
 		return &siteFatalError{
 			err: fail(domain.KindSiteFatal, "The site hit a PHP fatal error: %s. Plugin or theme code may be broken.", msg),
 			PHP: msg,

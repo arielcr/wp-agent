@@ -50,6 +50,9 @@ type Result struct {
 	Summary string
 	// Facts are the facts the tool gathered, if any.
 	Facts domain.Facts
+	// Warn marks a result that reports a problem although the tool worked,
+	// such as a home page that doesn't answer. Progress output shows it.
+	Warn bool
 	// Done ends the run after the current turn.
 	Done bool
 }
@@ -135,8 +138,10 @@ type ToolEvent struct {
 	Name      string
 	Params    json.RawMessage
 	Summary   string
-	Err       error
-	Duration  time.Duration
+	// Warn is the result's Warn.
+	Warn     bool
+	Err      error
+	Duration time.Duration
 }
 
 // Config configures a Loop.

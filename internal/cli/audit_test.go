@@ -3,6 +3,8 @@ package cli
 import (
 	"bytes"
 	"context"
+	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,6 +12,10 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/arielcr/wp-agent/internal/config"
+	"github.com/arielcr/wp-agent/internal/domain"
+	"github.com/arielcr/wp-agent/internal/tools"
 )
 
 // runCLI runs a command line in this process.
@@ -242,4 +248,62 @@ func TestUseColor(t *testing.T) {
 	assert.False(t, useColor(&bytes.Buffer{}))
 	t.Setenv("NO_COLOR", "1")
 	assert.False(t, useColor(device))
+}
+
+// fakeConnection is a connection that records Close. Every command fails.
+type fakeConnection struct {
+	openErr error
+	closed  int
+}
+
+func (c *fakeConnection) Open(context.Context) error { return c.openErr }
+func (c *fakeConnection) Close() error               { c.closed++; return nil }
+func (c *fakeConnection) HasTimeout() bool           { return true }
+func (c *fakeConnection) Run(context.Context, tools.Command) (tools.Output, error) {
+	return tools.Output{ExitCode: 1, Stderr: "Error: nope"}, nil
+}
+
+type downProber struct{}
+
+func (downProber) Get(context.Context, string) (tools.Response, error) {
+	return tools.Response{}, &domain.ToolError{Kind: domain.KindFailed, Message: "The connection was refused."}
+}
+
+func TestAuditClosesTheConnection(t *testing.T) {
+	s := newStubSite(t)
+	for name, openErr := range map[string]error{"open fails": errors.New("no way in"), "open works": nil} {
+		t.Run(name, func(t *testing.T) {
+			conn := &fakeConnection{openErr: openErr}
+			fake := func(config.Site, bool) (connection, *tools.Set, error) {
+				return conn, tools.New(tools.Env{Runner: conn, Prober: downProber{}}), nil
+			}
+			opts := auditOptions{config: s.config, noLLM: true, failOn: failOnFlag(domain.SeverityCritical)}
+
+			err := runAudit(t.Context(), opts, fake, io.Discard, io.Discard)
+
+			require.Error(t, err)
+			assert.Equal(t, 1, conn.closed)
+		})
+	}
+}
+
+// TestProgressColorComesFromStderr checks each stream against its own
+// terminal. The null device stands for a terminal.
+func TestProgressColorComesFromStderr(t *testing.T) {
+	s := newStubSite(t)
+	t.Setenv("NO_COLOR", "")
+	device, err := os.OpenFile(os.DevNull, os.O_WRONLY, 0)
+	require.NoError(t, err)
+	defer device.Close() //nolint:errcheck // Nothing to flush.
+	args := []string{"audit", "--no-llm", "--config", s.config}
+
+	var stderr bytes.Buffer
+	run(t.Context(), args, device, &stderr)
+	assert.Contains(t, stderr.String(), "Baseline")
+	assert.NotContains(t, stderr.String(), "\x1b", "stdout is the terminal, not stderr")
+
+	var stdout bytes.Buffer
+	run(t.Context(), args, &stdout, device)
+	assert.Contains(t, stdout.String(), "Audit of acme")
+	assert.NotContains(t, stdout.String(), "\x1b", "stderr is the terminal, not stdout")
 }

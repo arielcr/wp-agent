@@ -70,7 +70,7 @@ func (a *Auditor) Audit(ctx context.Context) domain.Report {
 		defer cancel()
 	}
 	rec := &recorder{log: a.log}
-	a.runBaseline(ctx, rec)
+	ran := a.runBaseline(ctx, rec)
 
 	findings, skipped := rules.Evaluate(a.cfg.Rules, rec.facts)
 	a.explainUntried(skipped)
@@ -78,7 +78,8 @@ func (a *Auditor) Audit(ctx context.Context) domain.Report {
 		Mode:          "audit",
 		Site:          a.cfg.Site,
 		GeneratedAt:   a.now().UTC(),
-		Checks:        len(a.cfg.Baseline),
+		Checks:        ran,
+		PlannedChecks: len(a.cfg.Baseline),
 		Findings:      findings,
 		Explanations:  []domain.Explanation{},
 		Observations:  []domain.Observation{},
@@ -90,10 +91,10 @@ func (a *Auditor) Audit(ctx context.Context) domain.Report {
 	return report
 }
 
-// runBaseline runs the baseline tools in order. A failed tool doesn't stop the
-// rest, unless the connection was lost or ctx ended: then no other tool can
-// work, and their facts are marked as failed.
-func (a *Auditor) runBaseline(ctx context.Context, rec *recorder) {
+// runBaseline runs the baseline tools in order and returns how many ran. A
+// failed tool doesn't stop the rest, unless the connection was lost or ctx
+// ended: then no other tool can work, and their facts are marked as failed.
+func (a *Auditor) runBaseline(ctx context.Context, rec *recorder) (ran int) {
 	var stopped string
 	for _, t := range a.cfg.Baseline {
 		if stopped == "" {
@@ -103,10 +104,12 @@ func (a *Auditor) runBaseline(ctx context.Context, rec *recorder) {
 			rec.markFailed(t.Name(), "not run: "+stopped)
 			continue
 		}
+		ran++
 		if err := a.runTool(ctx, rec.wrap(t)); domain.KindOf(err) == domain.KindConnectionLost {
 			stopped = "the connection was lost"
 		}
 	}
+	return ran
 }
 
 // runTool runs one wrapped baseline tool and reports it to the logger and
@@ -123,7 +126,7 @@ func (a *Auditor) runTool(ctx context.Context, t agent.Tool) error {
 	}
 	a.log.Debug("baseline check", attrs...)
 	if a.cfg.OnTool != nil {
-		a.cfg.OnTool(agent.ToolEvent{Name: t.Name(), Params: params, Summary: res.Summary, Err: err, Duration: elapsed})
+		a.cfg.OnTool(agent.ToolEvent{Name: t.Name(), Params: params, Summary: res.Summary, Warn: res.Warn, Err: err, Duration: elapsed})
 	}
 	return err
 }
@@ -150,7 +153,9 @@ func (a *Auditor) providerOf(k domain.FactKind) string {
 }
 
 // cleanReport sanitizes every text of the report that can hold site data, such
-// as plugin names and log lines.
+// as plugin names and log lines. The reasons of skipped rules are already
+// sanitized: the recorder did it, because only it knows which ones are about a
+// lost connection, whose host stays readable.
 func cleanReport(r *domain.Report) {
 	for i := range r.Findings {
 		f := &r.Findings[i]
@@ -158,11 +163,6 @@ func cleanReport(r *domain.Report) {
 		f.Title = sanitize.Text(f.Title)
 		f.Detail = sanitize.Text(f.Detail)
 		f.Recommendation = sanitize.Text(f.Recommendation)
-	}
-	for _, s := range r.NotEvaluated {
-		for i := range s.Missing {
-			s.Missing[i].Reason = sanitize.Text(s.Missing[i].Reason)
-		}
 	}
 	for i := range r.Notices {
 		r.Notices[i] = sanitize.Text(r.Notices[i])

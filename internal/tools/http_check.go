@@ -180,6 +180,7 @@ func (t *httpCheck) homeDown(resp domain.HomeResponseFacts, reason, content, sum
 	return agent.Result{
 		Content: content,
 		Summary: summary,
+		Warn:    true,
 		Facts: domain.Facts{
 			HomeResponse: &resp,
 			Missing:      []domain.MissingFact{{Kind: domain.FactHomePage, Failed: false, Reason: reason}},

@@ -29,12 +29,13 @@ func httpCheckSet(p Prober) *Set {
 func execHTTPCheck(t *testing.T, p Prober, params string) (resultFor, error) {
 	t.Helper()
 	res, err := httpCheckSet(p).httpCheck().Execute(context.Background(), json.RawMessage(params))
-	return resultFor{res.Content, res.Summary, res.Facts}, err
+	return resultFor{res.Content, res.Summary, res.Facts, res.Warn}, err
 }
 
 type resultFor struct {
 	Content, Summary string
 	Facts            domain.Facts
+	Warn             bool
 }
 
 func TestHTTPCheckHomePageMakesThreeRequests(t *testing.T) {
@@ -118,6 +119,16 @@ func TestHTTPCheckOneFailedFollowUpUsesWhatThereIs(t *testing.T) {
 	assert.Contains(t, res.Content, "2 of 3 requests")
 }
 
+func TestHTTPCheckHealthyHomePageDoesNotWarn(t *testing.T) {
+	p := newFakeProber(t)
+	for range 3 {
+		p.Then("/", okResponse(100, nil), nil)
+	}
+	res, err := execHTTPCheck(t, p, `{}`)
+	require.NoError(t, err)
+	assert.False(t, res.Warn)
+}
+
 func TestHTTPCheckFollowUpThatIsNotAHealthyAnswerIsLeftOut(t *testing.T) {
 	p := newFakeProber(t).
 		Then("/", okResponse(100, nil), nil).
@@ -177,6 +188,7 @@ func TestHTTPCheckHomePageProblemsStopAfterOneRequest(t *testing.T) {
 			p := newFakeProber(t).Then("/", tt.res, tt.err)
 			res, err := execHTTPCheck(t, p, `{}`)
 			require.NoError(t, err, "a site that is down is a finding, not a tool error")
+			assert.True(t, res.Warn, "progress output warns about it")
 
 			assert.Equal(t, []string{"/"}, p.Calls)
 			require.NotNil(t, res.Facts.HomeResponse)
