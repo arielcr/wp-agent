@@ -3,6 +3,7 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -27,18 +28,24 @@ const (
 	staleNotice   = "Update data may be stale: --strict-read-only skips the update check."
 )
 
-// updateState is the "update" column of "wp plugin list" and "wp theme list":
-// "available", "unavailable", "none" or, for must-use plugins and drop-ins,
-// the boolean false, which reads as "".
-type updateState string
+// looseString is a column that WP-CLI prints as a string but that odd sites
+// fill with a number, a boolean or null, so that one bad row does not lose the
+// list. A number reads as its text, anything else that is not a string as "".
+// The "update" column of must-use plugins and drop-ins is the boolean false.
+type looseString string
 
 // UnmarshalJSON implements json.Unmarshaler.
-func (u *updateState) UnmarshalJSON(b []byte) error {
+func (l *looseString) UnmarshalJSON(b []byte) error {
 	var s string
-	if json.Unmarshal(b, &s) != nil {
-		s = ""
+	var n json.Number
+	switch {
+	case json.Unmarshal(b, &s) == nil:
+		*l = looseString(s)
+	case json.Unmarshal(b, &n) == nil:
+		*l = looseString(n)
+	default:
+		*l = ""
 	}
-	*u = updateState(s)
 	return nil
 }
 
@@ -48,11 +55,11 @@ func (u *updateState) UnmarshalJSON(b []byte) error {
 type extensionRow struct {
 	Name          string      `json:"name"`
 	Status        string      `json:"status"`
-	Version       string      `json:"version"`
-	Update        updateState `json:"update"`
-	UpdateVersion string      `json:"update_version"`
-	Requires      string      `json:"requires"`
-	RequiresPHP   string      `json:"requires_php"`
+	Version       looseString `json:"version"`
+	Update        looseString `json:"update"`
+	UpdateVersion looseString `json:"update_version"`
+	Requires      looseString `json:"requires"`
+	RequiresPHP   looseString `json:"requires_php"`
 }
 
 // listedExtension is one row, ready for facts and content.
@@ -63,6 +70,9 @@ type listedExtension struct {
 	newVersion string
 	hasUpdate  bool
 	block      *domain.UpdateBlock
+	// otherUpdate is an "update" value that is not one of the known ones,
+	// shown as printed.
+	otherUpdate string
 }
 
 // extensionList is what list_plugins and list_themes read.
@@ -75,6 +85,10 @@ type extensionList struct {
 	// crash is the PHP error that stopped the first attempt, if site code
 	// crashed. The list was then read without site code.
 	crash string
+	// unreadable is why the retry without site code failed, so that there is
+	// no list. It is set only together with crash and the error that
+	// readExtensions returns.
+	unreadable error
 }
 
 // readExtensions runs "wp plugin list" or "wp theme list" (noun is "plugin" or
@@ -82,8 +96,9 @@ type extensionList struct {
 // updates only when loaded. If the site code crashes with a PHP fatal error, it
 // retries once without site code and sets crash.
 //
-// When the retry fails too, the first error is returned along with a list
-// that has only crash set.
+// When the retry fails, or prints something that is not a list, the error is
+// the retry's, and the returned list has crash and unreadable set. The first
+// error is not returned: it is the crash, which crash already holds.
 func (s *Set) readExtensions(ctx context.Context, noun string) (extensionList, error) {
 	info, err := s.cliInfo(ctx)
 	if err != nil {
@@ -97,19 +112,17 @@ func (s *Set) readExtensions(ctx context.Context, noun string) (extensionList, e
 	}
 	out, err := s.run(ctx, Command{Argv: s.env.WP.Args(loadCode, sub...), Timeout: updateCheckTimeout})
 	var crash string
-	if err != nil && loadCode && domain.KindOf(err) == domain.KindSiteFatal {
-		crash = phpFatalMessage(err)
-		first := err
+	var fatal *siteFatalError
+	if loadCode && errors.As(err, &fatal) {
+		crash = fatal.PHP
 		out, err = s.run(ctx, Command{Argv: s.env.WP.Args(false, sub...), Timeout: updateCheckTimeout})
-		if err != nil {
-			return extensionList{crash: crash}, first
-		}
-	} else if err != nil {
-		return extensionList{}, err
 	}
-	rows, err := wpcli.Decode[[]extensionRow](out.Stdout)
+	var rows []extensionRow
+	if err == nil {
+		rows, err = wpcli.Decode[[]extensionRow](out.Stdout)
+	}
 	if err != nil {
-		return extensionList{}, err
+		return extensionList{crash: crash, unreadable: err}, err
 	}
 
 	l := extensionList{
@@ -121,9 +134,7 @@ func (s *Set) readExtensions(ctx context.Context, noun string) (extensionList, e
 		l.items = append(l.items, l.classify(r))
 	}
 	if l.old {
-		l.notices = append(l.notices, fmt.Sprintf(
-			"WP-CLI %s can't detect blocked updates, so some plugin and theme updates may not be installable. "+
-				"Run `wp cli update` to upgrade it, or ask the host to.", info.WPCLIVersion))
+		l.notices = append(l.notices, oldNotice(info.WPCLIVersion))
 	}
 	if s.env.StrictReadOnly {
 		l.notices = append(l.notices, staleNotice)
@@ -131,15 +142,37 @@ func (s *Set) readExtensions(ctx context.Context, noun string) (extensionList, e
 	return l, nil
 }
 
+// oldNotice warns that blocked updates can't be detected. It is the same
+// text from list_plugins and list_themes, so a report shows it once.
+func oldNotice(version string) string {
+	what := "WP-CLI " + version + " can't detect blocked updates"
+	// AtLeast is false for a version it can't read, and true for 0 or more.
+	if !wpcli.AtLeast(version, "0") {
+		what = "The WP-CLI version is unknown, so blocked updates can't be detected"
+	}
+	return what + ", so some plugin and theme updates may not be installable. " +
+		"Run `wp cli update` to upgrade it, or ask the host to."
+}
+
+// retryEndsRun reports whether a failed retry ends the run: a lost connection
+// or a cancelled context. Other failures are about this one command.
+func retryEndsRun(ctx context.Context, err error) bool {
+	return ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) ||
+		domain.KindOf(err) == domain.KindConnectionLost
+}
+
 func (l extensionList) classify(r extensionRow) listedExtension {
-	e := listedExtension{Extension: domain.Extension{Name: r.Name, Status: r.Status, Version: r.Version}}
+	e := listedExtension{Extension: domain.Extension{Name: r.Name, Status: r.Status}}
+	e.Version = string(r.Version)
 	switch {
 	case r.Update == "available":
-		e.hasUpdate, e.newVersion, e.UpdateVersion = true, r.UpdateVersion, r.UpdateVersion
+		e.hasUpdate, e.newVersion, e.UpdateVersion = true, string(r.UpdateVersion), string(r.UpdateVersion)
 	case r.Update == "unavailable" && !l.old:
 		// Not installable here, so the facts don't count it as an update.
-		e.newVersion = r.UpdateVersion
-		e.block = &domain.UpdateBlock{Kind: l.noun, Name: r.Name, RequiresPHP: r.RequiresPHP, RequiresWP: r.Requires}
+		e.newVersion = string(r.UpdateVersion)
+		e.block = &domain.UpdateBlock{Kind: l.noun, Name: r.Name, RequiresPHP: string(r.RequiresPHP), RequiresWP: string(r.Requires)}
+	case r.Update != "" && r.Update != "none":
+		e.otherUpdate = string(r.Update)
 	}
 	return e
 }
@@ -227,7 +260,7 @@ func (l extensionList) content() string {
 	if l.crash != "" {
 		fmt.Fprintf(&b, "The site's code crashes when WordPress loads: %s. "+
 			"The list was read without loading plugins and themes, so updates of commercial %ss may be missing.\n",
-			strings.TrimSuffix(l.crash, "."), l.noun)
+			l.crash, l.noun)
 	}
 	b.WriteString(l.totals() + "\n")
 	if l.old {
@@ -306,7 +339,13 @@ func (e listedExtension) line() string {
 	case e.hasUpdate:
 		s += ": update " + e.newVersion + " available"
 	case e.block != nil:
-		s += ": update " + e.newVersion + " blocked: " + needs(*e.block)
+		s += ": update "
+		if e.newVersion != "" {
+			s += e.newVersion + " "
+		}
+		s += "blocked: " + needs(*e.block)
+	case e.otherUpdate != "":
+		s += fmt.Sprintf(": update status %q", e.otherUpdate)
 	}
 	return s
 }

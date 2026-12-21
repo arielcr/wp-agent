@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"path"
 	"strings"
 
 	"github.com/arielcr/wp-agent/internal/agent"
@@ -147,7 +148,11 @@ func siteContent(f domain.SiteFacts) string {
 	}
 	switch {
 	case f.DebugLogPath != "":
-		fmt.Fprintf(&b, "WP_DEBUG_LOG is on and writes to %s.\n", f.DebugLogPath)
+		relative := ""
+		if !path.IsAbs(f.DebugLogPath) {
+			relative = " (a relative path)"
+		}
+		fmt.Fprintf(&b, "WP_DEBUG_LOG is on and writes to %s%s.\n", f.DebugLogPath, relative)
 	case f.DebugLog:
 		b.WriteString("WP_DEBUG_LOG is on and writes to the default file (wp-content/debug.log).\n")
 	default:

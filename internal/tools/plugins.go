@@ -30,25 +30,20 @@ func (*listPlugins) Permission() domain.Permission { return domain.PermissionRea
 
 // Execute implements agent.Tool.
 //
-// When the site's code crashes and the retry fails too, it returns the first
-// error along with a Result that keeps the code load failure.
+// A crash of the site's code is a finding, so when the retry without site code
+// fails too, the tool still succeeds: it reports the crash and that the list
+// could not be read. Only a lost connection or a cancelled context, which end
+// the run, come back as errors.
 func (t *listPlugins) Execute(ctx context.Context, raw json.RawMessage) (agent.Result, error) {
 	if err := noParams(raw); err != nil {
 		return agent.Result{}, err
 	}
 	l, err := t.set.readExtensions(ctx, "plugin")
 	if err != nil {
-		if l.crash == "" {
+		if l.crash == "" || retryEndsRun(ctx, err) {
 			return agent.Result{}, err
 		}
-		reason := fmt.Sprintf("the plugin list could not be read: %s", err)
-		return agent.Result{Facts: domain.Facts{
-			CodeLoad: &domain.CodeLoadFacts{FatalError: l.crash},
-			Missing: []domain.MissingFact{
-				{Kind: domain.FactPlugins, Failed: true, Reason: reason},
-				{Kind: domain.FactPluginBlocks, Failed: true, Reason: reason},
-			},
-		}}, err
+		return unreadablePlugins(l), nil
 	}
 
 	facts := domain.Facts{
@@ -65,4 +60,23 @@ func (t *listPlugins) Execute(ctx context.Context, raw json.RawMessage) (agent.R
 		facts.CodeLoad = &domain.CodeLoadFacts{FatalError: l.crash}
 	}
 	return agent.Result{Content: l.content(), Summary: l.summary(), Facts: facts}, nil
+}
+
+// unreadablePlugins is the result when the site's code crashes and the plugin
+// list can't be read without it either: the crash is kept, and the other kinds
+// are failed, with the retry's error as the reason.
+func unreadablePlugins(l extensionList) agent.Result {
+	reason := "the plugin list could not be read without site code: " + l.unreadable.Error()
+	return agent.Result{
+		Content: fmt.Sprintf("The site's code crashes when WordPress loads: %s. "+
+			"The plugin list could not be read without site code either: %s\n", l.crash, l.unreadable),
+		Summary: "site code crashes, plugin list not read",
+		Facts: domain.Facts{
+			CodeLoad: &domain.CodeLoadFacts{FatalError: l.crash},
+			Missing: []domain.MissingFact{
+				{Kind: domain.FactPlugins, Failed: true, Reason: reason},
+				{Kind: domain.FactPluginBlocks, Failed: true, Reason: reason},
+			},
+		},
+	}
 }

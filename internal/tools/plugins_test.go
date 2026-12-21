@@ -192,32 +192,69 @@ func TestListPluginsFatal(t *testing.T) {
 	}
 }
 
-func TestListPluginsFatalOnRetryKeepsCodeLoad(t *testing.T) {
-	r := pluginRunner(t, "3.0").
-		Answer(pluginListArgv, errorFixture(t, "3.0", "error_fatal.txt")).
-		Answer(pluginListNoCodeArgv, Output{ExitCode: 1, Stderr: "Error: database is gone"})
+// retryOutcomes are the ways the retry without site code can go wrong.
+var retryOutcomes = []struct {
+	name string
+	// answer is set for a command that ran, err for one that did not.
+	answer Output
+	err    error
+	// endsRun is true for outcomes that end the run, which come back as errors.
+	endsRun  bool
+	wantKind domain.ErrorKind
+	wantText string
+}{
+	{name: "timeout", answer: Output{ExitCode: 124}, wantKind: domain.KindTimeout, wantText: "did not finish"},
+	{name: "killed by host", answer: Output{ExitCode: 137}, wantKind: domain.KindKilledByHost, wantText: "host killed"},
+	{name: "plain failure", answer: Output{ExitCode: 1, Stderr: "Error: database is gone"}, wantKind: domain.KindFailed, wantText: "database is gone"},
+	{name: "undecodable output", answer: Output{Stdout: "<html>maintenance</html>"}, wantKind: domain.KindFailed, wantText: "no JSON"},
+	{
+		name: "connection lost", err: &domain.ToolError{Kind: domain.KindConnectionLost, Message: "ssh gone"},
+		endsRun: true, wantKind: domain.KindConnectionLost, wantText: "ssh gone",
+	},
+	{name: "cancelled context", err: context.Canceled, endsRun: true, wantKind: domain.KindFailed, wantText: "context canceled"},
+}
 
-	res, err := testSet(t, r).listPlugins().Execute(context.Background(), nil)
+func TestListPluginsRetryFails(t *testing.T) {
+	for _, tt := range retryOutcomes {
+		t.Run(tt.name, func(t *testing.T) {
+			r := pluginRunner(t, "3.0").Answer(pluginListArgv, errorFixture(t, "3.0", "error_fatal.txt"))
+			if tt.err != nil {
+				r.Fail(pluginListNoCodeArgv, tt.err)
+			} else {
+				r.Answer(pluginListNoCodeArgv, tt.answer)
+			}
 
-	require.Error(t, err)
-	assert.Equal(t, domain.KindSiteFatal, domain.KindOf(err), "the first error is returned")
-	require.NotNil(t, res.Facts.CodeLoad)
-	assert.Contains(t, res.Facts.CodeLoad.FatalError, "acme_fatal_demo_missing_function")
-	assert.Nil(t, res.Facts.Plugins)
-	assert.Equal(t, 2, len(res.Facts.Missing))
-	kinds := map[domain.FactKind]domain.MissingFact{}
-	for _, m := range res.Facts.Missing {
-		kinds[m.Kind] = m
-		assert.True(t, m.Failed)
-		assert.NotEmpty(t, m.Reason)
+			res, err := testSet(t, r).listPlugins().Execute(context.Background(), nil)
+
+			if tt.endsRun {
+				require.Error(t, err)
+				assert.Equal(t, tt.wantKind, domain.KindOf(err))
+				assert.Contains(t, err.Error(), tt.wantText)
+				assert.Equal(t, domain.Facts{}, res.Facts, "a tool returns a result or an error, never both")
+				return
+			}
+			require.NoError(t, err, "the crash is a finding, so the tool succeeds")
+			require.NotNil(t, res.Facts.CodeLoad)
+			assert.Contains(t, res.Facts.CodeLoad.FatalError, "acme_fatal_demo_missing_function")
+			assert.Nil(t, res.Facts.Plugins)
+			assert.Nil(t, res.Facts.PluginBlocks)
+			require.Len(t, res.Facts.Missing, 2)
+			for _, m := range res.Facts.Missing {
+				assert.Contains(t, []domain.FactKind{domain.FactPlugins, domain.FactPluginBlocks}, m.Kind)
+				assert.True(t, m.Failed)
+				assert.Contains(t, m.Reason, tt.wantText, "the retry's error, not the crash")
+				assert.NotContains(t, m.Reason, "PHP fatal error")
+			}
+			assert.Contains(t, res.Content, "The site's code crashes when WordPress loads: Uncaught Error: Call to undefined function")
+			assert.Contains(t, res.Content, "could not be read without site code either")
+			assert.Contains(t, res.Content, tt.wantText)
+			assert.Contains(t, res.Summary, "site code crashes")
+
+			var stored domain.Facts
+			stored.Merge(res.Facts)
+			assert.True(t, stored.Has(domain.FactCodeLoad))
+		})
 	}
-	assert.Contains(t, kinds, domain.FactPlugins)
-	assert.Contains(t, kinds, domain.FactPluginBlocks)
-
-	// What the audit stores: the code load failure is kept, nothing else.
-	var stored domain.Facts
-	stored.Merge(res.Facts)
-	assert.True(t, stored.Has(domain.FactCodeLoad))
 }
 
 func TestListPluginsDoesNotRetryOtherErrors(t *testing.T) {
@@ -312,4 +349,51 @@ func TestListPluginsSkipsNoise(t *testing.T) {
 	res, err := testSet(t, r).listPlugins().Execute(context.Background(), nil)
 	require.NoError(t, err)
 	assert.Len(t, res.Facts.Plugins.Items, 7)
+}
+
+func TestListPluginsToleratesOddColumns(t *testing.T) {
+	list := `[
+	{"name":"acme-num","status":"active","update":"available","version":5.1,"update_version":6,"requires":null,"requires_php":7.4},
+	{"name":"acme-bool","status":"inactive","update":"unavailable","version":true,"update_version":false,"requires":false,"requires_php":"8.0"},
+	{"name":"acme-ok","status":"active","update":"none","version":"1.0","update_version":""}]`
+	r := pluginRunner(t, "3.0").Answer(pluginListArgv, Output{Stdout: list})
+
+	res, err := testSet(t, r).listPlugins().Execute(context.Background(), nil)
+
+	require.NoError(t, err, "one odd row does not lose the list")
+	assert.Equal(t, []domain.Extension{
+		{Name: "acme-num", Status: "active", Version: "5.1", UpdateVersion: "6"},
+		{Name: "acme-bool", Status: "inactive"},
+		{Name: "acme-ok", Status: "active", Version: "1.0"},
+	}, res.Facts.Plugins.Items)
+	assert.Equal(t, []domain.UpdateBlock{{Kind: "plugin", Name: "acme-bool", RequiresPHP: "8.0"}}, res.Facts.PluginBlocks.Items)
+}
+
+func TestListPluginsShowsUnknownUpdateStatus(t *testing.T) {
+	list := `[{"name":"acme-odd","status":"active","update":"version higher than expected","version":"1.0","update_version":""},
+	{"name":"acme-none","status":"active","update":"none","version":"1.0","update_version":""},
+	{"name":"acme-mu","status":"must-use","update":false,"version":"","update_version":""}]`
+	r := pluginRunner(t, "3.0").Answer(pluginListArgv, Output{Stdout: list})
+
+	res, err := testSet(t, r).listPlugins().Execute(context.Background(), nil)
+
+	require.NoError(t, err)
+	assert.Contains(t, res.Content, `- acme-odd 1.0 (active): update status "version higher than expected"`)
+	assert.Contains(t, res.Content, "- acme-none 1.0 (active)\n")
+	assert.NotContains(t, res.Content, "acme-mu (must-use): update")
+	assert.Empty(t, res.Facts.Plugins.Items[0].UpdateVersion)
+}
+
+func TestListPluginsUnknownWPCLIVersion(t *testing.T) {
+	info := `{"wp_cli_version":"not-a-version","php_version":"8.3.1"}`
+	r := pluginRunner(t, "3.0").Answer(cliInfoArgv, Output{Stdout: info})
+
+	res, err := testSet(t, r).listPlugins().Execute(context.Background(), nil)
+
+	require.NoError(t, err)
+	assert.True(t, res.Facts.Plugins.MayBeBlocked)
+	require.Len(t, res.Facts.Notices, 1)
+	assert.Contains(t, res.Facts.Notices[0], "The WP-CLI version is unknown")
+	assert.NotContains(t, res.Facts.Notices[0], "not-a-version")
+	assert.Contains(t, res.Facts.Notices[0], "`wp cli update`")
 }

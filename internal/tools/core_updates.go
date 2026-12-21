@@ -11,9 +11,6 @@ import (
 	"github.com/arielcr/wp-agent/internal/wpcli"
 )
 
-// strictReason is the reason a check gives when --strict-read-only turns it off.
-const strictReason = "turned off by --strict-read-only"
-
 // coreUpdates is the check_core_updates tool.
 type coreUpdates struct{ set *Set }
 
@@ -84,12 +81,4 @@ func (t *coreUpdates) Execute(ctx context.Context, raw json.RawMessage) (agent.R
 		Summary: count(len(rows), "update"),
 		Facts:   domain.Facts{CoreUpdates: &facts},
 	}, nil
-}
-
-// count returns "1 plugin" or "3 plugins".
-func count(n int, noun string) string {
-	if n == 1 {
-		return fmt.Sprintf("1 %s", noun)
-	}
-	return fmt.Sprintf("%d %ss", n, noun)
 }

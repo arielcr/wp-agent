@@ -25,7 +25,8 @@ type Tool interface {
 	Schema() json.RawMessage
 	Permission() domain.Permission
 	// Execute runs the tool. Return a domain.ToolError when the model should
-	// react to the kind of failure.
+	// react to the kind of failure. A tool returns either a Result or an
+	// error, never both: on an error the Result is ignored.
 	Execute(ctx context.Context, params json.RawMessage) (Result, error)
 }
 

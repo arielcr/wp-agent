@@ -2,7 +2,6 @@ package tools
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -42,32 +41,32 @@ func (s *Set) run(ctx context.Context, c Command) (Output, error) {
 	return Output{}, s.exitError(c, out)
 }
 
-// The message of a site_fatal error is fatalPrefix, the PHP error and
-// fatalSuffix. phpFatalMessage takes the PHP error out again.
-const (
-	fatalPrefix = "The site hit a PHP fatal error: "
-	fatalSuffix = ". Plugin or theme code may be broken."
-)
-
-// phpFatalMessage returns the PHP error of a site_fatal error from run, or ""
-// for any other error.
-func phpFatalMessage(err error) string {
-	var te *domain.ToolError
-	if !errors.As(err, &te) || te.Kind != domain.KindSiteFatal {
-		return ""
-	}
-	return strings.TrimSuffix(strings.TrimPrefix(te.Message, fatalPrefix), fatalSuffix)
+// siteFatalError is the site_fatal error of a command that ended in a PHP
+// fatal error. It wraps the *domain.ToolError that explains it, so
+// domain.KindOf still gives site_fatal, and keeps the PHP message.
+type siteFatalError struct {
+	err *domain.ToolError
+	// PHP is the PHP error message, without the log timestamp.
+	PHP string
 }
+
+func (e *siteFatalError) Error() string { return e.err.Error() }
+
+func (e *siteFatalError) Unwrap() error { return e.err }
 
 // exitError explains a non-zero exit code. Its messages tell the user what to
 // do next. They are not sanitized: a wrapper does that.
-func (s *Set) exitError(c Command, out Output) *domain.ToolError {
+func (s *Set) exitError(c Command, out Output) error {
 	fail := func(kind domain.ErrorKind, format string, args ...any) *domain.ToolError {
 		return &domain.ToolError{Kind: kind, Message: fmt.Sprintf(format, args...)}
 	}
 
 	if msg, ok := wpcli.FatalError(out.Stdout + "\n" + out.Stderr); ok {
-		return fail(domain.KindSiteFatal, fatalPrefix+"%s"+fatalSuffix, excerpt(strings.TrimSuffix(msg, ".")))
+		msg = excerpt(strings.TrimSuffix(msg, "."))
+		return &siteFatalError{
+			err: fail(domain.KindSiteFatal, "The site hit a PHP fatal error: %s. Plugin or theme code may be broken.", msg),
+			PHP: msg,
+		}
 	}
 	switch out.ExitCode {
 	case 124, 143:

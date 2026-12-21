@@ -145,14 +145,20 @@ func TestExecDefaults(t *testing.T) {
 	assert.Equal(t, int64(10), r.Calls[1].MaxOutput)
 }
 
-func TestPHPFatalMessage(t *testing.T) {
+func TestSiteFatalErrorCarriesThePHPMessage(t *testing.T) {
 	argv := []string{"wp", "x"}
 	s := testSet(t, newFakeRunner(t).
 		Answer(argv, Output{ExitCode: 1, Stderr: "PHP Fatal error:  Uncaught Error: boom in /x.php:4"}))
 	_, err := s.run(context.Background(), Command{Argv: argv})
-	assert.Equal(t, "Uncaught Error: boom in /x.php:4", phpFatalMessage(err))
 
-	assert.Empty(t, phpFatalMessage(nil))
-	assert.Empty(t, phpFatalMessage(&domain.ToolError{Kind: domain.KindFailed, Message: "x"}))
-	assert.Empty(t, phpFatalMessage(errors.New("plain")))
+	var fatal *siteFatalError
+	require.ErrorAs(t, err, &fatal)
+	assert.Equal(t, "Uncaught Error: boom in /x.php:4", fatal.PHP)
+	assert.Equal(t, domain.KindSiteFatal, domain.KindOf(err))
+	var te *domain.ToolError
+	require.ErrorAs(t, err, &te)
+	assert.Contains(t, err.Error(), "The site hit a PHP fatal error: Uncaught Error: boom in /x.php:4.")
+
+	other := &domain.ToolError{Kind: domain.KindFailed, Message: "x"}
+	assert.False(t, errors.As(other, &fatal))
 }

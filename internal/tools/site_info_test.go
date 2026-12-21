@@ -117,6 +117,11 @@ func TestSiteInfoDebugSettings(t *testing.T) {
 			config: `[{"name":"WP_DEBUG","value":true},{"name":"WP_DEBUG_LOG","value":true},{"name":"WP_DEBUG_DISPLAY","value":false}]`, wantDebug: true, wantLog: true,
 			wantInText: "default file",
 		},
+		{
+			name:   "relative log path",
+			config: `[{"name":"WP_DEBUG_LOG","value":"logs/debug.log"}]`, wantLog: true, wantPath: "logs/debug.log",
+			wantInText: "logs/debug.log (a relative path)",
+		},
 		{name: "log 1", config: `[{"name":"WP_DEBUG_LOG","value":1}]`, wantLog: true},
 		{name: "log string true", config: `[{"name":"WP_DEBUG_LOG","value":"true"}]`, wantLog: true},
 		{name: "log string 1", config: `[{"name":"WP_DEBUG_LOG","value":"1"}]`, wantLog: true},

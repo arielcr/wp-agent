@@ -89,17 +89,25 @@ func TestListThemesFatalRetriesWithoutTouchingCodeLoad(t *testing.T) {
 	assert.Contains(t, res.Content, "updates of commercial themes may be missing")
 }
 
-func TestListThemesFatalOnRetryFails(t *testing.T) {
-	r := themeRunner(t, "3.0").
-		Answer(themeListArgv, errorFixture(t, "3.0", "error_fatal.txt")).
-		Answer(themeListNoCodeArgv, Output{ExitCode: 1, Stderr: "Error: no"})
+func TestListThemesRetryFails(t *testing.T) {
+	for _, tt := range retryOutcomes {
+		t.Run(tt.name, func(t *testing.T) {
+			r := themeRunner(t, "3.0").Answer(themeListArgv, errorFixture(t, "3.0", "error_fatal.txt"))
+			if tt.err != nil {
+				r.Fail(themeListNoCodeArgv, tt.err)
+			} else {
+				r.Answer(themeListNoCodeArgv, tt.answer)
+			}
 
-	res, err := testSet(t, r).listThemes().Execute(context.Background(), nil)
+			res, err := testSet(t, r).listThemes().Execute(context.Background(), nil)
 
-	require.Error(t, err)
-	assert.Equal(t, domain.KindSiteFatal, domain.KindOf(err))
-	assert.Nil(t, res.Facts.CodeLoad)
-	assert.Nil(t, res.Facts.Themes)
+			require.Error(t, err, "the retry's error is returned")
+			assert.Equal(t, tt.wantKind, domain.KindOf(err))
+			assert.Contains(t, err.Error(), tt.wantText)
+			assert.NotContains(t, err.Error(), "PHP fatal error", "the crash is list_plugins's finding")
+			assert.Equal(t, domain.Facts{}, res.Facts)
+		})
+	}
 }
 
 func TestListThemesTimeoutIsNotRetried(t *testing.T) {

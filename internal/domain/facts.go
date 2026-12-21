@@ -153,6 +153,9 @@ type SiteFacts struct {
 	PHPVersion   string
 	WPCLIVersion string
 	Theme        string
+	// DebugLogPath is the path WP_DEBUG_LOG names, as printed, or "" for the
+	// default file. It can be relative: WordPress resolves it against its own
+	// directory, so a tool that reads it has to do the same.
 	DebugLogPath string
 	ContentDir   string
 	Multisite    bool
