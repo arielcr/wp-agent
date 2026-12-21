@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -97,12 +98,24 @@ var secretPrefixes = []string{"ANTHROPIC_", "WP_AGENT_"}
 // to the site, without wp-agent's secrets: every variable whose name starts
 // with ANTHROPIC_ or WP_AGENT_, and the variables named in hide, such as those
 // that hold the site's HTTP credentials. A SendEnv in the user's ssh
-// configuration would otherwise send them to the audited host.
+// configuration would otherwise send them to the audited host. On Windows,
+// names are compared without case, as Windows itself does.
 func Environ(hide []string) []string {
+	return environ(os.Environ(), hide, runtime.GOOS == "windows")
+}
+
+// environ is Environ for the variables vars, "NAME=value" each. With
+// foldCase, names that differ only in case are the same.
+func environ(vars, hide []string, foldCase bool) []string {
+	norm := func(s string) string { return s }
+	if foldCase {
+		norm = strings.ToUpper
+	}
 	var out []string
-	for _, kv := range os.Environ() {
+	for _, kv := range vars {
 		name, _, _ := strings.Cut(kv, "=")
-		secret := slices.Contains(hide, name) ||
+		name = norm(name)
+		secret := slices.ContainsFunc(hide, func(h string) bool { return norm(h) == name }) ||
 			slices.ContainsFunc(secretPrefixes, func(p string) bool { return strings.HasPrefix(name, p) })
 		if !secret {
 			out = append(out, kv)
