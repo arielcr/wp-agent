@@ -2,31 +2,50 @@
 package cli
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"runtime/debug"
+	"syscall"
 
 	"github.com/spf13/cobra"
 )
 
 // Execute runs the CLI and returns the process exit code.
 func Execute() int {
-	cmd := newRootCmd(os.Stdout, os.Stderr)
-	if err := cmd.Execute(); err != nil {
-		return 1
-	}
-	return 0
+	// The first Ctrl-C cancels the run, which still reports what it knows. After
+	// that signals work as usual again, so a second one ends the program.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	context.AfterFunc(ctx, stop)
+	// Without a handler, writing to a closed pipe ("wp-agent audit | head")
+	// would end the program before it closes the connection.
+	signal.Notify(make(chan os.Signal, 1), syscall.SIGPIPE)
+
+	return run(ctx, os.Args[1:], os.Stdout, os.Stderr)
+}
+
+// run runs one command line and returns its exit code.
+func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	root := newRootCmd(stdout, stderr)
+	root.SetArgs(args)
+	cmd, err := root.ExecuteContextC(ctx)
+	return finish(stderr, cmd, err)
 }
 
 func newRootCmd(stdout, stderr io.Writer) *cobra.Command {
 	root := &cobra.Command{
 		Use:   "wp-agent",
 		Short: "Audit WordPress sites over SSH and investigate the findings with an LLM",
+		// finish prints every error, once and without the usage text.
+		SilenceUsage:  true,
+		SilenceErrors: true,
 	}
 	root.SetOut(stdout)
 	root.SetErr(stderr)
-	root.AddCommand(newVersionCmd())
+	root.AddCommand(newAuditCmd(), newVersionCmd())
 	return root
 }
 
@@ -36,8 +55,10 @@ func newVersionCmd() *cobra.Command {
 		Short: "Print the wp-agent version",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			_, err := fmt.Fprintf(cmd.OutOrStdout(), "wp-agent %s\n", version())
-			return err
+			if _, err := fmt.Fprintf(cmd.OutOrStdout(), "wp-agent %s\n", version()); err != nil {
+				return incompleteError(err)
+			}
+			return nil
 		},
 	}
 }

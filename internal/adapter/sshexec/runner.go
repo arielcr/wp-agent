@@ -134,6 +134,11 @@ func (r *Runner) Run(ctx context.Context, c tools.Command) (tools.Output, error)
 	return r.exec(ctx, argv, c.Timeout+r.graceTime, c.MaxOutput)
 }
 
+// HasTimeout reports whether the host has the timeout utility. Without it, a
+// command that runs too long is stopped only on this side. It is known once
+// Open succeeded.
+func (r *Runner) HasTimeout() bool { return r.hasTimeout }
+
 // Close ends the master connection and removes its directory. It is safe to
 // call twice, and without Open. It fails only if the directory can't be
 // removed.

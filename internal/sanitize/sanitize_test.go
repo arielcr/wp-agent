@@ -153,6 +153,12 @@ func checkText(t *testing.T, s string) {
 	require.Equal(t, got, sanitize.Text(got), "not idempotent for %q", s)
 }
 
+func TestCleanMasksNothing(t *testing.T) {
+	in := "\x1b]0;title\x07could not connect\r\n\tto \x1b[31mdeploy@example.com\x1b[0m\u202e"
+
+	assert.Equal(t, "could not connect\n\tto deploy@example.com", sanitize.Clean(in))
+}
+
 func FuzzText(f *testing.F) {
 	// Seeds cover each pattern; entries after these were found by the fuzzer.
 	for _, s := range []string{

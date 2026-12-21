@@ -1,0 +1,238 @@
+package cli
+
+import (
+	"bytes"
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// runCLI runs a command line in this process.
+func runCLI(ctx context.Context, args ...string) (code int, stdout, stderr string) {
+	var out, errOut bytes.Buffer
+	code = run(ctx, args, &out, &errOut)
+	return code, out.String(), errOut.String()
+}
+
+func TestAudit(t *testing.T) {
+	s := newStubSite(t)
+
+	code, stdout, stderr := runCLI(t.Context(), "audit", "--no-llm", "--config", s.config, "--site", "acme")
+
+	assert.Equal(t, 1, code, stderr)
+	s.requireClosed()
+	assert.True(t, strings.HasPrefix(stdout, "Audit of acme (http://127.0.0.1:"), stdout)
+	assert.Contains(t, stdout, "CRITICAL  Fatal error last seen 2 days ago")
+	assert.NotContains(t, stdout, "Not evaluated", "every rule has its facts")
+	assert.NotContains(t, stdout+stderr, "\x1b", "a buffer is not a terminal")
+
+	lines := strings.Split(stderr, "\n")
+	require.GreaterOrEqual(t, len(lines), 9, stderr)
+	for i, name := range []string{
+		"site_info", "check_core_updates", "list_plugins", "list_themes",
+		"db_overview", "list_cron_events", "read_error_log", "http_check",
+	} {
+		assert.True(t, strings.HasPrefix(lines[i], "  ✓ "+name), lines[i])
+	}
+	assert.Regexp(t, `^Baseline   8 checks, \d+ findings$`, lines[8])
+	require.NotEmpty(t, s.requests)
+	for len(s.requests) > 0 {
+		assert.Equal(t, "wp-agent/"+version(), (<-s.requests).UserAgent())
+	}
+}
+
+func TestAuditFailOn(t *testing.T) {
+	s := newStubSite(t)
+	for args, want := range map[string]int{
+		"":                   1,
+		"--fail-on none":     0,
+		"--fail-on warning":  1,
+		"--fail-on critical": 1,
+		"--fail-on info":     1,
+	} {
+		code, _, stderr := runCLI(t.Context(), append([]string{"audit", "--no-llm", "--config", s.config}, strings.Fields(args)...)...)
+		assert.Equal(t, want, code, "%q: %s", args, stderr)
+	}
+	// Without the fatal error, warnings are the worst there is.
+	s.write("error.log", "")
+	code, _, _ := runCLI(t.Context(), "audit", "--no-llm", "--config", s.config)
+	assert.Equal(t, 0, code)
+	code, _, _ = runCLI(t.Context(), "audit", "--no-llm", "--config", s.config, "--fail-on", "warning")
+	assert.Equal(t, 1, code)
+}
+
+func TestUsageErrors(t *testing.T) {
+	s := newStubSite(t)
+	two := s.write("two.yaml", `sites:
+  one: {url: "https://one.example.com", transport: ssh, ssh: {host: one}, path: /srv/one}
+  two: {url: "https://two.example.com", transport: ssh, ssh: {host: two}, path: /srv/two}
+`)
+	protected := s.write("protected.yaml", `sites:
+  one:
+    url: https://one.example.com
+    transport: ssh
+    ssh: {host: one}
+    path: /srv/one
+    http_auth: {username_env: WP_AGENT_TEST_UNSET_USER, password_env: WP_AGENT_TEST_UNSET_PASSWORD}
+`)
+	broken := s.write("broken.yaml", "sites: [")
+	tests := []struct {
+		name string
+		args []string
+		want string
+		// help is true when the message points to --help.
+		help bool
+	}{
+		{"unknown command", []string{"adit"}, `unknown command "adit"`, true},
+		{"unknown flag", []string{"audit", "--nope"}, "unknown flag: --nope", true},
+		{"extra argument", []string{"audit", "--no-llm", "staging"}, `"staging"`, true},
+		{"bad --fail-on", []string{"audit", "--no-llm", "--fail-on", "high"}, "want info, warning, critical or none", true},
+		{"bad --timeout", []string{"audit", "--no-llm", "--timeout", "soon"}, "--timeout", true},
+		{"zero --timeout", []string{"audit", "--no-llm", "--config", s.config, "--timeout", "0s"}, "--timeout must be greater than 0", false},
+		{"no --no-llm", []string{"audit", "--config", s.config}, "not available yet, use --no-llm", false},
+		{"missing config", []string{"audit", "--no-llm", "--config", filepath.Join(s.dir, "none.yaml")}, "there is no config file", false},
+		{"broken config", []string{"audit", "--no-llm", "--config", broken}, "broken.yaml", false},
+		{"unknown site", []string{"audit", "--no-llm", "--config", s.config, "--site", "nope"}, `there is no site "nope"`, false},
+		{"several sites", []string{"audit", "--no-llm", "--config", two}, "Known sites: one, two", false},
+		{"missing credentials", []string{"audit", "--no-llm", "--config", protected}, "WP_AGENT_TEST_UNSET_USER", false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			code, stdout, stderr := runCLI(t.Context(), tc.args...)
+
+			assert.Equal(t, 2, code)
+			assert.Empty(t, stdout)
+			assert.True(t, strings.HasPrefix(stderr, "wp-agent: "), stderr)
+			assert.Contains(t, stderr, tc.want)
+			assert.Equal(t, 1, strings.Count(stderr, tc.want), "the message is printed once")
+			assert.Equal(t, tc.help, strings.Contains(stderr, "--help"), stderr)
+			assert.NotContains(t, stderr, "Usage:")
+			assert.NotContains(t, stderr, "Flags:")
+		})
+	}
+	assert.Empty(t, s.calls(), "nothing may connect before the usage is right")
+}
+
+func TestAuditCannotConnect(t *testing.T) {
+	s := newStubSite(t)
+	s.write("refuse", "ssh: connect to host example-host port 22: Connection refused\n")
+
+	code, stdout, stderr := runCLI(t.Context(), "audit", "--no-llm", "--config", s.config)
+
+	assert.Equal(t, 3, code)
+	assert.Empty(t, stdout, "no report without a connection")
+	assert.True(t, strings.HasPrefix(stderr, `wp-agent: Could not connect to "example-host" over SSH.`), stderr)
+	assert.Contains(t, stderr, "Connection refused")
+	assert.NotContains(t, stderr, "Usage:")
+	s.requireClosed()
+}
+
+func TestAuditInterrupted(t *testing.T) {
+	s := newStubSite(t)
+	s.write("hang", "")
+	ctx, cancel := context.WithCancel(t.Context())
+	go func() {
+		s.waitFor("hanging")
+		cancel()
+	}()
+
+	code, stdout, stderr := runCLI(ctx, "audit", "--no-llm", "--config", s.config)
+
+	assert.Equal(t, 3, code)
+	s.requireClosed()
+	assert.Contains(t, stdout, "Audit of acme", "what is known so far is still reported")
+	assert.Contains(t, stdout, "FAILED  stopped: the audit was interrupted")
+	assert.Contains(t, stdout, "FAILED  not run: the audit was interrupted")
+	assert.Contains(t, stderr, "✗ list_plugins        stopped: the audit was interrupted\nBaseline")
+}
+
+func TestAuditInterruptedWhileConnecting(t *testing.T) {
+	s := newStubSite(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	code, stdout, stderr := runCLI(ctx, "audit", "--no-llm", "--config", s.config)
+
+	assert.Equal(t, 3, code)
+	assert.Empty(t, stdout)
+	assert.Equal(t, "wp-agent: interrupted while connecting to the site\n", stderr)
+}
+
+func TestAuditTimeoutFlag(t *testing.T) {
+	s := newStubSite(t)
+
+	code, stdout, _ := runCLI(t.Context(), "audit", "--no-llm", "--config", s.config, "--timeout", "1ns")
+
+	assert.Equal(t, 3, code)
+	assert.Contains(t, stdout, "not run: the audit ran out of time")
+	s.requireClosed()
+}
+
+func TestAuditStrictReadOnly(t *testing.T) {
+	s := newStubSite(t)
+
+	code, stdout, _ := runCLI(t.Context(), "audit", "--no-llm", "--config", s.config, "--strict-read-only", "--fail-on", "none")
+
+	assert.Equal(t, 0, code, "a check that is turned off is not a failure")
+	assert.Contains(t, stdout, "turned off by --strict-read-only")
+	assert.Contains(t, stdout, "Update data may be stale")
+}
+
+func TestAuditVerbose(t *testing.T) {
+	s := newStubSite(t)
+	s.write("fail-core", "Error: \x1b[31mpassword=hunter2-secret was refused\n")
+	s.script("timeout", "#!/bin/sh\nexit 127\n")
+
+	code, stdout, stderr := runCLI(t.Context(), "audit", "--no-llm", "--verbose", "--config", s.config, "--fail-on", "none")
+
+	assert.Equal(t, 3, code)
+	assert.Contains(t, stderr, "level=DEBUG")
+	assert.Contains(t, stderr, "site=acme transport=ssh")
+	assert.Contains(t, stderr, "no timeout utility")
+	assert.Contains(t, stderr, "tool=check_core_updates")
+	for name, out := range map[string]string{"stdout": stdout, "stderr": stderr} {
+		assert.Contains(t, out, "password=[redacted]", name)
+		assert.NotContains(t, out, "hunter2", name)
+		assert.NotContains(t, out, "\x1b", name)
+	}
+}
+
+func TestAuditSendsCredentials(t *testing.T) {
+	s := newStubSite(t)
+	b, err := os.ReadFile(s.config)
+	require.NoError(t, err)
+	config := s.write("auth.yaml", string(b)+"    http_auth: {username_env: ACME_USER, password_env: ACME_PASSWORD}\n")
+	t.Setenv("ACME_USER", "editor")
+	t.Setenv("ACME_PASSWORD", "example-password")
+
+	_, stdout, stderr := runCLI(t.Context(), "audit", "--no-llm", "--verbose", "--config", config)
+
+	require.NotEmpty(t, s.requests)
+	user, password, ok := (<-s.requests).BasicAuth()
+	assert.True(t, ok)
+	assert.Equal(t, "editor", user)
+	assert.Equal(t, "example-password", password)
+	assert.NotContains(t, stdout+stderr, "example-password")
+}
+
+func TestUseColor(t *testing.T) {
+	// The null device stands for a terminal: both are character devices.
+	device, err := os.OpenFile(os.DevNull, os.O_WRONLY, 0)
+	require.NoError(t, err)
+	defer device.Close() //nolint:errcheck // Nothing was written.
+	file, err := os.Create(filepath.Join(t.TempDir(), "report"))
+	require.NoError(t, err)
+	defer file.Close() //nolint:errcheck // Nothing was written.
+
+	t.Setenv("NO_COLOR", "")
+	assert.True(t, useColor(device), "an empty NO_COLOR doesn't count")
+	assert.False(t, useColor(file))
+	assert.False(t, useColor(&bytes.Buffer{}))
+	t.Setenv("NO_COLOR", "1")
+	assert.False(t, useColor(device))
+}

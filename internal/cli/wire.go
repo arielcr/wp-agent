@@ -1,0 +1,61 @@
+package cli
+
+import (
+	"context"
+	"fmt"
+	"net/url"
+
+	"github.com/arielcr/wp-agent/internal/adapter/dockerexec"
+	"github.com/arielcr/wp-agent/internal/adapter/httpprobe"
+	"github.com/arielcr/wp-agent/internal/adapter/sshexec"
+	"github.com/arielcr/wp-agent/internal/config"
+	"github.com/arielcr/wp-agent/internal/tools"
+	"github.com/arielcr/wp-agent/internal/wpcli"
+)
+
+// connection runs commands on a site's host, between Open and Close.
+type connection interface {
+	tools.Runner
+	Open(ctx context.Context) error
+	Close() error
+	// HasTimeout reports whether the host itself stops a command that runs too
+	// long.
+	HasTimeout() bool
+}
+
+// wire builds the tools for a site and the connection they use, which is not
+// open yet. It reads the site's credentials from the environment. This is the
+// only place that knows the adapters.
+func wire(site config.Site, strictReadOnly bool) (connection, *tools.Set, error) {
+	username, password, err := site.Credentials()
+	if err != nil {
+		return nil, nil, err
+	}
+	var auth *httpprobe.BasicAuth
+	if site.HTTPAuth != nil {
+		auth = &httpprobe.BasicAuth{Username: username, Password: password}
+	}
+	siteURL, err := url.Parse(site.URL)
+	if err != nil {
+		return nil, nil, fmt.Errorf("site %q: %w", site.Name, err)
+	}
+
+	var conn connection
+	switch site.Transport {
+	case config.TransportSSH:
+		conn = sshexec.New(site.SSH.Host)
+	case config.TransportDocker:
+		conn = dockerexec.New(site.Docker.Container)
+	default:
+		return nil, nil, fmt.Errorf("site %q: unknown transport %q", site.Name, site.Transport)
+	}
+	set := tools.New(tools.Env{
+		Runner:         conn,
+		Prober:         httpprobe.New(siteURL, auth, "wp-agent/"+version()),
+		WP:             wpcli.Builder{Bin: site.WPPath, Path: site.Path},
+		SiteURL:        siteURL,
+		ErrorLog:       site.ErrorLog,
+		StrictReadOnly: strictReadOnly,
+	})
+	return conn, set, nil
+}

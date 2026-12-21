@@ -28,3 +28,15 @@ jobs:
         with:
           go-version-file: go.mod
       - run: go test -race ./...
+
+  # Audits the demo site for real, over Docker and over SSH.
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: make demo-up demo-ssh-up
+      - run: make integration

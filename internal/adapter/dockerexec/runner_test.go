@@ -64,6 +64,7 @@ func TestOpenDetectsTimeoutUtility(t *testing.T) {
 
 	require.NoError(t, r.Open(t.Context()))
 	assert.Equal(t, []string{"exec", "wp-cli", "timeout", "5", "true"}, recordedArgs(t, argsFile))
+	assert.True(t, r.HasTimeout())
 
 	_, err := r.Run(t.Context(), tools.Command{Argv: []string{"wp", "x"}, Timeout: 30 * time.Second})
 	require.NoError(t, err)
@@ -83,6 +84,7 @@ fi`)
 
 			require.NoError(t, err)
 			assert.Equal(t, []string{"exec", "wp-cli", "wp", "x"}, recordedArgs(t, argsFile))
+			assert.False(t, r.HasTimeout())
 		})
 	}
 }

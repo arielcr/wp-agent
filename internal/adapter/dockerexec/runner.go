@@ -85,6 +85,11 @@ func (r *Runner) Run(ctx context.Context, c tools.Command) (tools.Output, error)
 	return out, nil
 }
 
+// HasTimeout reports whether the container has the timeout utility. Without it, a
+// command that runs too long is stopped only on this side. It is known once
+// Open succeeded.
+func (r *Runner) HasTimeout() bool { return r.hasTimeout }
+
 // Close does nothing: there is no connection to release.
 func (r *Runner) Close() error { return nil }
 

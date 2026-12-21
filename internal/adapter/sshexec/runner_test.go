@@ -259,6 +259,7 @@ func TestOpenDetectsTimeoutUtility(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.Equal(t, `'timeout' '90' 'wp' 'x'; exit $?`, s.lastCall(t)[len(s.lastCall(t))-1])
+	assert.True(t, s.r.HasTimeout())
 }
 
 func TestOpenWithoutTimeoutUtility(t *testing.T) {
@@ -273,6 +274,7 @@ esac`)
 
 	require.NoError(t, err)
 	assert.Equal(t, `'wp' 'x'; exit $?`, s.lastCall(t)[len(s.lastCall(t))-1])
+	assert.False(t, s.r.HasTimeout())
 }
 
 func TestOpenDirectoryIsPrivate(t *testing.T) {

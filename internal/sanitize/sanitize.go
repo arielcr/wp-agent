@@ -256,10 +256,13 @@ var (
 // Cleaning runs first so a secret can't be hidden by splitting it with a
 // control character. Text(Text(s)) equals Text(s).
 func Text(s string) string {
-	return mask(clean(s))
+	return mask(Clean(s))
 }
 
-func clean(s string) string {
+// Clean only removes terminal escape sequences and control characters. It is
+// for messages to the user that may quote a host, where masking would hide the
+// user's own settings, such as user@host. Tool output goes through Text.
+func Clean(s string) string {
 	s = strings.ToValidUTF8(s, "\uFFFD")
 	s = oscSequence.ReplaceAllString(s, "")
 	s = csiSequence.ReplaceAllString(s, "")

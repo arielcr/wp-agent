@@ -1,0 +1,170 @@
+//go:build integration
+
+package cli
+
+import (
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// The demo site. Other tests share it, so these only read from it.
+const (
+	demoURL = "http://localhost:8080"
+	demoSSH = "127.0.0.1:2222"
+	demoCLI = "wp-agent-demo-cli"
+)
+
+const demoConfig = `sites:
+  docker:
+    url: http://localhost:8080
+    transport: docker
+    docker: {container: wp-agent-demo-cli}
+    path: /var/www/html
+  ssh:
+    url: http://localhost:8080
+    transport: ssh
+    ssh: {host: wp-agent-demo}
+    path: /var/www/html
+`
+
+// requireDemo skips the test when the demo doesn't answer. It never looks at
+// the audit itself: a broken audit must fail, not skip.
+func requireDemo(t *testing.T) {
+	t.Helper()
+	client := http.Client{Timeout: 5 * time.Second}
+	res, err := client.Get(demoURL)
+	if err != nil {
+		t.Skipf("the demo site is not running (%v): run `make demo-up`", err)
+	}
+	_ = res.Body.Close()
+}
+
+// demoSSHSetup puts an "ssh" first on PATH that runs the real one with the
+// demo's own configuration, so the user's ~/.ssh is never read. It skips the
+// test when the demo's SSH server doesn't answer.
+func demoSSHSetup(t *testing.T) {
+	t.Helper()
+	conn, err := net.DialTimeout("tcp", demoSSH, time.Second)
+	if err != nil {
+		t.Skipf("the demo SSH server is not running (%v): run `make demo-ssh-up`", err)
+	}
+	_ = conn.Close()
+	realSSH, err := exec.LookPath("ssh")
+	require.NoError(t, err)
+	_, file, _, _ := runtime.Caller(0)
+	config := filepath.Join(filepath.Dir(file), "..", "..", "demo", ".ssh", "config")
+	require.FileExists(t, config)
+
+	bin := t.TempDir()
+	script := "#!/bin/sh\nexec '" + realSSH + "' -F '" + config + "' \"$@\"\n"
+	require.NoError(t, os.WriteFile(filepath.Join(bin, "ssh"), []byte(script), 0o700)) //nolint:gosec // The wrapper must be executable.
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
+// auditDemo audits a site of demoConfig, checks what every run must hold and
+// returns the findings of the report. Nothing of the connection may be left.
+func auditDemo(t *testing.T, config, site string) []string {
+	t.Helper()
+	// Short, because the path of the control socket is limited.
+	tmp, err := os.MkdirTemp("/tmp", "wpa-e2e-")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = os.RemoveAll(tmp) })
+	t.Setenv("TMPDIR", tmp)
+
+	start := time.Now()
+	code, stdout, stderr := runCLI(t.Context(), "audit", "--no-llm", "--verbose", "--config", config, "--site", site)
+	t.Logf("%s took %s\n%s\n%s", site, time.Since(start).Round(time.Millisecond), stderr, stdout)
+
+	assert.Equal(t, 1, code, "the seeded fatal error is critical")
+	assert.Contains(t, stdout, "8 checks, ")
+	assert.NotContains(t, stdout, "FAILED")
+	for name, out := range map[string]string{"stdout": stdout, "stderr": stderr} {
+		assert.NotContains(t, out, "acme-cache-entry", "%s has the value of an option", name)
+		assert.NotContains(t, out, "acme-sync-state", "%s has the value of an option", name)
+		assert.NotContains(t, out, "demo-only-password", "%s has the database password", name)
+		assert.NotContains(t, out, "\x1b", "%s has an escape character", name)
+	}
+
+	entries, err := os.ReadDir(tmp)
+	require.NoError(t, err)
+	assert.Empty(t, entries, "the control directory is still there")
+	if _, err := exec.LookPath("pgrep"); err == nil {
+		assert.Eventually(t, func() bool {
+			return exec.Command("pgrep", "-f", tmp).Run() != nil //nolint:gosec // A fixed program and a directory of the test.
+		}, 5*time.Second, 100*time.Millisecond, "an ssh process is still running")
+	}
+	return findings(stdout)
+}
+
+var findingRe = regexp.MustCompile(`(?ms)^(?:CRITICAL|WARNING|INFO) +(.+?)\s+\[rule: ([a-z-]+)\]$`)
+
+// findings lists the rule and title of each finding of a report, in order. The
+// titles name the subject of the rules that give several findings. The response
+// time is left out: it is the one finding that can differ between two runs.
+func findings(report string) []string {
+	var out []string
+	for _, m := range findingRe.FindAllStringSubmatch(report, -1) {
+		if m[2] != "slow-ttfb" {
+			out = append(out, m[2]+": "+strings.Join(strings.Fields(m[1]), " "))
+		}
+	}
+	return out
+}
+
+// rowCounts counts the rows of every table of the demo but the options table,
+// where WordPress caches its update data.
+func rowCounts(t *testing.T) string {
+	t.Helper()
+	wp := func(args ...string) string {
+		args = append([]string{"exec", demoCLI, "wp", "--path=/var/www/html"}, args...)
+		out, err := exec.CommandContext(t.Context(), "docker", args...).Output() //nolint:gosec // A fixed program and the test's own arguments.
+		require.NoError(t, err)
+		return string(out)
+	}
+	var counts []string
+	for _, table := range strings.Fields(wp("db", "tables", "--all-tables")) {
+		if table != "wp_options" {
+			counts = append(counts, "SELECT '"+table+"', COUNT(*) FROM `"+table+"`")
+		}
+	}
+	require.Greater(t, len(counts), 10, "the demo has WordPress's tables")
+	return wp("db", "query", strings.Join(counts, " UNION ALL "), "--skip-column-names")
+}
+
+func TestE2EAuditDemo(t *testing.T) {
+	requireDemo(t)
+	config := filepath.Join(t.TempDir(), "config.yaml")
+	require.NoError(t, os.WriteFile(config, []byte(demoConfig), 0o600))
+	before := rowCounts(t)
+	var overDocker []string
+
+	t.Run("docker", func(t *testing.T) {
+		overDocker = auditDemo(t, config, "docker")
+
+		all := strings.Join(overDocker, "\n")
+		for _, rule := range []string{
+			"autoload-size", "cache-overlap", "public-error-log",
+			"recent-fatal-errors", "leftover-tables", "orphaned-cron",
+		} {
+			assert.Contains(t, all, rule+": ")
+		}
+		assert.Equal(t, overDocker, auditDemo(t, config, "docker"), "two runs give the same findings")
+	})
+	t.Run("ssh", func(t *testing.T) {
+		demoSSHSetup(t)
+
+		assert.Equal(t, overDocker, auditDemo(t, config, "ssh"), "both transports give the same findings")
+	})
+	assert.Equal(t, before, rowCounts(t), "an audit adds and removes no rows")
+}
