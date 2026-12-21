@@ -54,7 +54,7 @@ type Site struct {
 	// Path is the WordPress directory on the server. Always forward slashes.
 	Path string
 	// Notes is a file with context for the model, relative to the directory of
-	// the config file.
+	// the config file (the real one, when the config is a symlink).
 	Notes    string
 	WPPath   string // optional: the wp program on the server
 	ErrorLog string // optional: the PHP error log on the server
@@ -145,6 +145,12 @@ func (s Site) ReadNotes() (string, error) {
 	}
 	defer root.Close() //nolint:errcheck // Read-only use.
 
+	// Check before opening: opening a named pipe waits for a writer.
+	if info, err := root.Stat(s.Notes); err != nil {
+		return "", fmt.Errorf("site %q: can't read notes file %q. It must be a file inside the directory of the config file: %w", s.Name, s.Notes, err)
+	} else if !info.Mode().IsRegular() {
+		return "", fmt.Errorf("site %q: notes file %q is not a regular file", s.Name, s.Notes)
+	}
 	f, err := root.Open(s.Notes)
 	if err != nil {
 		return "", fmt.Errorf("site %q: can't read notes file %q. It must be a file inside the directory of the config file: %w", s.Name, s.Notes, err)

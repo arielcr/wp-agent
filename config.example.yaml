@@ -3,7 +3,8 @@
 #
 # This file never holds a secret. Passwords come from environment variables
 # whose names you give here. Keep the file writable only by you: it chooses
-# programs and files on your servers.
+# programs and files on your servers. A symlink to the file is fine: the checks
+# apply to the real file and its directory, and notes are found next to it.
 
 model:
   name: claude-sonnet-5-5   # claude-opus-5-5 is available too

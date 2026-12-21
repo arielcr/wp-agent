@@ -7,13 +7,16 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
+
+	"github.com/arielcr/wp-agent/internal/domain"
 )
 
 var (
-	siteNameRe  = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
+	siteNameRe  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 	containerRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]*$`)
 	envNameRe   = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 	efforts     = []string{"low", "medium", "high", "xhigh", "max"}
@@ -67,7 +70,7 @@ func (s fileSite) validate(name string) []string {
 	add := func(format string, args ...any) { problems = append(problems, fmt.Sprintf(format, args...)) }
 
 	if !siteNameRe.MatchString(name) {
-		add("the name may only have letters, digits, \".\", \"_\" and \"-\"")
+		add("the name must start with a letter or digit and may then have letters, digits, \".\", \"_\" and \"-\"")
 	}
 	if err := checkURL(s.URL); err != "" {
 		add("%s", err)
@@ -76,8 +79,8 @@ func (s fileSite) validate(name string) []string {
 	case TransportSSH:
 		if s.SSH == nil || s.SSH.Host == "" {
 			add("ssh.host is required with transport ssh")
-		} else if err := checkHost(s.SSH.Host); err != "" {
-			add("ssh.host %s", err)
+		} else if !domain.ValidSSHHost(s.SSH.Host) {
+			add("ssh.host %q is not valid. Use a plain host name, user@host, or an alias from ~/.ssh/config: names with other characters need an alias there", s.SSH.Host)
 		}
 		if s.Docker != nil {
 			add("the docker block doesn't belong with transport ssh. Remove it")
@@ -138,21 +141,10 @@ func checkURL(raw string) string {
 		return "url must not contain credentials. Use http_auth for a protected site"
 	case u.RawQuery != "" || u.ForceQuery:
 		return "url must not have a query string"
+	case badPort(u.Port()):
+		return "url port must be between 1 and 65535"
 	case u.Fragment != "" || strings.Contains(raw, "#"):
 		return "url must not have a fragment"
-	}
-	return ""
-}
-
-// checkHost returns what is wrong with an ssh host, or "".
-func checkHost(host string) string {
-	if strings.HasPrefix(host, "-") {
-		return fmt.Sprintf("%q must not start with \"-\"", host)
-	}
-	for _, r := range host {
-		if unicode.IsSpace(r) || unicode.IsControl(r) {
-			return fmt.Sprintf("%q must be an alias or user@host, without spaces", host)
-		}
 	}
 	return ""
 }
@@ -164,4 +156,13 @@ func isServerPath(p string) bool {
 		return false
 	}
 	return !strings.ContainsFunc(p, unicode.IsControl)
+}
+
+// badPort reports whether a port that is present is outside 1 to 65535.
+func badPort(port string) bool {
+	if port == "" {
+		return false
+	}
+	n, err := strconv.Atoi(port)
+	return err != nil || n < 1 || n > 65535
 }

@@ -142,13 +142,11 @@ func (r *Runner) Close() error {
 	return r.shutdown()
 }
 
-// validate allows only names that can't mean anything to a shell or to ssh.
-// ssh expands %h and %r into the user's ProxyCommand and "Match exec", which
-// run in a local shell, and older clients don't filter them. So the host is
-// checked against an allowlist: letters, digits and . _ - : in the host, plus
-// + and @ in the user, all ASCII. Other names need an alias in ~/.ssh/config.
+// validate refuses a host that ssh could take for an option or expand into a
+// local shell. The configuration checks the same rule, but the runner stays
+// safe by itself.
 func (r *Runner) validate() error {
-	if !validHost(r.host) {
+	if !domain.ValidSSHHost(r.host) {
 		return &domain.ToolError{
 			Kind: domain.KindFailed,
 			Message: fmt.Sprintf("The SSH host %q is not valid. Use a plain host name, user@host, or an alias from ~/.ssh/config: "+
@@ -156,17 +154,6 @@ func (r *Runner) validate() error {
 		}
 	}
 	return nil
-}
-
-func validHost(s string) bool {
-	user, host := "", s
-	if i := strings.LastIndexByte(s, '@'); i >= 0 {
-		user, host = s[:i], s[i+1:]
-		if user == "" || user[0] == '-' || !allASCII(user, "._-+@") {
-			return false
-		}
-	}
-	return host != "" && host[0] != '-' && allASCII(host, "._-:")
 }
 
 // allASCII reports whether s has only ASCII letters, digits and the extra

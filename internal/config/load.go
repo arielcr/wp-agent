@@ -1,6 +1,7 @@
 package config
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -71,7 +72,8 @@ type fileHTTPAuth struct {
 }
 
 // Load reads and validates one config file. An empty path means the global
-// file. Environment variables and notes files are not checked here, because
+// file. A config that is a symlink is followed: notes are relative to the real
+// file's directory. Environment variables and notes files are not checked here, because
 // other sites may be fine: they are checked when a site is used.
 func Load(path string) (Config, error) {
 	if path == "" {
@@ -80,7 +82,7 @@ func Load(path string) (Config, error) {
 			return Config{}, err
 		}
 	}
-	data, err := readFile(path)
+	data, dir, err := readFile(path)
 	if err != nil {
 		return Config{}, err
 	}
@@ -92,7 +94,7 @@ func Load(path string) (Config, error) {
 	if problems := f.validate(); len(problems) > 0 {
 		return Config{}, problemsError(path, problems)
 	}
-	return f.config(path), nil
+	return f.config(path, dir), nil
 }
 
 // globalPath is $XDG_CONFIG_HOME/wp-agent/config.yaml, or
@@ -110,43 +112,102 @@ func globalPath() (string, error) {
 	return filepath.Join(base, "wp-agent", "config.yaml"), nil
 }
 
-// readFile reads the file. On unix it refuses one that its group or others
-// can write to, because the file chooses programs and files on servers.
-func readFile(path string) ([]byte, error) {
-	f, err := os.Open(path) //nolint:gosec // The user chose this config path.
+// readFile reads the file and returns its content with the directory of the
+// real file, which is where notes are looked up. A symlink is resolved first,
+// so dotfile setups work: the permissions are checked on the real file and its
+// directory, and the directory that holds the link gets the directory check
+// too.
+//
+// On unix it refuses a file that its group or others can write to, and a
+// directory that others can write to (unless it has the sticky bit), because
+// the file chooses programs and files on servers and a writable directory lets
+// someone replace it. A named pipe is refused before it is opened, because
+// opening one waits for a writer.
+func readFile(path string) (data []byte, dir string, err error) {
+	target, err := filepath.EvalSymlinks(path)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
-			return nil, fmt.Errorf("there is no config file at %s. Copy config.example.yaml there and edit it, or pass another file with --config", path)
+			return nil, "", fmt.Errorf("there is no config file at %s. Copy config.example.yaml there and edit it, or pass another file with --config", path)
 		}
-		return nil, fmt.Errorf("can't read the config file %s: %w", path, err)
+		return nil, "", fmt.Errorf("can't read the config file %s: %w", path, err)
+	}
+	if target, err = filepath.Abs(target); err != nil {
+		return nil, "", fmt.Errorf("can't read the config file %s: %w", path, err)
+	}
+	link, err := filepath.Abs(path)
+	if err != nil {
+		return nil, "", fmt.Errorf("can't read the config file %s: %w", path, err)
+	}
+
+	if info, err := os.Stat(target); err != nil {
+		return nil, "", fmt.Errorf("can't read the config file %s: %w", path, err)
+	} else if !info.Mode().IsRegular() {
+		return nil, "", fmt.Errorf("the config file %s is not a regular file", path)
+	}
+	for _, d := range []string{filepath.Dir(target), filepath.Dir(link)} {
+		if err := checkDirMode(d); err != nil {
+			return nil, "", err
+		}
+	}
+
+	f, err := os.Open(target) //nolint:gosec // The user chose this config path.
+	if err != nil {
+		return nil, "", fmt.Errorf("can't read the config file %s: %w", path, err)
 	}
 	defer f.Close() //nolint:errcheck // Read-only use.
 
 	info, err := f.Stat()
 	if err != nil {
-		return nil, fmt.Errorf("can't read the config file %s: %w", path, err)
+		return nil, "", fmt.Errorf("can't read the config file %s: %w", path, err)
 	}
 	if !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("the config file %s is not a regular file", path)
+		return nil, "", fmt.Errorf("the config file %s is not a regular file", path)
 	}
 	if runtime.GOOS != "windows" && info.Mode().Perm()&0o022 != 0 {
-		return nil, fmt.Errorf("the config file %s can be changed by other users, and it chooses programs and files on your servers. Run: chmod go-w %s", path, path)
+		return nil, "", fmt.Errorf("the config file %s can be changed by other users, and it chooses programs and files on your servers. Run: chmod go-w %s", target, target)
 	}
-	data, err := io.ReadAll(io.LimitReader(f, maxFileSize+1))
+	data, err = io.ReadAll(io.LimitReader(f, maxFileSize+1))
 	if err != nil {
-		return nil, fmt.Errorf("can't read the config file %s: %w", path, err)
+		return nil, "", fmt.Errorf("can't read the config file %s: %w", path, err)
 	}
 	if len(data) > maxFileSize {
-		return nil, fmt.Errorf("the config file %s is larger than 1 MB", path)
+		return nil, "", fmt.Errorf("the config file %s is larger than 1 MB", path)
 	}
-	return data, nil
+	return data, filepath.Dir(target), nil
 }
 
-// parse decodes the YAML strictly: an unknown key is an error.
+// checkDirMode refuses a directory that others can write to, unless it has
+// the sticky bit, which stops them from replacing files they don't own.
+func checkDirMode(dir string) error {
+	if runtime.GOOS == "windows" {
+		return nil
+	}
+	info, err := os.Stat(dir)
+	if err != nil {
+		return fmt.Errorf("can't check the directory %s of the config file: %w", dir, err)
+	}
+	if info.Mode().Perm()&0o002 != 0 && info.Mode()&os.ModeSticky == 0 {
+		return fmt.Errorf("the directory %s of the config file can be changed by anyone, so the file could be replaced. Run: chmod o-w %s", dir, dir)
+	}
+	return nil
+}
+
+// parse decodes the YAML strictly: an unknown key is an error, and so is a
+// second document.
 func parse(path string, data []byte) (file, error) {
+	data = bytes.TrimPrefix(data, []byte("\xEF\xBB\xBF"))
+	dec := yaml.NewDecoder(bytes.NewReader(data), yaml.Strict())
+
 	var f file
-	if err := yaml.UnmarshalWithOptions(data, &f, yaml.Strict()); err != nil && !errors.Is(err, io.EOF) {
+	if err := dec.Decode(&f); err != nil {
+		if errors.Is(err, io.EOF) {
+			return file{}, nil
+		}
 		return file{}, yamlError(path, err)
+	}
+	var extra any
+	if err := dec.Decode(&extra); err == nil {
+		return file{}, fmt.Errorf("%s: the file has more than one YAML document. Keep one and remove everything after the first \"---\"", path)
 	}
 	return f, nil
 }
@@ -189,7 +250,7 @@ func (f *file) applyDefaults() {
 }
 
 // config converts a validated file. The timeout is known to parse.
-func (f file) config(path string) Config {
+func (f file) config(path, dir string) Config {
 	timeout, _ := time.ParseDuration(*f.Limits.Timeout)
 	c := Config{
 		Model: Model{Name: f.Model.Name, Effort: f.Model.Effort},
@@ -201,7 +262,6 @@ func (f file) config(path string) Config {
 		Sites: make(map[string]Site, len(f.Sites)),
 		path:  path,
 	}
-	dir := filepath.Dir(path)
 	for name, s := range f.Sites {
 		site := Site{
 			Name:      name,

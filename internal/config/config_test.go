@@ -25,7 +25,9 @@ sites:
 // writeConfig writes a config file in a fresh directory and returns its path.
 func writeConfig(t *testing.T, content string) string {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "config.yaml")
+	dir, err := filepath.EvalSymlinks(t.TempDir()) // macOS temp dirs are symlinks
+	require.NoError(t, err)
+	path := filepath.Join(dir, "config.yaml")
 	require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
 	return path
 }
@@ -90,6 +92,18 @@ limits:
 	assert.Equal(t, Limits{MaxIterations: 5, MaxTokens: 50_000, Timeout: 90 * time.Second}, cfg.Limits)
 }
 
+func TestLoad_byteOrderMark(t *testing.T) {
+	_, err := loadString(t, "\xEF\xBB\xBF"+minimalSite)
+	require.NoError(t, err)
+}
+
+func TestLoad_validPorts(t *testing.T) {
+	for _, u := range []string{"http://localhost:1", "http://localhost:8080", "https://example.com:65535"} {
+		_, err := loadString(t, site("    url: "+u+"\n    transport: docker\n    docker:\n      container: c\n    path: /srv\n"))
+		require.NoError(t, err, u)
+	}
+}
+
 func TestLoad_emptyFile(t *testing.T) {
 	cfg, err := loadString(t, "")
 	require.NoError(t, err)
@@ -134,6 +148,14 @@ func TestLoad_invalid(t *testing.T) {
 		content string
 		want    string
 	}{
+		{"site name leading dash", "sites:\n  -x:\n    url: http://localhost\n", "start with a letter or digit"},
+		{"site name leading dot", "sites:\n  .x:\n    url: http://localhost\n", "start with a letter or digit"},
+		{"url port zero", site("    url: http://localhost:0\n"), "between 1 and 65535"},
+		{"url port too high", site("    url: http://localhost:65536\n"), "between 1 and 65535"},
+		{"ssh host semicolon", site("    url: https://example.com\n    transport: ssh\n    ssh:\n      host: 'h;x'\n    path: /var/www\n"), "~/.ssh/config"},
+		{"ssh host option after user", site("    url: https://example.com\n    transport: ssh\n    ssh:\n      host: u@-h\n    path: /var/www\n"), "~/.ssh/config"},
+		{"ssh host url", site("    url: https://example.com\n    transport: ssh\n    ssh:\n      host: ssh://h\n    path: /var/www\n"), "~/.ssh/config"},
+		{"second document", minimalSite + "---\nmodel:\n  name: other\n", "one YAML document"},
 		{"site name", "sites:\n  'bad name':\n    url: http://localhost\n", `site "bad name"`},
 		{"url missing", site("    transport: docker\n"), "url"},
 		{"url scheme", site("    url: ftp://example.com\n"), "http or https"},
@@ -150,7 +172,7 @@ func TestLoad_invalid(t *testing.T) {
 		{"path windows drive", site("    url: https://example.com\n    transport: ssh\n    ssh:\n      host: h\n    path: 'C:/www'\n"), "absolute"},
 		{"wp_path relative", site("    url: https://example.com\n" + ssh + "    wp_path: wp\n"), "wp_path"},
 		{"error_log relative", site("    url: https://example.com\n" + ssh + "    error_log: logs/php.log\n"), "error_log"},
-		{"ssh host dash", site("    url: https://example.com\n    transport: ssh\n    ssh:\n      host: -oProxyCommand=x\n    path: /var/www\n"), "must not start with"},
+		{"ssh host dash", site("    url: https://example.com\n    transport: ssh\n    ssh:\n      host: -oProxyCommand=x\n    path: /var/www\n"), "~/.ssh/config"},
 		{"ssh host space", site("    url: https://example.com\n    transport: ssh\n    ssh:\n      host: 'a b'\n    path: /var/www\n"), "ssh.host"},
 		{"ssh host missing", site("    url: https://example.com\n    transport: ssh\n    path: /var/www\n"), "ssh.host"},
 		{"docker container dash", site("    url: https://example.com\n    transport: docker\n    docker:\n      container: -v\n    path: /var/www\n"), "docker.container"},
