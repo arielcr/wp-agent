@@ -36,6 +36,9 @@ type MissingFact struct {
 
 // Facts is everything gathered about a site. A nil pointer means that kind
 // has not been gathered. Facts is never serialized.
+//
+// Gathered facts are immutable: nobody changes a fact after a tool returns it.
+// Merge relies on this and shares fact pointers instead of copying them.
 type Facts struct {
 	Site         *SiteFacts
 	CoreUpdates  *CoreUpdateFacts
@@ -91,8 +94,10 @@ func (f Facts) Has(k FactKind) bool {
 // Merge adds the facts in other to f. It is write-once per kind: a kind that
 // is already gathered is never replaced. A Missing entry is dropped once its
 // kind is gathered, and only the first Missing entry per kind is kept.
-// Notices are appended without duplicates. Merge copies the slices it takes
-// from other.
+// Notices are appended without duplicates.
+//
+// The fact pointers are shared with other, not copied, because gathered facts
+// are immutable. The Missing and Notices entries are copied.
 func (f *Facts) Merge(other Facts) {
 	fillOnce(&f.Site, other.Site)
 	fillOnce(&f.CoreUpdates, other.CoreUpdates)
@@ -122,11 +127,10 @@ func (f *Facts) Merge(other Facts) {
 	}
 }
 
-// fillOnce sets *dst to a copy of src when *dst is empty and src is not.
+// fillOnce sets *dst to src when *dst is empty and src is not.
 func fillOnce[T any](dst **T, src *T) {
 	if *dst == nil && src != nil {
-		v := *src
-		*dst = &v
+		*dst = src
 	}
 }
 

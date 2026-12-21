@@ -35,7 +35,7 @@ func TestFactsMergeMissingRules(t *testing.T) {
 	assert.Equal(t, []domain.MissingFact{{Kind: domain.FactTables, Reason: "first"}}, f.Missing)
 }
 
-func TestFactsMergeDoesNotAliasOther(t *testing.T) {
+func TestFactsMergeCopiesMissingAndNotices(t *testing.T) {
 	other := domain.Facts{
 		Missing: []domain.MissingFact{{Kind: domain.FactTables, Reason: "x"}},
 		Notices: []string{"n"},
