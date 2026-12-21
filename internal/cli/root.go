@@ -42,8 +42,10 @@ func newVersionCmd() *cobra.Command {
 	}
 }
 
-// version reports the module version stamped by `go install`, or "dev" for
-// local builds.
+// version reports the version recorded in the build information: the module
+// version of a `go install` build, or a pseudo-version taken from version
+// control for a local build (Go 1.24 and later). It is "dev" only when no
+// build information exists or it carries no version.
 func version() string {
 	info, ok := debug.ReadBuildInfo()
 	if !ok || info.Main.Version == "" || info.Main.Version == "(devel)" {
