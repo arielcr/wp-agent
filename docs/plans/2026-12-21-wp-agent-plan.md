@@ -123,7 +123,7 @@ type OptionFacts struct{ Autoloaded []Option; AutoloadedBytes int64; Transients 
 type CronFacts struct{ Events []CronEvent }                // CronEvent{Hook string; NextRun time.Time; Recurrence string}
 type ErrorLogFacts struct{ Path string; Bytes int64; Public bool; Groups []LogGroup }
 type LogGroup struct{ Level, Message string; Count int; FirstSeen, LastSeen time.Time }
-type HomeResponseFacts struct{ URL string; Status int; RedirectHost, Error string }
+type HomeResponseFacts struct{ URL string; Status int; RefusedRedirect, RefusedReason, Error string } // a redirect that leaves the site isn't followed
 type HomePageFacts struct{ TTFB time.Duration; Header http.Header }
 
 type Skipped struct{ RuleID string; Missing []MissingFact }
@@ -293,7 +293,7 @@ func FatalError(output string) (string, bool)
 type Command struct{ Argv []string; Timeout time.Duration; MaxOutput int64 }
 type Output struct{ Stdout, Stderr string; ExitCode int }
 type Runner interface{ Run(ctx context.Context, c Command) (Output, error) }
-type Response struct{ URL string; Status int; RedirectHost string; TTFB, Total time.Duration; Header http.Header }
+type Response struct{ URL string; Status int; RefusedRedirect, RefusedReason string; TTFB, Total time.Duration; Header http.Header }
 type Prober interface{ Get(ctx context.Context, path string) (Response, error) }
 type Env struct{ Runner Runner; Prober Prober; WP wpcli.Builder; SiteURL *url.URL; ErrorLog string; StrictReadOnly bool }
 func New(env Env) *Set
@@ -388,10 +388,10 @@ func TestQuoteRoundTrip(t *testing.T) {
 | `https://example.com/blog` | `/about/` | `https://example.com/blog/about/` |
 | any | `//evil.example/x`, `about`, `https://evil.example/`, `/\evil.example`, `/a?b=1`, `/a#b`, `/../x`, `/%2e%2e/x`, `/wp-cron.php` | `invalid_params` |
 
-  Also: same-host redirects are followed (at most 5); a redirect to another host stops with `RedirectHost` set and that host gets no request; credentials are sent only to the base host; the timeout is 10 s; the body is read up to 1 MB and dropped.
+  Also: same-host redirects are followed (at most 5); a redirect that leaves the site (another host or port, https to http, outside the base path, credentials in the URL, `wp-cron.php`) stops with `RefusedRedirect` and `RefusedReason` set and gets no request; credentials are sent only to the base host; the timeout is 10 s; the body is read up to 1 MB and dropped.
 - [ ] **Step 2: Failing tool tests:**
   - `/` makes three requests. TTFB is the median and headers come from the third.
-  - Facts: 200 fills `HomeResponse` and `HomePage`. 404, 500, an off-host redirect or a network error fills only `HomeResponse`, with `HomePage` missing as *not applicable*.
+  - Facts: 200 fills `HomeResponse` and `HomePage`. 404, 500, a refused redirect or a network error fills only `HomeResponse`, with `HomePage` missing as *not applicable*.
   - Another path returns content but no facts.
 - [ ] **Step 3:** Run both, fail. Implement. Pass.
 - [ ] **Step 4:** Commit `feat(tools): add http_check`.

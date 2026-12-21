@@ -266,7 +266,7 @@ A narrowing parameter changes only what the model reads, never the facts. Otherw
 ### 5.3 `http_check`
 
 - The scheme and host always come from the site config. The model supplies only a path, which must start with a single `/`. The final URL is parsed again and rejected if its host changed. Query strings and `/wp-cron.php` are rejected, because on WordPress a plain GET can add to a cart or run scheduled jobs.
-- Redirects are followed only within the same host. A redirect elsewhere is reported, not followed.
+- Redirects are followed only within the site. One that goes to another host or port, from https to http, outside the site's path or to `/wp-cron.php` is reported with the reason, not followed.
 - Records status, total time, TTFB, and cache and security headers. The home page is requested three times in a row: the last response shows whether a cache is working, and TTFB is the median.
 - Timing is measured from the user's machine, and the report says so.
 
@@ -280,7 +280,7 @@ A narrowing parameter changes only what the model reads, never the facts. Otherw
 
 | ID | Needs | Fires when | Severity |
 |---|---|---|---|
-| `home-page-error` | home response | Unreachable or 5xx (4xx or a redirect to another host: warning) | critical |
+| `home-page-error` | home response | Unreachable or 5xx (4xx or a redirect that leaves the site: warning) | critical |
 | `code-load-failure` | code load | PHP fatal error when plugins and theme are loaded | critical |
 | `recent-fatal-errors` | error log | Fatal error last seen within 7 days (older: info) | critical |
 | `php-end-of-life` | site | PHP version no longer gets security fixes (within 90 days: info) | warning |
