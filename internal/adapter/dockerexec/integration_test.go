@@ -1,0 +1,81 @@
+//go:build integration
+
+package dockerexec_test
+
+import (
+	"encoding/json"
+	"os/exec"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/arielcr/wp-agent/internal/adapter/dockerexec"
+	"github.com/arielcr/wp-agent/internal/domain"
+	"github.com/arielcr/wp-agent/internal/tools"
+)
+
+const demoContainer = "wp-agent-demo-cli"
+
+// openDemo returns a Runner for the demo container, or skips the test when the
+// demo isn't running.
+func openDemo(t *testing.T) *dockerexec.Runner {
+	t.Helper()
+	r := dockerexec.New(demoContainer)
+	if err := r.Open(t.Context()); err != nil {
+		t.Skipf("the demo container is not running (%v): run `make demo-up`", err)
+	}
+	t.Cleanup(func() { _ = r.Close() })
+	return r
+}
+
+func TestIntegrationPluginList(t *testing.T) {
+	r := openDemo(t)
+
+	out, err := r.Run(t.Context(), tools.Command{Argv: []string{"wp", "plugin", "list", "--format=json"}})
+
+	require.NoError(t, err)
+	require.Zero(t, out.ExitCode, out.Stderr)
+	var plugins []struct{ Name string }
+	require.NoError(t, json.Unmarshal([]byte(out.Stdout), &plugins))
+	assert.NotEmpty(t, plugins)
+}
+
+func TestIntegrationArgumentArrivesUnchanged(t *testing.T) {
+	r := openDemo(t)
+	arg := `two  spaces "double" 'single' $(id) ; | * ` + "`id`"
+
+	out, err := r.Run(t.Context(), tools.Command{Argv: []string{"printf", "%s", arg}})
+
+	require.NoError(t, err)
+	assert.Equal(t, arg, out.Stdout)
+}
+
+func TestIntegrationTimeoutStopsTheCommand(t *testing.T) {
+	r := openDemo(t)
+
+	start := time.Now()
+	out, err := r.Run(t.Context(), tools.Command{Argv: []string{"sleep", "37"}, Timeout: time.Second})
+
+	require.NoError(t, err)
+	assert.Contains(t, []int{124, 143}, out.ExitCode)
+	assert.Less(t, time.Since(start), 5*time.Second)
+
+	ps, err := exec.CommandContext(t.Context(), "docker", "exec", demoContainer, "ps").Output() //nolint:gosec // Fixed program and container.
+	require.NoError(t, err)
+	assert.NotContains(t, string(ps), "sleep 37", "the command is still running in the container")
+}
+
+func TestIntegrationUnknownContainer(t *testing.T) {
+	r := dockerexec.New("wp-agent-no-such-container")
+
+	err := r.Open(t.Context())
+
+	require.Error(t, err)
+	if strings.Contains(err.Error(), "PATH") {
+		t.Skip("docker is not installed")
+	}
+	assert.Equal(t, domain.KindConnectionLost, domain.KindOf(err))
+}
