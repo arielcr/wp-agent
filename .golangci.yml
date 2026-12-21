@@ -1,0 +1,17 @@
+version: "2"
+
+linters:
+  default: none
+  enable:
+    - errcheck
+    - errorlint
+    - gosec
+    - govet
+    - misspell
+    - revive
+    - staticcheck
+    - unparam
+
+formatters:
+  enable:
+    - gofumpt
