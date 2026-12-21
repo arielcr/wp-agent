@@ -307,7 +307,7 @@ func (l *Loop) execute(ctx context.Context, name string, params json.RawMessage)
 			return Result{}, err
 		}
 	}
-	return tool.Execute(ctx, params)
+	return Execute(ctx, l.log, tool, params)
 }
 
 // errorContent renders err as the compact JSON the model receives.
