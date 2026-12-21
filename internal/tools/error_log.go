@@ -113,12 +113,17 @@ func (t *readErrorLog) Execute(ctx context.Context, raw json.RawMessage) (agent.
 		return noErrorLog(cands, note), nil
 	}
 
-	public, notices, err := t.checkPublic(ctx, found.path)
+	public, publicNotices, err := t.checkPublic(ctx, found.path)
 	if err != nil {
 		return agent.Result{}, err
 	}
-	entries := parseEntries(found.text, found.size > int64(found.read))
+	parsed := parseLog(found.text, found.cut)
+	entries := parsed.entries
 	groups := groupEntries(entries)
+	notices := slices.Concat(found.notices(), parsed.notices(found.path), publicNotices)
+	if found.size > 0 && len(entries) == 0 {
+		notices = append(notices, fmt.Sprintf("The error log %s has content, but no entries could be read from it.", found.path))
+	}
 	facts := domain.ErrorLogFacts{Path: found.path, Bytes: found.size, Public: public.public, Groups: groups}
 
 	view := logView{found: found, entries: len(entries), groups: groups, limit: limit, public: public, note: note}
@@ -128,7 +133,7 @@ func (t *readErrorLog) Execute(ctx context.Context, raw json.RawMessage) (agent.
 	}
 	return agent.Result{
 		Content: view.content(),
-		Summary: logSummary(len(entries), groups),
+		Summary: logSummary(found.size, len(entries), groups),
 		Facts:   domain.Facts{ErrorLog: &facts, Notices: notices},
 	}, nil
 }
@@ -200,11 +205,39 @@ type foundLog struct {
 	text string
 	// read is how many bytes of the log text holds.
 	read int
+	// cut is true when the text is only the end of the log: the file is larger
+	// than what was read, or it grew after its size was taken and the text
+	// fills the window.
+	cut bool
 	// unreadable lists the logs that exist but could not be read.
 	unreadable []unreadableLog
 }
 
 type unreadableLog struct{ path, reason string }
+
+// notices says, for each log that exists but could not be read, that its
+// errors are not in the report. They go to the report because the audit
+// worked from another log.
+func (f foundLog) notices() []string {
+	var out []string
+	for _, u := range f.unreadable {
+		out = append(out, fmt.Sprintf("The error log %s exists but could not be read (%s), so its errors are not in this report.", u.path, u.reason))
+	}
+	return out
+}
+
+// notices says which time zones of the log were not recognized.
+func (p parsedLog) notices(logPath string) []string {
+	if len(p.unknownZones) == 0 {
+		return nil
+	}
+	quoted := make([]string, len(p.unknownZones))
+	for i, z := range p.unknownZones {
+		quoted[i] = strconv.Quote(z)
+	}
+	return []string{fmt.Sprintf("The error log %s has times in the time zone %s, which is not recognized: they are read as UTC.",
+		logPath, strings.Join(quoted, ", "))}
+}
 
 var errLogMissing = errors.New("the file does not exist")
 
@@ -225,6 +258,7 @@ func (t *readErrorLog) find(ctx context.Context, cands []string) (foundLog, erro
 			var text string
 			if text, err = t.tail(ctx, p); err == nil {
 				found.path, found.size, found.read = p, size, len(text)
+				found.cut = size > int64(len(text)) || len(text) >= logReadBytes
 				found.text = strings.ToValidUTF8(text, "\uFFFD")
 				return found, nil
 			}
@@ -300,6 +334,8 @@ type publicness struct {
 	// checked is false when the log is outside the WordPress directory, so no
 	// request was sent, or the request failed.
 	checked bool
+	// urlPath is the path that was requested.
+	urlPath string
 }
 
 // checkPublic asks the site for a log under the WordPress directory. It is
@@ -330,7 +366,7 @@ func (t *readErrorLog) checkPublic(ctx context.Context, logPath string) (publicn
 	final, err := url.Parse(res.URL)
 	atWant := err == nil && strings.HasSuffix(final.EscapedPath(), want)
 	public := res.Status == 200 && res.RefusedRedirect == "" && atWant && !isHTML(res.Header.Get("Content-Type"))
-	return publicness{public: public, checked: true}, nil, nil
+	return publicness{public: public, checked: true, urlPath: want}, nil, nil
 }
 
 // isHTML reports whether a Content-Type header names an HTML page.
@@ -374,7 +410,7 @@ func (v logView) content() string {
 	var b strings.Builder
 	f := v.found
 	fmt.Fprintf(&b, "Log: %s\n", f.path)
-	if int64(f.read) < f.size {
+	if f.cut {
 		fmt.Fprintf(&b, "Size: %s (read the last %s; older entries are not covered)\n", formatBytes(f.size), formatBytes(int64(f.read)))
 	} else {
 		fmt.Fprintf(&b, "Size: %s (read all of it)\n", formatBytes(f.size))
@@ -383,7 +419,7 @@ func (v logView) content() string {
 	case v.public.public:
 		b.WriteString("Publicly readable over HTTP: yes\n")
 	case v.public.checked:
-		b.WriteString("Publicly readable over HTTP: no\n")
+		fmt.Fprintf(&b, "Publicly readable over HTTP: no (not at %s)\n", v.public.urlPath)
 	default:
 		b.WriteString("Publicly readable over HTTP: no (not requested or could not be checked)\n")
 	}
@@ -395,6 +431,10 @@ func (v logView) content() string {
 	}
 	if f.size == 0 {
 		b.WriteString("The log is empty.\n")
+		return b.String()
+	}
+	if v.entries == 0 {
+		b.WriteString("No entries could be read from the log.\n")
 		return b.String()
 	}
 	fmt.Fprintf(&b, "%s in %s. Times are UTC.\n", count(v.entries, "entry"), count(len(v.groups), "group"))
@@ -446,9 +486,12 @@ func groupLine(g domain.LogGroup) string {
 
 // logSummary is the one-line summary, such as
 // "31 entries in 3 groups, last fatal 2026-12-19".
-func logSummary(entries int, groups []domain.LogGroup) string {
-	if entries == 0 {
+func logSummary(size int64, entries int, groups []domain.LogGroup) string {
+	switch {
+	case size == 0:
 		return "empty log"
+	case entries == 0:
+		return "no entries could be read"
 	}
 	var fatal bool
 	var last time.Time

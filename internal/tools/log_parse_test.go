@@ -10,11 +10,14 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// entriesOf parses a log and returns its entries.
+func entriesOf(log string, cut bool) []logEntry { return parseLog(log, cut).entries }
+
 func TestGroupEntriesKeepsStackTraceTogether(t *testing.T) {
 	log := "[19-Dec-2026 10:00:00 UTC] PHP Fatal error:  Uncaught Error: Call to undefined function acme() in /srv/a.php:12\n" +
 		"Stack trace:\n#0 /srv/b.php(3): run()\n#1 {main}\n  thrown in /srv/a.php on line 12\n" +
 		"[20-Dec-2026 10:00:00 UTC] PHP Fatal error:  Uncaught Error: Call to undefined function acme() in /srv/a.php:12\n"
-	entries := parseEntries(log, false)
+	entries := entriesOf(log, false)
 	require.Len(t, entries, 2)
 	assert.Contains(t, entries[0].text, "#1 {main}")
 	assert.NotContains(t, entries[1].text, "Stack trace")
@@ -29,7 +32,7 @@ func TestGroupEntriesKeepsStackTraceTogether(t *testing.T) {
 }
 
 func TestParseEntriesWithoutTimestamps(t *testing.T) {
-	entries := parseEntries("first line\n\n  second line  \nthird\n", false)
+	entries := entriesOf("first line\n\n  second line  \nthird\n", false)
 	require.Len(t, entries, 3, "every non-empty line is an entry")
 	for _, e := range entries {
 		assert.True(t, e.time.IsZero())
@@ -42,17 +45,17 @@ func TestParseEntriesWindowCut(t *testing.T) {
 		"[19-Dec-2026 10:00:00 UTC] PHP Warning:  a\n" +
 		"[19-Dec-2026 10:00:01 UTC] PHP Warning:  b\n"
 
-	cut := parseEntries(log, true)
+	cut := entriesOf(log, true)
 	require.Len(t, cut, 2, "everything before the first timestamp is dropped")
 	assert.Equal(t, "PHP Warning:  a", cut[0].first)
 
-	whole := parseEntries(log, false)
+	whole := entriesOf(log, false)
 	assert.Len(t, whole, 4, "an uncut log keeps lines before the first timestamp as entries of their own")
 }
 
 func TestParseEntriesCRLFAndTrailingBlankLines(t *testing.T) {
 	log := "[19-Dec-2026 10:00:00 UTC] PHP Warning:  a\r\nmore\r\n\r\n\r\n[19-Dec-2026 10:00:01 UTC] PHP Warning:  b\r\n"
-	entries := parseEntries(log, false)
+	entries := entriesOf(log, false)
 	require.Len(t, entries, 2)
 	assert.Equal(t, "[19-Dec-2026 10:00:00 UTC] PHP Warning:  a\nmore", entries[0].text)
 }
@@ -73,7 +76,7 @@ func TestParseEntriesZones(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.zone, func(t *testing.T) {
-			entries := parseEntries("[19-Dec-2026 10:00:00 "+tt.zone+"] PHP Warning:  x\n", false)
+			entries := entriesOf("[19-Dec-2026 10:00:00 "+tt.zone+"] PHP Warning:  x\n", false)
 			require.Len(t, entries, 1)
 			assert.True(t, tt.want.Equal(entries[0].time), "got %s, want %s", entries[0].time, tt.want)
 			assert.Equal(t, time.UTC, entries[0].time.Location(), "times are in UTC")
@@ -83,7 +86,7 @@ func TestParseEntriesZones(t *testing.T) {
 
 func TestParseEntriesBadDateIsNotATimestamp(t *testing.T) {
 	log := "[19-Dec-2026 10:00:00 UTC] PHP Warning:  a\n[99-Foo-2026 10:00:00 UTC] part of the entry\n"
-	entries := parseEntries(log, false)
+	entries := entriesOf(log, false)
 	require.Len(t, entries, 1)
 	assert.Contains(t, entries[0].text, "part of the entry")
 }
@@ -102,6 +105,16 @@ func TestLevels(t *testing.T) {
 		{"PHP Notice:  Undefined variable $x", "notice"},
 		{"PHP Deprecated:  strpos(): Passing null", "deprecated"},
 		{"WordPress database error Table 'wp_x' doesn't exist for query SELECT 1", "database"},
+		{"PHP Fatal error:  Uncaught Exception: user raised", "fatal"},
+		{"PHP Recoverable fatal error:  Object of class X could not be converted to string", "fatal"},
+		{"PHP Core error:  x", "fatal"},
+		{"PHP Core warning:  x", "warning"},
+		{"PHP Compile error:  x", "fatal"},
+		{"PHP Compile warning:  x", "warning"},
+		{"PHP User warning:  x", "warning"},
+		{"PHP User notice:  x", "notice"},
+		{"PHP Strict Standards:  Declaration of A::b() should be compatible", "deprecated"},
+		{"PHP User Deprecated:  x", "deprecated"},
 		{"PHP Stack trace:", "other"},
 		{"something else entirely", "other"},
 		// The word is not at the start: the message is about something else.
@@ -110,7 +123,7 @@ func TestLevels(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.line, func(t *testing.T) {
-			entries := parseEntries("[19-Dec-2026 10:00:00 UTC] "+tt.line+"\n", false)
+			entries := entriesOf("[19-Dec-2026 10:00:00 UTC] "+tt.line+"\n", false)
 			require.Len(t, entries, 1)
 			assert.Equal(t, tt.want, entries[0].level)
 		})
@@ -137,7 +150,7 @@ func TestGroupingNormalization(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			log := "[19-Dec-2026 10:00:00 UTC] " + tt.a + "\n[19-Dec-2026 10:00:01 UTC] " + tt.b + "\n"
-			groups := groupEntries(parseEntries(log, false))
+			groups := groupEntries(entriesOf(log, false))
 			if tt.wantSingle {
 				require.Len(t, groups, 1)
 				assert.Equal(t, 2, groups[0].Count)
@@ -152,7 +165,7 @@ func TestGroupMessageIsTheLatestEntrys(t *testing.T) {
 	log := "[19-Dec-2026 10:00:00 UTC] PHP Warning:  value 1 in /a.php on line 1\n" +
 		"[21-Dec-2026 10:00:00 UTC] PHP Warning:  value 2 in /a.php on line 2\n" +
 		"[20-Dec-2026 10:00:00 UTC] PHP Warning:  value 3 in /a.php on line 3\n"
-	groups := groupEntries(parseEntries(log, false))
+	groups := groupEntries(entriesOf(log, false))
 	require.Len(t, groups, 1)
 	assert.Equal(t, "PHP Warning:  value 2 in /a.php on line 2", groups[0].Message)
 	assert.Equal(t, time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC), groups[0].LastSeen)
@@ -175,7 +188,7 @@ func TestGroupOrder(t *testing.T) {
 		"[20-Dec-2026 10:00:05 UTC] PHP Warning:  b-same-time",
 	}, "\n") + "\n"
 	var got []string
-	for _, g := range groupEntries(parseEntries(log, false)) {
+	for _, g := range groupEntries(entriesOf(log, false)) {
 		got = append(got, g.Message)
 	}
 	assert.Equal(t, []string{
@@ -195,14 +208,14 @@ func TestGroupOrderIsStable(t *testing.T) {
 	for i := range 30 {
 		b.WriteString("[19-Dec-2026 10:00:00 UTC] PHP Warning:  distinct word " + string(rune('a'+i%26)) + string(rune('a'+i/26)) + "\n")
 	}
-	first := groupEntries(parseEntries(b.String(), false))
+	first := groupEntries(entriesOf(b.String(), false))
 	for range 10 {
-		assert.Equal(t, first, groupEntries(parseEntries(b.String(), false)))
+		assert.Equal(t, first, groupEntries(entriesOf(b.String(), false)))
 	}
 }
 
 func TestGroupWithoutTimes(t *testing.T) {
-	groups := groupEntries(parseEntries("something broke 1\nsomething broke 2\n", false))
+	groups := groupEntries(entriesOf("something broke 1\nsomething broke 2\n", false))
 	require.Len(t, groups, 1)
 	assert.Equal(t, 2, groups[0].Count)
 	assert.True(t, groups[0].FirstSeen.IsZero())
@@ -211,8 +224,113 @@ func TestGroupWithoutTimes(t *testing.T) {
 
 func TestGroupMessageIsCapped(t *testing.T) {
 	log := "[19-Dec-2026 10:00:00 UTC] PHP Warning:  " + strings.Repeat("é", 5000) + "\n"
-	groups := groupEntries(parseEntries(log, false))
+	groups := groupEntries(entriesOf(log, false))
 	require.Len(t, groups, 1)
 	assert.LessOrEqual(t, len([]rune(groups[0].Message)), maxGroupMessage+len("..."))
 	assert.True(t, strings.HasSuffix(groups[0].Message, "..."))
+}
+
+func TestGroupingQuotesAndApostrophes(t *testing.T) {
+	tests := []struct {
+		name       string
+		a, b       string
+		wantSingle bool
+	}{
+		{"contractions with different plugins", "PHP Fatal error:  Can't load plugin alpha-1 because it's broken", "PHP Fatal error:  Can't load plugin beta-2 because it's broken", false},
+		{"contractions, same plugin", "PHP Fatal error:  Can't load plugin alpha-1 because it's broken", "PHP Fatal error:  Can't load plugin alpha-2 because it's broken", true},
+		{"single quoted ID", "PHP Warning:  no row 'acme_123' found", "PHP Warning:  no row 'acme_9' found", true},
+		{"double quoted ID", `PHP Warning:  bad session "session-42" here`, `PHP Warning:  bad session "session-7" here`, true},
+		{"quote at the end", `PHP Warning:  Undefined array key "item_1"`, `PHP Warning:  Undefined array key "item_2"`, true},
+		{"quoted words stay apart", "PHP Warning:  no row 'alpha' found", "PHP Warning:  no row 'beta' found", false},
+		{"an apostrophe then a quote", `PHP Warning:  it's "a_1" or "b_2" here`, `PHP Warning:  it's "a_9" or "b_8" here`, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			log := "[19-Dec-2026 10:00:00 UTC] " + tt.a + "\n[19-Dec-2026 10:00:01 UTC] " + tt.b + "\n"
+			groups := groupEntries(entriesOf(log, false))
+			if tt.wantSingle {
+				assert.Len(t, groups, 1)
+			} else {
+				assert.Len(t, groups, 2)
+			}
+		})
+	}
+}
+
+func TestParseEntriesCutLogWithoutAnyTimestamp(t *testing.T) {
+	entries := entriesOf("rt of a line\nsecond line\nthird line\n", true)
+	require.Len(t, entries, 2, "only the first, partial line is dropped")
+	assert.Equal(t, "second line", entries[0].first)
+}
+
+func TestParseEntriesWebServerFormats(t *testing.T) {
+	tests := []struct {
+		name      string
+		log       string
+		wantLevel string
+		wantFirst string
+		wantTime  time.Time
+	}{
+		{
+			name:      "apache",
+			log:       "[Sun Dec 20 10:00:00.123 2026] [php:error] [pid 7] PHP Fatal error:  x in /a.php:1\n",
+			wantLevel: "fatal", wantFirst: "PHP Fatal error:  x in /a.php:1",
+		},
+		{
+			name:      "apache with a client",
+			log:       "[Sun Dec 20 10:00:00.123 2026] [php:warn] [pid 7] [client 10.0.0.1:5] PHP Warning:  y on line 3\n",
+			wantLevel: "warning", wantFirst: "PHP Warning:  y on line 3",
+		},
+		{
+			name:      "PHP message inside another line",
+			log:       "[Sun Dec 20 10:00:00.123 2026] [proxy_fcgi:error] [pid 7] AH01071: Got error 'PHP message: PHP Notice:  z on line 4'\n",
+			wantLevel: "notice", wantFirst: "PHP Notice:  z on line 4'",
+		},
+		{
+			name:      "nginx",
+			log:       "2026/12/20 10:00:00 [error] 1#1: *2 FastCGI sent in stderr: \"PHP message: PHP Fatal error:  q in /a.php:1\" while reading\n",
+			wantLevel: "fatal", wantFirst: "PHP Fatal error:  q in /a.php:1\" while reading",
+		},
+		{
+			name:      "php-fpm without a zone",
+			log:       "[19-Dec-2026 10:05:00] WARNING: [pool www] child 12 said into stderr: \"NOTICE: PHP message: PHP Fatal error:  x in /a.php:1\"\n",
+			wantLevel: "fatal", wantFirst: "PHP Fatal error:  x in /a.php:1\"",
+			wantTime: time.Date(2026, 12, 19, 10, 5, 0, 0, time.UTC),
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			entries := entriesOf(tt.log, false)
+			require.Len(t, entries, 1)
+			assert.Equal(t, tt.wantLevel, entries[0].level)
+			assert.Equal(t, tt.wantFirst, entries[0].first)
+			assert.True(t, tt.wantTime.Equal(entries[0].time), "time %s", entries[0].time)
+		})
+	}
+
+	t.Run("lines after a web server entry belong to it", func(t *testing.T) {
+		log := "[Sun Dec 20 10:00:00.123 2026] [php:error] [pid 7] PHP Fatal error:  x\n#0 /a.php(1): run()\n#1 {main}\n" +
+			"[Sun Dec 20 10:00:01.123 2026] [php:error] [pid 7] PHP Fatal error:  x\n"
+		entries := entriesOf(log, false)
+		require.Len(t, entries, 2)
+		assert.Contains(t, entries[0].text, "#1 {main}")
+	})
+	t.Run("brackets without PHP stay plain lines", func(t *testing.T) {
+		entries := entriesOf("[core:notice] [pid 1] AH00094: Command line\n", false)
+		require.Len(t, entries, 1)
+		assert.Equal(t, "other", entries[0].level)
+		assert.Equal(t, "[core:notice] [pid 1] AH00094: Command line", entries[0].first)
+	})
+}
+
+func TestParseEntriesXdebugTraceBelongsToTheEntryBefore(t *testing.T) {
+	log := "[19-Dec-2026 10:00:00 UTC] PHP Fatal error:  boom in /a.php on line 1\n" +
+		"[19-Dec-2026 10:00:00 UTC] PHP Stack trace:\n" +
+		"[19-Dec-2026 10:00:00 UTC] PHP   1. {main}() /a.php:0\n" +
+		"[19-Dec-2026 10:00:00 UTC] PHP  12. foo() /b.php:3\n" +
+		"[19-Dec-2026 10:00:01 UTC] PHP Warning:  next\n"
+	entries := entriesOf(log, false)
+	require.Len(t, entries, 2)
+	assert.Contains(t, entries[0].text, "PHP  12. foo()")
+	assert.Equal(t, "warning", entries[1].level)
 }

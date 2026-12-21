@@ -297,6 +297,11 @@ func TestErrorLogUnreadableIsMentionedWhenAnotherLogIsRead(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, res.Content, pathDebug)
 	assert.Contains(t, res.Content, "Permission denied")
+	notices := noticesWith(res, "exists but could not be read")
+	require.Len(t, notices, 1, "the report shows it too")
+	assert.Contains(t, notices[0], "The error log "+pathDebug+" exists but could not be read (")
+	assert.Contains(t, notices[0], "Permission denied")
+	assert.Contains(t, notices[0], "so its errors are not in this report")
 }
 
 func TestErrorLogCommandsNeverCarryTheFilter(t *testing.T) {
@@ -632,4 +637,82 @@ func TestErrorLogUnexpectedRunnerErrorIsAnUnreadableLog(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), pathDebug)
 	assert.Contains(t, err.Error(), "boom")
+}
+
+func TestErrorLogCutWithoutTimestampsStillReadsLines(t *testing.T) {
+	tail := "rt of a line\nsecond problem\nthird problem\n"
+	r := newLogRunner(t, constantsOut(`WP_DEBUG_LOG=false`))
+	r.Answer(wcArgv(pathDebug), Output{Stdout: "3000000 x\n"}).Answer(tailArgv(pathDebug), Output{Stdout: tail})
+	res, err := runErrorLog(t, errorLogSet(r, nil, ""), "")
+	require.NoError(t, err)
+	assert.Len(t, res.Facts.ErrorLog.Groups, 2)
+	assert.Equal(t, "2 entries in 2 groups, no fatal errors", res.Summary)
+}
+
+func TestErrorLogContentWithoutEntries(t *testing.T) {
+	r := newLogRunner(t, constantsOut(`WP_DEBUG_LOG=false`)).file(pathDebug, "  \n\n")
+	res, err := runErrorLog(t, errorLogSet(r, nil, ""), "")
+	require.NoError(t, err)
+	assert.Equal(t, "no entries could be read", res.Summary)
+	assert.Contains(t, res.Content, "No entries could be read")
+	notices := noticesWith(res, "no entries could be read")
+	require.Len(t, notices, 1)
+	assert.Contains(t, notices[0], pathDebug)
+}
+
+func TestErrorLogFullWindowCountsAsCut(t *testing.T) {
+	// The file grew after wc: the text fills the whole window.
+	head := "partial line of an older entry\n"
+	body := warnLine
+	filler := "[20-Dec-2026 08:00:01 UTC] PHP Notice:  " + strings.Repeat("x", logReadBytes-len(head)-len(body)-len("[20-Dec-2026 08:00:01 UTC] PHP Notice:  ")-1) + "\n"
+	text := head + body + filler
+	require.Equal(t, logReadBytes, len(text))
+	r := newLogRunner(t, constantsOut(`WP_DEBUG_LOG=false`))
+	r.Answer(wcArgv(pathDebug), Output{Stdout: "100 x\n"}).Answer(tailArgv(pathDebug), Output{Stdout: text})
+	res, err := runErrorLog(t, errorLogSet(r, nil, ""), "")
+	require.NoError(t, err)
+	assert.Len(t, res.Facts.ErrorLog.Groups, 2, "the partial first line is not an entry")
+	assert.Contains(t, res.Content, "older entries are not covered")
+}
+
+func TestErrorLogNotPublicNamesThePath(t *testing.T) {
+	r := newLogRunner(t, constantsOut(`WP_DEBUG_LOG=false`)).file(pathDebug, sampleLog)
+	p := newFakeProber(t).Then("/wp-content/debug.log", publicResponse("https://example.com/wp-content/debug.log", 403, "text/html"), nil)
+	res, err := runErrorLog(t, errorLogSet(r, p, ""), "")
+	require.NoError(t, err)
+	assert.Contains(t, res.Content, "Publicly readable over HTTP: no (not at /wp-content/debug.log)")
+}
+
+func TestErrorLogUnknownZoneGivesOneNotice(t *testing.T) {
+	for _, zone := range []string{"Not/AZone", "europe/madrid", "EUROPE/MADRID", "Local"} {
+		t.Run(zone, func(t *testing.T) {
+			log := "[19-Dec-2026 10:00:00 " + zone + "] PHP Warning:  a\n[19-Dec-2026 11:00:00 " + zone + "] PHP Warning:  b\n"
+			r := newLogRunner(t, constantsOut(`WP_DEBUG_LOG=false`)).file(pathDebug, log)
+			res, err := runErrorLog(t, errorLogSet(r, nil, ""), "")
+			require.NoError(t, err)
+			notices := noticesWith(res, "time zone")
+			require.Len(t, notices, 1)
+			assert.Contains(t, notices[0], `"`+zone+`"`)
+			assert.Contains(t, notices[0], "UTC")
+			assert.Equal(t, time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC), res.Facts.ErrorLog.Groups[1].FirstSeen)
+		})
+	}
+	t.Run("known zones give none", func(t *testing.T) {
+		log := "[19-Dec-2026 10:00:00 Europe/Madrid] PHP Warning:  a\n[19-Dec-2026 10:00:00 Etc/GMT+5] PHP Warning:  b\n[19-Dec-2026 10:00:00 EST] PHP Warning:  c\n[19-Dec-2026 10:00:00 America/Port-au-Prince] PHP Warning:  d\n"
+		r := newLogRunner(t, constantsOut(`WP_DEBUG_LOG=false`)).file(pathDebug, log)
+		res, err := runErrorLog(t, errorLogSet(r, nil, ""), "")
+		require.NoError(t, err)
+		assert.Empty(t, noticesWith(res, "time zone"))
+	})
+}
+
+// noticesWith returns the notices of a result that contain text.
+func noticesWith(res agent.Result, text string) []string {
+	var out []string
+	for _, n := range res.Facts.Notices {
+		if strings.Contains(n, text) {
+			out = append(out, n)
+		}
+	}
+	return out
 }
