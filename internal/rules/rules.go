@@ -125,12 +125,3 @@ func ago(d time.Duration) string {
 	}
 	return format.Count(int(d/(24*time.Hour)), "day") + " ago"
 }
-
-// cut shortens s to at most n runes, with an ellipsis.
-func cut(s string, n int) string {
-	r := []rune(s)
-	if len(r) <= n {
-		return s
-	}
-	return string(r[:n-1]) + "…"
-}

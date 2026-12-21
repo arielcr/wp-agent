@@ -18,7 +18,7 @@ func codeLoadFailure(f domain.Facts) []domain.Finding {
 	}
 	return []domain.Finding{finding(ruleCodeLoadFailure, domain.SeverityCritical,
 		"WordPress fails to load with a PHP fatal error",
-		"Loading WordPress with its plugins and theme ended in a fatal error: "+cut(msg, 300),
+		"Loading WordPress with its plugins and theme ended in a fatal error: "+format.Cut(msg, 300),
 		"The file named in the error belongs to a plugin or theme. Deactivate it (rename its folder if the dashboard is out of reach), "+
 			"then update it or replace it.")}
 }
@@ -63,7 +63,7 @@ func recentFatalErrors(now func() time.Time) func(domain.Facts) []domain.Finding
 			if !g.LastSeen.IsZero() {
 				when = g.LastSeen.UTC().Format("2006-01-02 15:04 UTC")
 			}
-			fmt.Fprintf(&b, "\n- %s, %s: %s", when, format.Count(g.Count, "time"), cut(g.Message, 200))
+			fmt.Fprintf(&b, "\n- %s, %s: %s", when, format.Count(g.Count, "time"), format.Cut(g.Message, 200))
 		}
 		if len(fatals) > 3 {
 			fmt.Fprintf(&b, "\n- and %d more", len(fatals)-3)

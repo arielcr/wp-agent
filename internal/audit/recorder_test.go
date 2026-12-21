@@ -1,0 +1,144 @@
+package audit
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/arielcr/wp-agent/internal/agent"
+	"github.com/arielcr/wp-agent/internal/domain"
+)
+
+const secret = "hunter2-very-secret"
+
+func newRecorder() *recorder { return &recorder{log: slog.New(slog.DiscardHandler)} }
+
+func TestRecorderSanitizesTheResult(t *testing.T) {
+	rec := newRecorder()
+	tool := rec.wrap(&fakeTool{name: "site_info", result: agent.Result{
+		Content: "\x1b[31mDB_PASSWORD=" + secret,
+		Summary: "password=" + secret,
+		Done:    true,
+	}})
+
+	res, err := tool.Execute(t.Context(), nil)
+
+	require.NoError(t, err)
+	assert.Equal(t, "DB_PASSWORD=[redacted]", res.Content)
+	assert.Equal(t, "password=[redacted]", res.Summary)
+	assert.True(t, res.Done)
+}
+
+func TestRecorderSanitizesErrorsAndKeepsTheKind(t *testing.T) {
+	tests := []struct {
+		name string
+		err  error
+		kind domain.ErrorKind
+	}{
+		{"tool error", &domain.ToolError{Kind: domain.KindSiteFatal, Message: "password=" + secret}, domain.KindSiteFatal},
+		{"wrapped tool error", fmt.Errorf("read: %w", &domain.ToolError{Kind: domain.KindTimeout, Message: "password=" + secret}), domain.KindTimeout},
+		{"secret in the cause", &domain.ToolError{Kind: domain.KindConnectionLost, Message: "lost", Err: errors.New("password=" + secret)}, domain.KindConnectionLost},
+		{"plain error", errors.New("password=" + secret), domain.KindFailed},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := newRecorder().wrap(&fakeTool{name: "site_info", err: tc.err}).Execute(t.Context(), nil)
+
+			require.Error(t, err)
+			assert.Equal(t, tc.kind, domain.KindOf(err))
+			assert.Contains(t, err.Error(), "password=[redacted]")
+			for e := err; e != nil; e = errors.Unwrap(e) {
+				assert.NotContains(t, e.Error(), secret, "no error in the chain may hold the original text")
+			}
+		})
+	}
+}
+
+func TestRecorderMarksWhatAFailedToolDidNotDeliver(t *testing.T) {
+	rec := newRecorder()
+	// An earlier call delivered one of the tool's three kinds.
+	rec.facts.Merge(domain.Facts{Plugins: &domain.PluginFacts{}})
+
+	_, err := rec.wrap(&fakeTool{name: "list_plugins", err: errors.New("no luck, password=" + secret)}).Execute(t.Context(), nil)
+
+	require.Error(t, err)
+	assert.NotNil(t, rec.facts.Plugins)
+	assert.Equal(t, []domain.MissingFact{
+		{Kind: domain.FactPluginBlocks, Failed: true, Reason: "no luck, password=[redacted]"},
+		{Kind: domain.FactCodeLoad, Failed: true, Reason: "no luck, password=[redacted]"},
+	}, rec.facts.Missing)
+}
+
+func TestRecorderKeepsAToolsOwnReasons(t *testing.T) {
+	rec := newRecorder()
+	own := domain.MissingFact{Kind: domain.FactErrorLog, Reason: "no error log found"}
+
+	_, err := rec.wrap(&fakeTool{name: "read_error_log", result: agent.Result{Facts: domain.Facts{Missing: []domain.MissingFact{own}}}}).
+		Execute(t.Context(), nil)
+
+	require.NoError(t, err)
+	assert.Equal(t, []domain.MissingFact{own}, rec.facts.Missing)
+}
+
+func TestRecorderExplainsAnInterruption(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	tool := &fakeTool{name: "site_info", err: fmt.Errorf("running docker: %w", context.Canceled), hook: func(context.Context) { cancel() }}
+
+	_, err := newRecorder().wrap(tool).Execute(ctx, nil)
+
+	require.EqualError(t, err, "stopped: the audit was interrupted")
+}
+
+func TestRecorderForwardsDescribe(t *testing.T) {
+	type describer interface {
+		Describe(ctx context.Context, params json.RawMessage) (string, error)
+	}
+
+	t.Run("with the method", func(t *testing.T) {
+		tool := newRecorder().wrap(&describingTool{fakeTool: fakeTool{name: "update_plugin"}, text: "\x1b[2Jupdate acme-forms, token=" + secret})
+
+		d, ok := tool.(describer)
+		require.True(t, ok, "the wrapper hides Describe")
+		text, err := d.Describe(t.Context(), nil)
+		require.NoError(t, err)
+		assert.Equal(t, "update acme-forms, token=[redacted]", text)
+	})
+	t.Run("its error", func(t *testing.T) {
+		tool := newRecorder().wrap(&describingTool{
+			fakeTool: fakeTool{name: "update_plugin"},
+			text:     "ignored " + secret,
+			err:      &domain.ToolError{Kind: domain.KindInvalidParams, Message: "token=" + secret},
+		})
+
+		text, err := tool.(describer).Describe(t.Context(), nil)
+		assert.Empty(t, text)
+		require.EqualError(t, err, "token=[redacted]")
+		assert.Equal(t, domain.KindInvalidParams, domain.KindOf(err))
+	})
+	t.Run("without the method", func(t *testing.T) {
+		_, ok := newRecorder().wrap(&fakeTool{name: "site_info"}).(describer)
+		assert.False(t, ok, "the wrapper must not claim a method the tool doesn't have")
+	})
+}
+
+func TestRecorderLogsOnlyThePanicUnsanitized(t *testing.T) {
+	var logs bytes.Buffer
+	rec := &recorder{log: slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))}
+
+	_, err := rec.wrap(&fakeTool{name: "site_info", hook: func(context.Context) { panic("boom") }}).Execute(t.Context(), nil)
+
+	require.Error(t, err)
+	assert.Equal(t, domain.KindFailed, domain.KindOf(err))
+	assert.Contains(t, err.Error(), "internal error")
+	assert.NotContains(t, err.Error(), "boom")
+	assert.Contains(t, logs.String(), "boom")
+	require.Len(t, rec.facts.Missing, 1)
+	assert.Equal(t, err.Error(), rec.facts.Missing[0].Reason)
+}

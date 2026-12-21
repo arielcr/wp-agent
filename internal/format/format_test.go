@@ -31,3 +31,19 @@ func TestCount(t *testing.T) {
 		assert.Equal(t, tc.want, Count(tc.n, tc.noun), "%d %s", tc.n, tc.noun)
 	}
 }
+
+func TestCut(t *testing.T) {
+	for _, tc := range []struct {
+		in   string
+		n    int
+		want string
+	}{
+		{"short", 5, "short"},
+		{"longer", 5, "long…"},
+		{"größer", 6, "größer"},
+		{"größeres", 6, "größe…"},
+		{"", 3, ""},
+	} {
+		assert.Equal(t, tc.want, Cut(tc.in, tc.n), "%q to %d", tc.in, tc.n)
+	}
+}

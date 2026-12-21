@@ -1,0 +1,14 @@
+[1mAudit of demo (http://localhost:8080)[0m
+2026-12-21 18:40 UTC. 8 checks, 1 finding: 1 warning.
+
+[33mWARNING[0m   PHP errors are shown to visitors                     [2m[rule: debug-display][0m
+          WP_DEBUG is on.
+          Next: Set WP_DEBUG_DISPLAY to false.
+
+[1mNot evaluated in this run[0m
+  recent-fatal-errors   no error log found; tried /var/www/html/wp-content/debug.log,
+                        /var/www/html/php_errorlog, /var/www/html/error_log
+  plugin-updates        [31mFAILED[0m  The command did not finish within 1m0s and was stopped.
+  leftover-tables       needs db_overview
+                        [31mFAILED[0m  The command did not finish within 1m0s and was stopped.
+  php-version-mismatch  [31mFAILED[0m  not run: the connection was lost
