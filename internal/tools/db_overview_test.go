@@ -16,6 +16,7 @@ import (
 var (
 	dbSizeArgv    = acme.Args(false, "db", "size", "--tables", "--all-tables-with-prefix")
 	optionListArg = acme.Args(false, "option", "list", "--fields=option_name,size_bytes,autoload")
+	transientsArg = acme.Args(false, "option", "list", "--transients", "--fields=option_name,size_bytes,autoload")
 )
 
 func dbRunner(t *testing.T, tables, options string) *fakeRunner {
@@ -23,7 +24,8 @@ func dbRunner(t *testing.T, tables, options string) *fakeRunner {
 	return newFakeRunner(t).
 		Answer(constantsArgv, Output{Stdout: fixture(t, "3.0", "config_list.json")}).
 		Answer(dbSizeArgv, Output{Stdout: tables}).
-		Answer(optionListArg, Output{Stdout: options})
+		Answer(optionListArg, Output{Stdout: options}).
+		Answer(transientsArg, Output{Stdout: `[]`})
 }
 
 func TestDBOverview(t *testing.T) {
@@ -34,19 +36,21 @@ func TestDBOverview(t *testing.T) {
 	{"option_name":"alpha","size_bytes":"1000","autoload":"on"},
 	{"option_name":"mid","size_bytes":"5","autoload":"auto"},
 	{"option_name":"off","size_bytes":"900","autoload":"off"},
-	{"option_name":"no","size_bytes":"900","autoload":"no"},
+	{"option_name":"no","size_bytes":"900","autoload":"no"}]`
+	transients := `[
 	{"option_name":"_transient_a","size_bytes":"10","autoload":"off"},
 	{"option_name":"_transient_timeout_a","size_bytes":"10","autoload":"off"},
 	{"option_name":"_site_transient_b","size_bytes":"10","autoload":"off"},
 	{"option_name":"_site_transient_timeout_b","size_bytes":"10","autoload":"off"},
 	{"option_name":"_transient_c","size_bytes":"10","autoload":"on"}]`
-	r := dbRunner(t, tables, options)
+	r := dbRunner(t, tables, options).Answer(transientsArg, Output{Stdout: transients})
 
 	res, err := testSet(t, r).dbOverview().Execute(context.Background(), nil)
 
 	require.NoError(t, err)
-	assert.Equal(t, [][]string{constantsArgv, dbSizeArgv, optionListArg}, argvs(r))
+	assert.Equal(t, [][]string{constantsArgv, dbSizeArgv, optionListArg, transientsArg}, argvs(r))
 	assert.Equal(t, 32<<20, int(r.Calls[2].MaxOutput))
+	assert.Equal(t, 32<<20, int(r.Calls[3].MaxOutput))
 	f := res.Facts
 	assert.Equal(t, []domain.Table{
 		{Name: "wp_options", Suffix: "options", Bytes: 3702784},
@@ -68,8 +72,9 @@ func TestDBOverview(t *testing.T) {
 	assert.Empty(t, f.Missing)
 	assert.Equal(t, "4 tables, 2.0 MB autoloaded", res.Summary)
 
-	assert.Contains(t, res.Content, "4 tables, 3.8 MB in total")
+	assert.Contains(t, res.Content, "4 tables with the prefix wp_, 3.8 MB in total")
 	assert.Contains(t, res.Content, "- wp_options: 3.7 MB")
+	assert.Contains(t, res.Content, "tables of another install")
 	assert.Contains(t, res.Content, "5 autoloaded options, 2.0 MB in total")
 	assert.Contains(t, res.Content, "list_autoloaded_options")
 	assert.Contains(t, res.Content, "3 transients in the database")
@@ -94,7 +99,8 @@ func TestDBOverviewDoesNotRequestValues(t *testing.T) {
 func TestDBOverviewDecodesEveryFixture(t *testing.T) {
 	for _, v := range wpVersions {
 		t.Run(v, func(t *testing.T) {
-			r := dbRunner(t, fixture(t, v, "db_size.json"), fixture(t, v, "option_list.json"))
+			r := dbRunner(t, fixture(t, v, "db_size.json"), fixture(t, v, "option_list.json")).
+				Answer(transientsArg, Output{Stdout: fixture(t, v, "option_list_transients.json")})
 
 			res, err := testSet(t, r).dbOverview().Execute(context.Background(), nil)
 
@@ -105,6 +111,7 @@ func TestDBOverviewDecodesEveryFixture(t *testing.T) {
 			require.NotEmpty(t, res.Facts.Options.Autoloaded)
 			assert.Equal(t, "acme_cache_01", res.Facts.Options.Autoloaded[0].Name, "the largest first")
 			assert.Greater(t, res.Facts.Options.AutoloadedBytes, int64(2400000))
+			assert.Positive(t, res.Facts.Options.Transients, "the demo has transients")
 			assert.Empty(t, res.Facts.Missing)
 		})
 	}
@@ -179,7 +186,7 @@ func TestOptionListIsCached(t *testing.T) {
 }
 
 func TestOptionListFailureIsNotCached(t *testing.T) {
-	r := newFakeRunner(t).Answer(optionListArg, Output{ExitCode: 1, Stderr: "Error: nope"})
+	r := newFakeRunner(t).Answer(optionListArg, Output{ExitCode: 1, Stderr: "Error: nope"}).Answer(transientsArg, Output{Stdout: `[]`})
 	s := testSet(t, r)
 
 	_, err := s.optionList(context.Background())
@@ -231,6 +238,48 @@ func TestDBOverviewKeepsTheOtherHalfWhenOneCommandFails(t *testing.T) {
 		assert.Equal(t, domain.FactTables, res.Facts.Missing[0].Kind)
 		assert.NotNil(t, res.Facts.Options)
 	})
+}
+
+func TestAutoloadedTransientsCountInBothTotals(t *testing.T) {
+	r := dbRunner(t, `[]`, `[{"option_name":"a","size_bytes":"100","autoload":"on"}]`).
+		Answer(transientsArg, Output{Stdout: `[{"option_name":"_transient_x","size_bytes":"50","autoload":"yes"},{"option_name":"_transient_timeout_x","size_bytes":"10","autoload":"no"}]`})
+
+	res, err := testSet(t, r).dbOverview().Execute(context.Background(), nil)
+
+	require.NoError(t, err)
+	assert.Equal(t, int64(150), res.Facts.Options.AutoloadedBytes)
+	assert.Equal(t, 1, res.Facts.Options.Transients)
+	assert.Contains(t, res.Content, "2 autoloaded options")
+}
+
+func TestOptionsFailWhenTransientsCannotBeRead(t *testing.T) {
+	r := dbRunner(t, `[{"Name":"wp_a","Size":"5 B"}]`, `[{"option_name":"a","size_bytes":"100","autoload":"on"}]`).
+		Answer(transientsArg, Output{ExitCode: 1, Stderr: "Error: transients"})
+	s := testSet(t, r)
+
+	res, err := s.dbOverview().Execute(context.Background(), nil)
+
+	require.NoError(t, err)
+	assert.Nil(t, res.Facts.Options, "a partial total would be wrong")
+	require.Len(t, res.Facts.Missing, 1)
+	assert.Equal(t, domain.FactOptions, res.Facts.Missing[0].Kind)
+	assert.Contains(t, res.Facts.Missing[0].Reason, "transients")
+	_, err = s.optionList(context.Background())
+	require.Error(t, err)
+	assert.Equal(t, 2, r.Count(optionListArg), "nothing is cached after a failure")
+}
+
+func TestDBOverviewTablesOfAnotherInstall(t *testing.T) {
+	r := dbRunner(t, `[{"Name":"wp_posts","Size":"10 B"},{"Name":"wp_stg_posts","Size":"20 B"}]`, `[]`)
+
+	res, err := testSet(t, r).dbOverview().Execute(context.Background(), nil)
+
+	require.NoError(t, err)
+	assert.Equal(t, []domain.Table{
+		{Name: "wp_stg_posts", Suffix: "stg_posts", Bytes: 20},
+		{Name: "wp_posts", Suffix: "posts", Bytes: 10},
+	}, res.Facts.Tables.Items)
+	assert.Contains(t, res.Content, "2 tables with the prefix wp_")
 }
 
 func TestDBOverviewFailsWithTheFirstErrorWhenBothFail(t *testing.T) {

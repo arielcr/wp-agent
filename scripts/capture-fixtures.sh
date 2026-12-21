@@ -80,6 +80,7 @@ capture_version() {
   run_wp 33 "$site" "${wp[@]}" theme list "${json[@]}" "${common[@]}" >"$d/theme_list.json"
   run_wp 33 "$site" "${wp[@]}" db size --tables --all-tables-with-prefix "${json[@]}" "${common[@]}" "${skip[@]}" >"$d/db_size.json"
   run_wp 33 "$site" "${wp[@]}" option list --fields=option_name,size_bytes,autoload "${json[@]}" "${common[@]}" "${skip[@]}" >"$d/option_list.json"
+  run_wp 33 "$site" "${wp[@]}" option list --transients --fields=option_name,size_bytes,autoload "${json[@]}" "${common[@]}" "${skip[@]}" >"$d/option_list_transients.json"
   run_wp 33 "$site" "${wp[@]}" cron event list "${json[@]}" "${common[@]}" "${skip[@]}" >"$d/cron_event_list.json"
 
   # Errors: no WordPress here, run as root, and a plugin with a PHP fatal error.

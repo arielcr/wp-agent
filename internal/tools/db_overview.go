@@ -31,8 +31,9 @@ func (s *Set) dbOverview() *dbOverview { return &dbOverview{set: s} }
 func (*dbOverview) Name() string { return "db_overview" }
 
 func (*dbOverview) Description() string {
-	return "Report the size of the database: the number and total size of the site's tables with the ten largest, " +
-		"the number and total size of autoloaded options, and the number of transients stored in the database. " +
+	return "Report the size of the database: the number and total size of the tables with the site's prefix, " +
+		"with the ten largest. They can include tables of another install in the same database whose prefix starts with it. " +
+		"Also the number and total size of autoloaded options, and the number of transients stored in the database. " +
 		"It names no options: list_autoloaded_options shows them. Takes no parameters."
 }
 
@@ -61,7 +62,8 @@ type optionEntry struct {
 	Autoloaded bool
 }
 
-// leadingBytes reads the number at the start of a size such as "65536 B".
+// leadingBytes reads the number at the start of a size such as "65536 B". It
+// is right because WP-CLI prints sizes in bytes unless asked for another unit.
 // Anything else, including an empty size (a view has none), is 0.
 func leadingBytes(s string) int64 {
 	s = strings.TrimSpace(s)
@@ -87,13 +89,31 @@ func isAutoloaded(v string) bool {
 }
 
 // optionList returns every option's name, size and autoload flag, never its
-// value. The first success is kept, and the caller must not change the slice.
+// value, with the transients. WP-CLI leaves transients out of "option list"
+// unless asked, so two commands run, and if either fails so does the list: a
+// partial total would be wrong. The first success is kept, and the caller must
+// not change the slice.
 func (s *Set) optionList(ctx context.Context) ([]optionEntry, error) {
 	if s.options != nil {
 		return s.options, nil
 	}
-	argv := s.env.WP.Args(false, "option", "list", "--fields=option_name,size_bytes,autoload")
-	out, err := s.run(ctx, Command{Argv: argv, MaxOutput: maxOptionOutput})
+	list, err := s.readOptions(ctx)
+	if err != nil {
+		return nil, err
+	}
+	more, err := s.readOptions(ctx, "--transients")
+	if err != nil {
+		return nil, fmt.Errorf("read the transients: %w", err)
+	}
+	s.options = append(list, more...)
+	return s.options, nil
+}
+
+// readOptions runs one "wp option list" with the extra flags.
+func (s *Set) readOptions(ctx context.Context, flags ...string) ([]optionEntry, error) {
+	sub := append([]string{"option", "list"}, flags...)
+	sub = append(sub, "--fields=option_name,size_bytes,autoload")
+	out, err := s.run(ctx, Command{Argv: s.env.WP.Args(false, sub...), MaxOutput: maxOptionOutput})
 	if err != nil {
 		return nil, err
 	}
@@ -105,12 +125,12 @@ func (s *Set) optionList(ctx context.Context) ([]optionEntry, error) {
 	for i, r := range rows {
 		list[i] = optionEntry{Name: r.Name, Bytes: leadingBytes(string(r.Size)), Autoloaded: isAutoloaded(string(r.Autoload))}
 	}
-	s.options = list
 	return list, nil
 }
 
 // isTransient reports whether an option is a transient's value. The
-// "_timeout_" options that go with them are not counted.
+// "_timeout_" options that go with them are not counted. A transient whose own
+// name starts with "timeout_" can't be told apart from one of those rows.
 func isTransient(name string) bool {
 	for _, p := range []string{"_transient_", "_site_transient_"} {
 		if strings.HasPrefix(name, p) {
@@ -121,22 +141,22 @@ func isTransient(name string) bool {
 }
 
 // tableFacts reads the size of every table with the site's prefix.
-func (s *Set) tableFacts(ctx context.Context) (*domain.TableFacts, error) {
+func (s *Set) tableFacts(ctx context.Context) (*domain.TableFacts, string, error) {
 	consts, err := s.constants(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("read the table prefix: %w", err)
+		return nil, "", fmt.Errorf("read the table prefix: %w", err)
 	}
 	prefix := consts.Get("table_prefix").String()
 	if prefix == "" {
-		return nil, errors.New("the table prefix is not in wp-config.php, so the site's tables can't be told apart")
+		return nil, "", errors.New("the table prefix is not in wp-config.php, so the site's tables can't be told apart")
 	}
 	out, err := s.run(ctx, Command{Argv: s.env.WP.Args(false, "db", "size", "--tables", "--all-tables-with-prefix")})
 	if err != nil {
-		return nil, err
+		return nil, prefix, err
 	}
 	rows, err := wpcli.Decode[[]tableRow](out.Stdout)
 	if err != nil {
-		return nil, err
+		return nil, prefix, err
 	}
 	facts := &domain.TableFacts{}
 	for _, r := range rows {
@@ -144,13 +164,8 @@ func (s *Set) tableFacts(ctx context.Context) (*domain.TableFacts, error) {
 			Name: r.Name, Suffix: strings.TrimPrefix(r.Name, prefix), Bytes: leadingBytes(string(r.Size)),
 		})
 	}
-	slices.SortFunc(facts.Items, func(a, b domain.Table) int {
-		if a.Bytes != b.Bytes {
-			return cmp.Compare(b.Bytes, a.Bytes)
-		}
-		return strings.Compare(a.Name, b.Name)
-	})
-	return facts, nil
+	sortBySize(facts.Items, func(t domain.Table) (int64, string) { return t.Bytes, t.Name })
+	return facts, prefix, nil
 }
 
 // optionFacts summarizes the option list.
@@ -169,13 +184,18 @@ func (s *Set) optionFacts(ctx context.Context) (*domain.OptionFacts, error) {
 			facts.Transients++
 		}
 	}
-	slices.SortFunc(facts.Autoloaded, func(a, b domain.Option) int {
-		if a.Bytes != b.Bytes {
-			return cmp.Compare(b.Bytes, a.Bytes)
-		}
-		return strings.Compare(a.Name, b.Name)
-	})
+	sortBySize(facts.Autoloaded, func(o domain.Option) (int64, string) { return o.Bytes, o.Name })
 	return facts, nil
+}
+
+// sortBySize sorts largest first, then by name, so results are the same on
+// every run. key returns an item's size and name.
+func sortBySize[T any](items []T, key func(T) (int64, string)) {
+	slices.SortFunc(items, func(a, b T) int {
+		ab, an := key(a)
+		bb, bn := key(b)
+		return cmp.Or(cmp.Compare(bb, ab), strings.Compare(an, bn))
+	})
 }
 
 // Execute implements agent.Tool.
@@ -189,7 +209,7 @@ func (t *dbOverview) Execute(ctx context.Context, raw json.RawMessage) (agent.Re
 	}
 	s := t.set
 
-	tables, tablesErr := s.tableFacts(ctx)
+	tables, prefix, tablesErr := s.tableFacts(ctx)
 	if tablesErr != nil && endsRun(ctx, tablesErr) {
 		return agent.Result{}, tablesErr
 	}
@@ -211,7 +231,7 @@ func (t *dbOverview) Execute(ctx context.Context, raw json.RawMessage) (agent.Re
 		}
 	}
 	return agent.Result{
-		Content: dbContent(tables, tablesErr, options, optionsErr),
+		Content: dbContent(tables, prefix, tablesErr, options, optionsErr),
 		Summary: dbSummary(tables, options),
 		Facts:   facts,
 	}, nil
@@ -230,7 +250,7 @@ func dbSummary(tables *domain.TableFacts, options *domain.OptionFacts) string {
 }
 
 // dbContent states facts and does not judge them: the rules do that.
-func dbContent(tables *domain.TableFacts, tablesErr error, options *domain.OptionFacts, optionsErr error) string {
+func dbContent(tables *domain.TableFacts, prefix string, tablesErr error, options *domain.OptionFacts, optionsErr error) string {
 	var b strings.Builder
 	switch {
 	case tablesErr != nil:
@@ -240,7 +260,9 @@ func dbContent(tables *domain.TableFacts, tablesErr error, options *domain.Optio
 		for _, tb := range tables.Items {
 			total += tb.Bytes
 		}
-		fmt.Fprintf(&b, "Database: %s, %s in total.\n", count(len(tables.Items), "table"), formatBytes(total))
+		fmt.Fprintf(&b, "Database: %s with the prefix %s, %s in total. "+
+			"They can include tables of another install in the same database whose prefix starts with it.\n",
+			count(len(tables.Items), "table"), prefix, formatBytes(total))
 		if len(tables.Items) > 0 {
 			b.WriteString("Largest tables:\n")
 		}

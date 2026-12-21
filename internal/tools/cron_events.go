@@ -67,7 +67,12 @@ func (t *listCronEvents) Execute(ctx context.Context, raw json.RawMessage) (agen
 		facts.Events = append(facts.Events, domain.CronEvent{Hook: r.Hook, NextRun: next, Recurrence: string(r.Recurrence)})
 	}
 	slices.SortStableFunc(facts.Events, func(a, b domain.CronEvent) int {
-		return cmp.Or(a.NextRun.Compare(b.NextRun), strings.Compare(a.Hook, b.Hook))
+		// Unreadable times (the zero time) go last.
+		return cmp.Or(
+			cmp.Compare(boolInt(a.NextRun.IsZero()), boolInt(b.NextRun.IsZero())),
+			a.NextRun.Compare(b.NextRun),
+			strings.Compare(a.Hook, b.Hook),
+			strings.Compare(a.Recurrence, b.Recurrence))
 	})
 
 	content, hooks := cronContent(facts.Events)
@@ -78,35 +83,49 @@ func (t *listCronEvents) Execute(ctx context.Context, raw json.RawMessage) (agen
 	}, nil
 }
 
+func boolInt(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
 // cronContent returns the totals and one line per hook, and the number of
-// hooks. Events are sorted, so a hook's first event is its next one.
+// hooks. Events are sorted, so a hook's first readable time is its next run.
 func cronContent(events []domain.CronEvent) (string, int) {
 	type group struct {
-		first domain.CronEvent
-		n     int
+		n           int
+		next        time.Time
+		recurrences []string
 	}
 	var order []string
 	groups := map[string]*group{}
 	for _, e := range events {
 		g, ok := groups[e.Hook]
 		if !ok {
-			g = &group{first: e}
+			g = &group{}
 			groups[e.Hook] = g
 			order = append(order, e.Hook)
 		}
 		g.n++
+		if g.next.IsZero() {
+			g.next = e.NextRun
+		}
+		if e.Recurrence != "" && !slices.Contains(g.recurrences, e.Recurrence) {
+			g.recurrences = append(g.recurrences, e.Recurrence)
+		}
 	}
 
 	lines := make([]string, len(order))
 	for i, hook := range order {
 		g := groups[hook]
 		next := "next time unknown"
-		if !g.first.NextRun.IsZero() {
-			next = "next " + g.first.NextRun.Format(cronTimeLayout)
+		if !g.next.IsZero() {
+			next = "next " + g.next.Format(cronTimeLayout)
 		}
 		line := fmt.Sprintf("- %s: %s, %s", hook, count(g.n, "event"), next)
-		if g.first.Recurrence != "" {
-			line += ", recurrence " + g.first.Recurrence
+		if len(g.recurrences) > 0 {
+			line += ", recurrence " + strings.Join(g.recurrences, ", ")
 		}
 		lines[i] = line
 	}

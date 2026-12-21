@@ -80,6 +80,7 @@ func TestIntegrationBaselineAgainstDemo(t *testing.T) {
 	assert.Contains(t, suffixes, "woocommerce_sessions", "the seeded leftover table")
 	require.NotNil(t, db.Options)
 	assert.GreaterOrEqual(t, db.Options.AutoloadedBytes, int64(2_400_000), "the seeded autoloaded options")
+	assert.Positive(t, db.Options.Transients, "the demo has transients")
 	assert.Empty(t, db.Missing)
 
 	cron := results["list_cron_events"].Facts

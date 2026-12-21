@@ -49,6 +49,23 @@ func TestListCronEvents(t *testing.T) {
 	}, lines[1:])
 }
 
+func TestListCronEventsShowsEveryRecurrenceOfAHook(t *testing.T) {
+	list := `[
+	{"hook":"h","next_run_gmt":"2026-12-21 18:00:00","recurrence":"1 hour"},
+	{"hook":"h","next_run_gmt":"2026-12-21 18:00:00","recurrence":"1 day"},
+	{"hook":"h","next_run_gmt":"2026-12-21 19:00:00","recurrence":"1 hour"}]`
+	r := newFakeRunner(t).Answer(cronArgv, Output{Stdout: list})
+
+	res, err := testSet(t, r).listCronEvents().Execute(context.Background(), nil)
+
+	require.NoError(t, err)
+	assert.Contains(t, res.Content, "- h: 3 events, next 2026-12-21 18:00:00, recurrence 1 day, 1 hour")
+	assert.Equal(t, []string{"1 day", "1 hour", "1 hour"}, []string{
+		res.Facts.Cron.Events[0].Recurrence, res.Facts.Cron.Events[1].Recurrence, res.Facts.Cron.Events[2].Recurrence,
+	},
+		"recurrence breaks a tie of hook and time")
+}
+
 func TestListCronEventsDecodesEveryFixture(t *testing.T) {
 	for _, v := range wpVersions {
 		t.Run(v, func(t *testing.T) {
@@ -81,9 +98,19 @@ func TestListCronEventsUnreadableTimeKeepsTheEvent(t *testing.T) {
 
 	require.NoError(t, err)
 	require.Len(t, res.Facts.Cron.Events, 2)
-	assert.True(t, res.Facts.Cron.Events[0].NextRun.IsZero())
+	assert.True(t, res.Facts.Cron.Events[1].NextRun.IsZero(), "unreadable times sort last")
 	assert.Contains(t, res.Content, "- x: 1 event, next time unknown")
 	assert.NotContains(t, res.Content, "recurrence \n", "no empty recurrence")
+}
+
+func TestListCronEventsNextRunIsTheFirstReadableOne(t *testing.T) {
+	list := `[{"hook":"x","next_run_gmt":"","recurrence":"1 day"},{"hook":"x","next_run_gmt":"2026-12-21 18:00:00","recurrence":"1 day"}]`
+	r := newFakeRunner(t).Answer(cronArgv, Output{Stdout: list})
+
+	res, err := testSet(t, r).listCronEvents().Execute(context.Background(), nil)
+
+	require.NoError(t, err)
+	assert.Contains(t, res.Content, "- x: 2 events, next 2026-12-21 18:00:00, recurrence 1 day")
 }
 
 func TestListCronEventsNone(t *testing.T) {
