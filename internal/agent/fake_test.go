@@ -34,15 +34,27 @@ type fakeTool struct {
 	result Result
 	err    error
 	params []json.RawMessage
+	// perm defaults to read-only.
+	perm domain.Permission
+	// hook runs inside Execute, before the canned result is returned.
+	hook func(ctx context.Context)
 }
 
-func (f *fakeTool) Name() string                  { return f.name }
-func (f *fakeTool) Description() string           { return "fake " + f.name }
-func (f *fakeTool) Schema() json.RawMessage       { return json.RawMessage(`{"type":"object"}`) }
-func (f *fakeTool) Permission() domain.Permission { return domain.PermissionReadOnly }
+func (f *fakeTool) Name() string            { return f.name }
+func (f *fakeTool) Description() string     { return "fake " + f.name }
+func (f *fakeTool) Schema() json.RawMessage { return json.RawMessage(`{"type":"object"}`) }
+func (f *fakeTool) Permission() domain.Permission {
+	if f.perm == 0 {
+		return domain.PermissionReadOnly
+	}
+	return f.perm
+}
 
-func (f *fakeTool) Execute(_ context.Context, params json.RawMessage) (Result, error) {
+func (f *fakeTool) Execute(ctx context.Context, params json.RawMessage) (Result, error) {
 	f.params = append(f.params, params)
+	if f.hook != nil {
+		f.hook(ctx)
+	}
 	return f.result, f.err
 }
 
