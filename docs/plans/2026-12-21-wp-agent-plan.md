@@ -313,7 +313,7 @@ func TestArgs(t *testing.T) {
 ```
 
   - `TestDecode`: plain JSON; JSON after `PHP Warning: …` lines; no JSON gives an error quoting the first line; empty output gives an error.
-  - `TestExecMapsExitCodes`: 0 ok; 124 and 143 (BusyBox) `timeout`; 137 `killed_by_host` and the message mentions hosting limits; 127 `failed` and mentions `wp_path`; 255 with `PHP Fatal error:` in the output `site_fatal`; 255 without it `killed_by_host`; 1 `failed` with the first stderr line; 1 with "This does not seem to be a WordPress installation" `failed`, naming the configured path; 1 with the running-as-root error `failed`, telling the user to connect as the site's owner.
+  - `TestExecMapsExitCodes`: 0 ok; 124 and 143 (BusyBox) `timeout`; 137 `killed_by_host` and the message mentions hosting limits; 127 `failed` and mentions `wp_path`; any non-zero code with a PHP fatal message in the output `site_fatal`, because WP-CLI catches the error and exits with 1 (the `error_fatal.txt` fixtures of all three versions, plus a plain 255); 255 without one `killed_by_host`; 1 `failed` with the first stderr line; 1 with "This does not seem to be a WordPress installation" `failed`, naming the configured path; 1 with the running-as-root error `failed`, telling the user to connect as the site's owner.
 - [ ] **Step 2:** Run, fails. **Step 3:** Implement. Default timeout 30 s, default `MaxOutput` 8 MB. `Set` caches `wp cli info` and the constants it reads, so each runs once per session whichever tool needs them first.
 - [ ] **Step 4:** Passes. Commit `feat(wpcli): build commands and decode JSON output`.
 

@@ -316,7 +316,7 @@ A narrowing parameter changes only what the model reads, never the facts. Otherw
 - The socket lives in a private temp directory with a very short name, because socket paths are limited to about 104 characters and macOS temp paths already use half of that.
 - Windows OpenSSH has no multiplexing. Windows builds open one connection per call. **(call)**
 - **Quoting happens in one function.** Tools hand over an argument list. The SSH adapter quotes every argument for a POSIX shell and rejects NUL bytes. It is tested with a table of hostile inputs, a round trip through a real `sh`, and a fuzz test.
-- Exit code 255 is ambiguous: a lost connection, a PHP fatal error and a killed process can all produce it. They are told apart in this order: a PHP fatal message in the output, then whether the master connection is still alive. With no fatal message and a live master, or with exit code 137, the error is "killed by host", with a hint about hosting limits.
+- Exit code 255 is ambiguous: a lost connection, a PHP fatal error and a killed process can all produce it. They are told apart in this order: a PHP fatal message in the output, then whether the master connection is still alive. WP-CLI usually catches a fatal error and exits with 1, so the message counts with any non-zero code. With no fatal message and a live master, or with exit code 137, the error is "killed by host", with a hint about hosting limits.
 - Each tool has its own timeout, 30 seconds by default. Stopping the local client doesn't stop the remote command, so commands run under the server's `timeout` utility when it has one, in Docker too. That is checked once per run. Without it, only the local side stops, and the verbose log says so.
 
 ### 7.2 Docker
