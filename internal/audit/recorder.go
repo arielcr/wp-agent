@@ -15,8 +15,8 @@ import (
 // recorder collects the facts of the tools it wraps. It is the one place where
 // a tool's output is sanitized, so the model, the logs and the progress output
 // never see the original. Facts are kept as they are, because the rules need
-// them: the report sanitizes what the rules make of them. Only the reasons of
-// missing facts are sanitized here.
+// them: the audit sanitizes the findings the rules make of them as soon as they
+// are made. Only the reasons of missing facts are sanitized here.
 type recorder struct {
 	log   *slog.Logger
 	facts domain.Facts
@@ -38,11 +38,11 @@ func (r *recorder) wrap(t agent.Tool) agent.Tool {
 	return &recorded
 }
 
-// markFailed records that a tool failed. The kinds of facts it gathers are
-// marked as failed, except those already gathered or explained.
-func (r *recorder) markFailed(tool, reason string) {
+// markFailed records that a call of a tool failed. The kinds of facts the call
+// gathers are marked as failed, except those already gathered or explained.
+func (r *recorder) markFailed(tool string, params json.RawMessage, reason string) {
 	var missing []domain.MissingFact
-	for _, k := range tools.Provides(tool) {
+	for _, k := range tools.Provides(tool, params) {
 		missing = append(missing, domain.MissingFact{Kind: k, Failed: true, Reason: reason})
 	}
 	r.facts.Merge(domain.Facts{Missing: missing})
@@ -58,7 +58,9 @@ func (t *recordedTool) Execute(ctx context.Context, params json.RawMessage) (age
 	res, err := agent.Execute(ctx, t.rec.log, t.Tool, params)
 	if err != nil {
 		err = cleanError(ctx, err)
-		t.rec.markFailed(t.Name(), err.Error())
+		if readsFacts(err) {
+			t.rec.markFailed(t.Name(), params, err.Error())
+		}
 		return agent.Result{}, err
 	}
 	facts := res.Facts
@@ -89,24 +91,43 @@ func (t *describedTool) Describe(ctx context.Context, params json.RawMessage) (s
 	return sanitize.Text(text), nil
 }
 
+// readsFacts reports whether a failed call got as far as reading the site.
+// Wrong parameters, an unknown tool and a call the user denied read nothing, so
+// no fact failed: the same tool can still gather them.
+func readsFacts(err error) bool {
+	switch domain.KindOf(err) {
+	case domain.KindInvalidParams, domain.KindUnknownTool, domain.KindDenied:
+		return false
+	}
+	return true
+}
+
 // cleanError returns err with a sanitized message and the same kind. It doesn't
 // wrap err, which would keep the original text within reach.
 //
-// Once ctx has ended, that is the reason: the error itself would only say
-// "context canceled", or that a command died from the same Ctrl-C.
+// An error that the end of ctx caused says why ctx ended: the error itself would
+// only say "context canceled", or that a command ran out of time. Any other
+// error keeps its message, such as invalid parameters the model can correct.
 //
 // A lost connection keeps user@host readable, although it looks like an email
 // address: the runners write that host from the configuration, and the user has
 // to check it.
 func cleanError(ctx context.Context, err error) error {
 	kind, msg := domain.KindOf(err), err.Error()
-	if end := ending(ctx); end != "" {
+	if end := ending(ctx); end != "" && stoppedByEnd(err) {
 		msg = "stopped: " + end
 	}
 	if kind == domain.KindConnectionLost {
 		return &domain.ToolError{Kind: kind, Message: sanitize.KeepHosts(msg)}
 	}
 	return &domain.ToolError{Kind: kind, Message: sanitize.Text(msg)}
+}
+
+// stoppedByEnd reports whether err can come from a context that ended: a
+// timeout, or a cancellation or deadline in its chain.
+func stoppedByEnd(err error) bool {
+	return domain.KindOf(err) == domain.KindTimeout ||
+		errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
 }
 
 // ending says why ctx has ended, or "" while it is live.

@@ -107,10 +107,16 @@ var provides = map[string][]domain.FactKind{
 	"http_check":         {domain.FactHomeResponse, domain.FactHomePage},
 }
 
-// Provides returns the kinds of facts a tool gathers, or nil for an unknown
-// tool. The audit marks these kinds as failed when the tool fails. The result
-// is a copy.
-func Provides(tool string) []domain.FactKind { return slices.Clone(provides[tool]) }
+// Provides returns the kinds of facts that a call of a tool with these
+// parameters gathers, or nil when it gathers none: an unknown tool, or
+// http_check on any page but the home page. The audit marks these kinds as
+// failed when the call fails. The result is a copy.
+func Provides(tool string, params json.RawMessage) []domain.FactKind {
+	if tool == "http_check" && !requestsHome(params) {
+		return nil
+	}
+	return slices.Clone(provides[tool])
+}
 
 // Investigation returns the tools the model uses to dig deeper.
 func (s *Set) Investigation() []agent.Tool { return nil }

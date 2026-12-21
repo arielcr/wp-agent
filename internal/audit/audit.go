@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"slices"
+	"strconv"
 	"time"
 
 	"github.com/arielcr/wp-agent/internal/agent"
@@ -72,8 +73,7 @@ func (a *Auditor) Audit(ctx context.Context) domain.Report {
 	rec := &recorder{log: a.log}
 	ran := a.runBaseline(ctx, rec)
 
-	findings, skipped := rules.Evaluate(a.cfg.Rules, rec.facts)
-	a.explainUntried(skipped)
+	findings, skipped := a.evaluate(rec.facts)
 	report := domain.Report{
 		Mode:          "audit",
 		Site:          a.cfg.Site,
@@ -87,9 +87,14 @@ func (a *Auditor) Audit(ctx context.Context) domain.Report {
 		Notices:       append([]string{}, rec.facts.Notices...),
 		Investigation: domain.Investigation{Status: "skipped", Reason: "no model was used"},
 	}
-	cleanReport(&report)
+	cleanNotices(report.Notices)
 	return report
 }
+
+// baselineParams are the parameters of every baseline call: none, so each tool
+// uses its defaults and http_check requests the home page. A constant, so no
+// call can change them for the next.
+const baselineParams = `{}`
 
 // runBaseline runs the baseline tools in order and returns how many ran. A
 // failed tool doesn't stop the rest, unless the connection was lost or ctx
@@ -101,7 +106,7 @@ func (a *Auditor) runBaseline(ctx context.Context, rec *recorder) (ran int) {
 			stopped = ending(ctx)
 		}
 		if stopped != "" {
-			rec.markFailed(t.Name(), "not run: "+stopped)
+			rec.markFailed(t.Name(), json.RawMessage(baselineParams), "not run: "+stopped)
 			continue
 		}
 		ran++
@@ -115,7 +120,7 @@ func (a *Auditor) runBaseline(ctx context.Context, rec *recorder) (ran int) {
 // runTool runs one wrapped baseline tool and reports it to the logger and
 // OnTool. It returns the tool's error.
 func (a *Auditor) runTool(ctx context.Context, t agent.Tool) error {
-	params := json.RawMessage(`{}`)
+	params := json.RawMessage(baselineParams)
 	start := time.Now()
 	res, err := t.Execute(ctx, params)
 	elapsed := time.Since(start)
@@ -129,6 +134,16 @@ func (a *Auditor) runTool(ctx context.Context, t agent.Tool) error {
 		a.cfg.OnTool(agent.ToolEvent{Name: t.Name(), Params: params, Summary: res.Summary, Warn: res.Warn, Err: err, Duration: elapsed})
 	}
 	return err
+}
+
+// evaluate runs the rules on the facts. The findings are made of site data,
+// such as plugin, table and hook names, so they are sanitized here, as soon as
+// they are made: everything after uses them as they are. Missing facts that
+// nobody tried to gather get the tool that provides them as their reason.
+func (a *Auditor) evaluate(facts domain.Facts) ([]domain.Finding, []domain.Skipped) {
+	findings, skipped := rules.Evaluate(a.cfg.Rules, facts)
+	a.explainUntried(skipped)
+	return cleanFindings(findings), skipped
 }
 
 // explainUntried fills in the reason of facts that nobody tried to gather with
@@ -145,26 +160,45 @@ func (a *Auditor) explainUntried(skipped []domain.Skipped) {
 
 func (a *Auditor) providerOf(k domain.FactKind) string {
 	for _, t := range slices.Concat(a.cfg.Baseline, a.cfg.Investigation) {
-		if slices.Contains(tools.Provides(t.Name()), k) {
+		if slices.Contains(tools.Provides(t.Name(), nil), k) {
 			return "needs " + t.Name()
 		}
 	}
 	return "no tool provides it"
 }
 
-// cleanReport sanitizes every text of the report that can hold site data, such
-// as plugin names and log lines. The reasons of skipped rules are already
-// sanitized: the recorder did it, because only it knows which ones are about a
-// lost connection, whose host stays readable.
-func cleanReport(r *domain.Report) {
-	for i := range r.Findings {
-		f := &r.Findings[i]
+// cleanFindings returns the findings with every text sanitized, IDs included.
+// Masking can make two IDs equal, and an ID has to name one finding, so a
+// repeated one gets the first suffix from "#2" on that no other finding has.
+// Findings come in a fixed order, so the suffixes are the same on every run.
+func cleanFindings(findings []domain.Finding) []domain.Finding {
+	out := make([]domain.Finding, len(findings))
+	own := make(map[string]bool, len(findings))
+	for i, f := range findings {
 		f.ID = sanitize.Text(f.ID)
 		f.Title = sanitize.Text(f.Title)
 		f.Detail = sanitize.Text(f.Detail)
 		f.Recommendation = sanitize.Text(f.Recommendation)
+		out[i] = f
+		own[f.ID] = true
 	}
-	for i := range r.Notices {
-		r.Notices[i] = sanitize.Text(r.Notices[i])
+	taken := make(map[string]bool, len(out))
+	for i := range out {
+		base := out[i].ID
+		id := base
+		for n := 2; taken[id] || (id != base && own[id]); n++ {
+			id = base + "#" + strconv.Itoa(n)
+		}
+		taken[id] = true
+		out[i].ID = id
+	}
+	return out
+}
+
+// cleanNotices sanitizes the notices in place. Tools write them from site data,
+// such as the paths of logs.
+func cleanNotices(notices []string) {
+	for i, n := range notices {
+		notices[i] = sanitize.Text(n)
 	}
 }

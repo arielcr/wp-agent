@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -14,6 +16,7 @@ import (
 
 	"github.com/arielcr/wp-agent/internal/agent"
 	"github.com/arielcr/wp-agent/internal/domain"
+	"github.com/arielcr/wp-agent/internal/tools"
 )
 
 const secret = "hunter2-very-secret"
@@ -128,19 +131,96 @@ func TestRecorderForwardsDescribe(t *testing.T) {
 	})
 }
 
-func TestRecorderLogsOnlyThePanicUnsanitized(t *testing.T) {
+func TestRecorderNeverLogsThePanicValue(t *testing.T) {
 	var logs bytes.Buffer
 	rec := &recorder{log: slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))}
 
-	_, err := rec.wrap(&fakeTool{name: "site_info", hook: func(context.Context) { panic("boom") }}).Execute(t.Context(), nil)
+	_, err := rec.wrap(&fakeTool{name: "site_info", hook: func(context.Context) { panic("password=" + secret) }}).Execute(t.Context(), nil)
 
 	require.Error(t, err)
 	assert.Equal(t, domain.KindFailed, domain.KindOf(err))
 	assert.Contains(t, err.Error(), "internal error")
-	assert.NotContains(t, err.Error(), "boom")
-	assert.Contains(t, logs.String(), "boom")
+	assert.NotContains(t, err.Error(), secret)
+	assert.NotContains(t, logs.String(), secret, "the panic value can hold site data")
+	assert.Contains(t, logs.String(), "panic_type=string")
+	assert.Contains(t, logs.String(), "fakeTool).Execute", "the stack names the tool")
 	require.Len(t, rec.facts.Missing, 1)
 	assert.Equal(t, err.Error(), rec.facts.Missing[0].Reason)
+}
+
+func TestRecorderMarksNoFactsForCallsThatGatherNone(t *testing.T) {
+	for _, kind := range []domain.ErrorKind{domain.KindInvalidParams, domain.KindUnknownTool, domain.KindDenied} {
+		t.Run(string(kind), func(t *testing.T) {
+			rec := newRecorder()
+
+			_, err := rec.wrap(&fakeTool{name: "list_plugins", err: &domain.ToolError{Kind: kind, Message: "not this call"}}).Execute(t.Context(), nil)
+
+			require.EqualError(t, err, "not this call")
+			assert.Equal(t, kind, domain.KindOf(err))
+			assert.Empty(t, rec.facts.Missing, "the call could never have gathered the facts")
+		})
+	}
+}
+
+// pageProber answers like the real prober: a path with a query string is
+// invalid, and the only page that answers is the home page.
+type pageProber struct{}
+
+func (pageProber) Get(_ context.Context, path string) (tools.Response, error) {
+	switch {
+	case strings.Contains(path, "?"):
+		return tools.Response{}, &domain.ToolError{Kind: domain.KindInvalidParams, Message: "Invalid path: it contains a query string"}
+	case path != "/":
+		return tools.Response{}, &domain.ToolError{Kind: domain.KindFailed, Message: "The connection was refused."}
+	}
+	return tools.Response{URL: "http://localhost:8080/", Status: 200, Header: http.Header{}}, nil
+}
+
+func TestRecorderKeepsTheHomePageFactsWhenAnotherPageFails(t *testing.T) {
+	var check agent.Tool
+	for _, tool := range tools.New(tools.Env{Prober: pageProber{}}).Baseline() {
+		if tool.Name() == "http_check" {
+			check = tool
+		}
+	}
+	require.NotNil(t, check)
+	rec := newRecorder()
+	tool := rec.wrap(check)
+
+	for _, params := range []string{`{"path":"/shop?add-to-cart=1"}`, `{"path":"/about/"}`} {
+		_, err := tool.Execute(t.Context(), json.RawMessage(params))
+		require.Error(t, err, params)
+		assert.Empty(t, rec.facts.Missing, "%s doesn't request the home page", params)
+	}
+	_, err := tool.Execute(t.Context(), json.RawMessage(`{}`))
+	require.NoError(t, err)
+	assert.NotNil(t, rec.facts.HomeResponse, "the home page can still be checked")
+	assert.NotNil(t, rec.facts.HomePage)
+}
+
+func TestRecorderKeepsErrorsThatTheEndDidNotCause(t *testing.T) {
+	const interrupted = "stopped: the audit was interrupted"
+	tests := []struct {
+		name, want string
+		err        error
+	}{
+		{"invalid parameters", `unknown finding_id "nope"`, &domain.ToolError{Kind: domain.KindInvalidParams, Message: `unknown finding_id "nope"`}},
+		{"other failure", "wp exited with code 1", &domain.ToolError{Kind: domain.KindFailed, Message: "wp exited with code 1"}},
+		{"timeout", interrupted, &domain.ToolError{Kind: domain.KindTimeout, Message: "The command did not finish within 30s and was stopped."}},
+		{"cancelled", interrupted, fmt.Errorf("running ssh: %w", context.Canceled)},
+		{"deadline", interrupted, fmt.Errorf("running ssh: %w", context.DeadlineExceeded)},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+
+			_, err := newRecorder().wrap(&fakeTool{name: "submit_report", err: tc.err}).Execute(ctx, nil)
+
+			require.EqualError(t, err, tc.want)
+			assert.Equal(t, domain.KindOf(tc.err), domain.KindOf(err))
+		})
+	}
 }
 
 func TestRecorderKeepsTheHostOfALostConnection(t *testing.T) {

@@ -61,6 +61,8 @@ func TestExecutePanic(t *testing.T) {
 				assert.Equal(t, wantMsg, te.Message)
 				if withLog {
 					assert.Contains(t, buf.String(), "panicTool")
+					assert.Contains(t, buf.String(), "panic_type=")
+					assert.NotContains(t, buf.String(), "boom")
 				}
 			})
 		}
@@ -119,6 +121,7 @@ func TestRunContinuesAfterToolPanic(t *testing.T) {
 	assert.Equal(t, domain.KindFailed, domain.KindOf(events[0].Err))
 
 	logged := buf.String()
-	assert.Contains(t, logged, "secret-value")
+	assert.NotContains(t, logged, "secret-value", "the panic value can hold site data")
+	assert.Contains(t, logged, "panic_type=string")
 	assert.Contains(t, logged, "panicTool).Execute", "the stack trace names the tool")
 }

@@ -245,3 +245,51 @@ func TestUntriedFactsNameTheirTool(t *testing.T) {
 		domain.FactCron:    {Kind: domain.FactCron, Reason: "no tool provides it"},
 	}, missingOf(report))
 }
+
+// emailRule gives one finding per subject, with IDs that masking changes.
+var emailRule = []rules.Rule{{
+	ID: "email", Needs: []domain.FactKind{domain.FactSite},
+	Check: func(domain.Facts) []domain.Finding {
+		var out []domain.Finding
+		for _, subject := range []string{"jane@example.com", "bob@example.com", "[email]#2"} {
+			out = append(out, domain.Finding{
+				ID: "email/" + subject, RuleID: "email", Title: "Mail to " + subject, Detail: "password=" + secret,
+				Recommendation: "Ask " + subject, Severity: domain.SeverityInfo,
+			})
+		}
+		return out
+	},
+}}
+
+func TestEvaluateSanitizesFindingsAsTheyAreMade(t *testing.T) {
+	a := New(Config{Rules: emailRule, Now: clock})
+
+	findings, skipped := a.evaluate(domain.Facts{Site: &domain.SiteFacts{}})
+
+	assert.Empty(t, skipped)
+	require.Len(t, findings, 3)
+	assert.Equal(t, domain.Finding{
+		ID: "email/[email]", RuleID: "email", Title: "Mail to [email]", Detail: "password=[redacted]",
+		Recommendation: "Ask [email]", Severity: domain.SeverityInfo,
+	}, findings[0])
+}
+
+func TestFindingIDsStayUniqueWhenMasked(t *testing.T) {
+	audit := func() []string {
+		report := New(Config{
+			Baseline: []agent.Tool{&fakeTool{name: "site_info", result: agent.Result{Facts: domain.Facts{Site: &domain.SiteFacts{}}}}},
+			Rules:    emailRule, Now: clock,
+		}).Audit(t.Context())
+		ids := make([]string, len(report.Findings))
+		for i, f := range report.Findings {
+			ids[i] = f.ID
+		}
+		return ids
+	}
+
+	ids := audit()
+
+	// The second one can't take "#2": a finding of its own has that ID.
+	assert.Equal(t, []string{"email/[email]", "email/[email]#3", "email/[email]#2"}, ids)
+	assert.Equal(t, ids, audit(), "the same on every run")
+}

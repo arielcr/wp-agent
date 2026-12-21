@@ -43,6 +43,17 @@ type httpCheckParams struct {
 	Path string `json:"path"`
 }
 
+// home reports whether the parameters ask for the home page, the only page that
+// gives facts.
+func (p httpCheckParams) home() bool { return p.Path == "" || p.Path == "/" }
+
+// requestsHome reports whether parameters of http_check ask for the home page.
+// Parameters that are not valid ask for nothing.
+func requestsHome(raw json.RawMessage) bool {
+	p, err := decodeParams[httpCheckParams](raw)
+	return err == nil && p.home()
+}
+
 func (*httpCheck) Name() string { return "http_check" }
 
 func (*httpCheck) Description() string {
@@ -74,7 +85,7 @@ func (t *httpCheck) Execute(ctx context.Context, raw json.RawMessage) (agent.Res
 	if err != nil {
 		return agent.Result{}, err
 	}
-	if p.Path == "" || p.Path == "/" {
+	if p.home() {
 		return t.home(ctx)
 	}
 	return t.page(ctx, p.Path)
