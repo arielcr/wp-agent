@@ -76,6 +76,17 @@ func TestDecodeFailsOnBrokenJSON(t *testing.T) {
 	got, err := wpcli.Decode[[]item]("[21-Dec-2026 10:00:00 UTC] PHP Warning:  boom\n[{\"name\":\"a\"}]")
 	require.NoError(t, err, "a later line can still hold the JSON")
 	assert.Equal(t, []item{{"a"}}, got)
+
+	_, err = wpcli.Decode[[]item]("[21-Dec-2026 10:00:00 UTC] PHP Warning:  boom\n")
+	require.EqualError(t, err, `wp-cli printed a line that looks like JSON but isn't: "[21-Dec-2026 10:00:00 UTC] PHP Warning:  boom"`)
+}
+
+func TestDecodeSkipsAByteOrderMark(t *testing.T) {
+	for _, in := range []string{"\ufeff[{\"name\":\"a\"}]", " \ufeff[{\"name\":\"a\"}]", "Welcome\n\t\ufeff[{\"name\":\"a\"}]\n"} {
+		got, err := wpcli.Decode[[]item](in)
+		require.NoError(t, err, "%q", in)
+		assert.Equal(t, []item{{"a"}}, got)
+	}
 }
 
 func TestDecodeObject(t *testing.T) {

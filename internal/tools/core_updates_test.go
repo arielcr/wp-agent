@@ -39,13 +39,19 @@ func TestCheckCoreUpdates(t *testing.T) {
 		{name: "empty list", out: "[]", wantContent: "up to date", wantSummary: "up to date"},
 		{name: "empty output from old WP-CLI", out: "", wantContent: "up to date", wantSummary: "up to date"},
 		{name: "blank output", out: "\n", wantContent: "up to date", wantSummary: "up to date"},
-		{name: "login banner and nothing else", out: loginBanner, wantContent: "up to date", wantSummary: "up to date"},
-		{name: "text without JSON", out: "Success: WordPress is at the latest version.\n", wantContent: "up to date", wantSummary: "up to date"},
+		{name: "Success alone", out: "Success: WordPress is at the latest version.\n", wantContent: "up to date", wantSummary: "up to date"},
+		{name: "Success after a banner", out: loginBanner + "Success: WordPress is at the latest version.\n", wantContent: "up to date", wantSummary: "up to date"},
 		{
 			name: "login banner before updates", out: loginBanner + coreUpdatesJSON,
 			want:        []domain.CoreUpdate{{Version: "7.2.1", Type: "minor"}, {Version: "8.0", Type: "major"}},
 			wantContent: "2 updates available", wantSummary: "2 updates",
 		},
+		{
+			name: "BOM before an update", out: "\ufeff" + `[{"version":"8.0","update_type":"major","package_url":"x"}]`,
+			want:        []domain.CoreUpdate{{Version: "8.0", Type: "major"}},
+			wantContent: "1 update available: 8.0 (major)", wantSummary: "1 update",
+		},
+		{name: "BOM before an empty list", out: "\ufeff[]\n", wantContent: "up to date", wantSummary: "up to date"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -82,17 +88,27 @@ func TestCheckCoreUpdatesErrors(t *testing.T) {
 		require.Error(t, err)
 		assert.Nil(t, res.Facts.CoreUpdates)
 	})
-	// Never "up to date": an update could be hidden in what didn't parse.
-	for name, out := range map[string]string{
-		"JSON of another shape":   `{"version":"8.0"}`,
-		"cut JSON":                `[{"version":"8.0","update_type":"major"`,
-		"cut JSON after a banner": loginBanner + `[{"version":"8.0",`,
-		"an opening bracket":      "[\n",
+	// Never "up to date" without clear evidence: an update could be hidden in
+	// what didn't parse, or in output that says nothing.
+	const looksLikeJSON = "printed a line that looks like JSON but isn't"
+	for _, tt := range []struct{ name, out, want string }{
+		{"JSON of another shape", `{"version":"8.0"}`, "decode wp-cli JSON"},
+		{"cut JSON", `[{"version":"8.0","update_type":"major"`, looksLikeJSON},
+		{"cut JSON after a banner", loginBanner + `[{"version":"8.0",`, looksLikeJSON},
+		{"an opening bracket", "[\n", looksLikeJSON},
+		{"a lone warning", "PHP Warning:  Undefined variable $x in /srv/acme/a.php on line 3\n", `first line: "PHP Warning:  Undefined variable $x`},
+		{
+			"a warning before Success", "[21-Dec-2026 10:00:00 UTC] PHP Warning:  boom\nSuccess: WordPress is at the latest version.\n",
+			looksLikeJSON + `: "[21-Dec-2026 10:00:00 UTC] PHP Warning:  boom"`,
+		},
+		{"a login banner and nothing else", loginBanner, `first line: "Welcome to acme hosting`},
+		{"Success in a longer line", "Note: Success: WordPress is at the latest version.\n", `first line: "Note: Success`},
 	} {
-		t.Run(name, func(t *testing.T) {
-			r := newFakeRunner(t).Answer(coreCheckArgv, Output{Stdout: out})
+		t.Run(tt.name, func(t *testing.T) {
+			r := newFakeRunner(t).Answer(coreCheckArgv, Output{Stdout: tt.out})
 			res, err := testSet(t, r).coreUpdates().Execute(context.Background(), nil)
 			require.Error(t, err)
+			assert.Contains(t, err.Error(), tt.want)
 			assert.Nil(t, res.Facts.CoreUpdates)
 		})
 	}

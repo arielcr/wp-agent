@@ -106,12 +106,16 @@ func (r bannerRunner) Run(ctx context.Context, c tools.Command) (tools.Output, e
 	return out, err
 }
 
+// TestBaselineWithALoginBanner checks that a banner in front of every
+// command's output, which the SSH runner drops before it gets here, changes
+// nothing either. Not with WP-CLI 2.10: it prints nothing when core is up to
+// date, and a banner in front of nothing is no evidence of that.
 func TestBaselineWithALoginBanner(t *testing.T) {
 	audit := func(runner tools.Runner) domain.Report {
 		set := tools.New(tools.Env{Runner: runner, Prober: okProber{}, WP: wpcli.Builder{Path: "/var/www/html"}})
 		return New(Config{Baseline: set.Baseline(), Rules: rules.All(clock), Now: clock}).Audit(t.Context())
 	}
-	for _, version := range []string{"3.0", "2.10"} {
+	for _, version := range []string{"3.0", "2.12"} {
 		t.Run(version, func(t *testing.T) {
 			plain := fixtureRunner{t: t, dir: filepath.Join("..", "tools", "testdata", "wpcli-"+version)}
 

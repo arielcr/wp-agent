@@ -230,9 +230,10 @@ func TestEveryBaselineToolProvidesFacts(t *testing.T) {
 }
 
 // TestBadJSONFailsEveryCaller checks each command whose output is decoded:
-// broken JSON, and output with no JSON at all, fail what the command was for.
-// Only check_core_updates reads output without JSON as an answer: old WP-CLI
-// prints nothing when core is up to date.
+// broken JSON, a line that only looks like JSON, and output with no JSON at
+// all fail what the command was for. check_core_updates reads output without
+// JSON as an answer only when it is blank or says core is up to date, which
+// TestCheckCoreUpdates covers.
 func TestBadJSONFailsEveryCaller(t *testing.T) {
 	tests := []struct {
 		tool string
@@ -253,8 +254,9 @@ func TestBadJSONFailsEveryCaller(t *testing.T) {
 	}
 	for _, tt := range tests {
 		for name, out := range map[string]string{
-			"broken JSON": `[{"name":"acme",`,
-			"no JSON":     loginBanner + "Success: nothing to say.\n",
+			"broken JSON":     `[{"name":"acme",`,
+			"looks like JSON": "[21-Dec-2026 10:00:00 UTC] PHP Warning:  boom\n",
+			"no JSON":         loginBanner + "Success: nothing to say.\n",
 		} {
 			t.Run(tt.tool+" "+subcommand(tt.argv)+", "+name, func(t *testing.T) {
 				r := baselineRunner(t, "3.0", false).Answer(tt.argv, Output{Stdout: out})
@@ -267,11 +269,6 @@ func TestBadJSONFailsEveryCaller(t *testing.T) {
 
 				res, err := tool.Execute(context.Background(), nil)
 
-				if tt.tool == "check_core_updates" && name == "no JSON" {
-					require.NoError(t, err)
-					assert.Empty(t, res.Facts.CoreUpdates.Updates, "old WP-CLI says nothing when core is up to date")
-					return
-				}
 				if tt.kind == "" {
 					require.Error(t, err)
 					return

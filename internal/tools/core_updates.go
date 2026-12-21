@@ -58,12 +58,15 @@ func (t *coreUpdates) Execute(ctx context.Context, raw json.RawMessage) (agent.R
 	if err != nil {
 		return agent.Result{}, err
 	}
-	// Old WP-CLI prints nothing, not an empty list, when core is up to date,
-	// and what the account prints on login can come before that nothing. So
-	// output without any JSON means no updates. JSON that doesn't parse is
-	// an error, never "up to date".
+	// "Up to date" needs clear evidence: an empty list, the blank output of
+	// WP-CLI 2.10, or its line that says so. Any other output without JSON,
+	// such as a lone PHP warning, is an error, and so is JSON that doesn't
+	// parse.
 	rows, err := wpcli.Decode[[]coreUpdateRow](out.Stdout)
-	if err != nil && !errors.Is(err, wpcli.ErrNoJSON) {
+	if errors.Is(err, wpcli.ErrNoJSON) && saysUpToDate(out.Stdout) {
+		rows, err = nil, nil
+	}
+	if err != nil {
 		return agent.Result{}, err
 	}
 
@@ -85,4 +88,22 @@ func (t *coreUpdates) Execute(ctx context.Context, raw json.RawMessage) (agent.R
 		Summary: format.Count(len(rows), "update"),
 		Facts:   domain.Facts{CoreUpdates: &facts},
 	}, nil
+}
+
+// upToDateLine is what WP-CLI prints when core has no update and the output is
+// not JSON.
+const upToDateLine = "Success: WordPress is at the latest version."
+
+// saysUpToDate reports whether output without JSON says that core is up to
+// date: it is blank, or one of its lines is upToDateLine.
+func saysUpToDate(stdout string) bool {
+	if strings.TrimSpace(stdout) == "" {
+		return true
+	}
+	for line := range strings.Lines(stdout) {
+		if strings.TrimSpace(line) == upToDateLine {
+			return true
+		}
+	}
+	return false
 }
