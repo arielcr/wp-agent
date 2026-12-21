@@ -227,7 +227,10 @@ func TestRunUsesTheMasterAndOneQuotedString(t *testing.T) {
 func TestRunHostileArgumentsArriveUnchanged(t *testing.T) {
 	s := open(t, defaultRemote)
 	for _, arg := range hostile {
-		out, err := s.r.Run(t.Context(), command("printf", "%s", arg))
+		// The shell's own printf echoes the argument. The printf program
+		// can't be trusted to: uutils coreutils (Ubuntu 26.04) drops a "--"
+		// that comes right after the format, so "--" would look mangled.
+		out, err := s.r.Run(t.Context(), command("sh", "-c", `printf '%s' "$1"`, "sh", arg))
 
 		require.NoError(t, err, "arg %q", arg)
 		assert.Equal(t, arg, out.Stdout)
