@@ -1,0 +1,127 @@
+package rules
+
+import (
+	"testing"
+	"time"
+
+	"github.com/arielcr/wp-agent/internal/domain"
+)
+
+func home(r domain.HomeResponseFacts) domain.Facts { return domain.Facts{HomeResponse: &r} }
+
+func TestHomePageError(t *testing.T) {
+	runCases(t, "home-page-error", []ruleCase{
+		{"ok", home(domain.HomeResponseFacts{URL: "https://example.com/", Status: 200}), nil},
+		{"3xx", home(domain.HomeResponseFacts{URL: "https://example.com/", Status: 302}), nil},
+		{"request failed", home(domain.HomeResponseFacts{URL: "https://example.com/", Error: "connection refused"}), &want{
+			domain.SeverityCritical, "Home page is unreachable",
+			[]string{"https://example.com/", "connection refused"},
+			[]string{"url in the config"},
+		}},
+		{"499 is a warning", home(domain.HomeResponseFacts{Status: 499}), &want{domain.SeverityWarning, "Home page returns 499", nil, nil}},
+		{"500", home(domain.HomeResponseFacts{URL: "https://example.com/", Status: 500}), &want{
+			domain.SeverityCritical, "Home page returns 500", []string{"answered 500 (Internal Server Error)."}, []string{"error logs"},
+		}},
+		{"599", home(domain.HomeResponseFacts{Status: 599}), &want{domain.SeverityCritical, "Home page returns 599", nil, nil}},
+		{"600 is not a status", home(domain.HomeResponseFacts{Status: 600}), nil},
+		{"404", home(domain.HomeResponseFacts{URL: "https://example.com/", Status: 404}), &want{
+			domain.SeverityWarning, "Home page returns 404", []string{"Not Found"}, []string{"url in the config"},
+		}},
+		{"401 mentions http_auth", home(domain.HomeResponseFacts{Status: 401}), &want{
+			domain.SeverityWarning, "Home page returns 401", nil, []string{"http_auth"},
+		}},
+		{"refused redirect", home(domain.HomeResponseFacts{
+			URL: "https://example.com/", Status: 301, RefusedRedirect: "https://other.example.net/", RefusedReason: "it leaves the site",
+		}), &want{
+			domain.SeverityWarning, "Home page redirects to another address",
+			[]string{"https://other.example.net/", "it leaves the site", "301"},
+			[]string{"url in the config"},
+		}},
+	})
+}
+
+func page(ttfb time.Duration, kv ...string) domain.Facts {
+	return domain.Facts{HomePage: &domain.HomePageFacts{TTFB: ttfb, Header: header(kv...)}}
+}
+
+func TestPageCacheMiss(t *testing.T) {
+	const infoTitle = "No page cache is visible from outside"
+	const missTitle = "Home page is not served from the cache"
+	runCases(t, "page-cache-miss", []ruleCase{
+		{"hit", page(0, "X-Cache-Status", "HIT"), nil},
+		{"hit in lower case", page(0, "X-Litespeed-Cache", "hit"), nil},
+		{"a hit wins over a miss", page(0, "X-Cache", "MISS", "Cf-Cache-Status", "HIT"), nil},
+		{"Kinsta edge hit", page(0, "X-Kinsta-Cache", "MISS", "Ki-Cf-Cache-Status", "HIT"), nil},
+		{"age above zero is a hit", page(0, "X-Cache-Status", "MISS", "Age", "12"), nil},
+		{"varnish hit has two ids", page(0, "X-Cache-Status", "MISS", "X-Varnish", "1234 5678"), nil},
+		{"miss", page(0, "X-Cache-Status", "MISS"), &want{
+			domain.SeverityWarning, missTitle, []string{"X-Cache-Status: MISS"}, []string{"Cache-Control"},
+		}},
+		{"expired", page(0, "X-Proxy-Cache", "EXPIRED"), &want{domain.SeverityWarning, missTitle, []string{"X-Proxy-Cache: EXPIRED"}, nil}},
+		{"nginx bypass", page(0, "X-Cache-Status", "BYPASS"), &want{domain.SeverityWarning, missTitle, []string{"X-Cache-Status: BYPASS"}, nil}},
+		{"Cloudflare miss", page(0, "Cf-Cache-Status", "MISS"), &want{domain.SeverityWarning, missTitle, []string{"Cf-Cache-Status: MISS"}, nil}},
+		{"age zero is not a hit", page(0, "X-Cache-Status", "MISS", "Age", "0"), &want{domain.SeverityWarning, missTitle, nil, nil}},
+		{"no cache header", page(0), &want{domain.SeverityInfo, infoTitle, []string{"can't be seen from outside"}, nil}},
+		{"Cloudflare dynamic says nothing", page(0, "Cf-Cache-Status", "DYNAMIC"), &want{domain.SeverityInfo, infoTitle, nil, nil}},
+		{"Cloudflare bypass says nothing", page(0, "Cf-Cache-Status", "BYPASS"), &want{domain.SeverityInfo, infoTitle, nil, nil}},
+		{"generic headers say nothing", page(0, "Cache-Control", "max-age=60", "Age", "0"), &want{domain.SeverityInfo, infoTitle, nil, nil}},
+	})
+}
+
+func TestSlowTTFB(t *testing.T) {
+	runCases(t, "slow-ttfb", []ruleCase{
+		{"fast", page(200 * time.Millisecond), nil},
+		{"exactly 800 ms", page(800 * time.Millisecond), nil},
+		{"801 ms", page(801 * time.Millisecond), &want{
+			domain.SeverityInfo, "Home page first byte takes 801 ms", []string{"median", "800 ms"}, []string{"another network"},
+		}},
+	})
+}
+
+func TestPHPVersionMismatch(t *testing.T) {
+	both := func(cli string, kv ...string) domain.Facts {
+		f := page(0, kv...)
+		f.Site = &domain.SiteFacts{PHPVersion: cli}
+		return f
+	}
+	runCases(t, "php-version-mismatch", []ruleCase{
+		{"same", both("8.3.4", "X-Powered-By", "PHP/8.3.12"), nil},
+		{"patch versions differ", both("8.3.4", "X-Powered-By", "PHP/8.3.30"), nil},
+		{"no header", both("8.3.4"), nil},
+		{"not PHP", both("8.3.4", "X-Powered-By", "Express"), nil},
+		{"no CLI version", both("", "X-Powered-By", "PHP/8.3.12"), nil},
+		{"minor differs", both("8.3.4", "X-Powered-By", "PHP/8.1.2"), &want{
+			domain.SeverityInfo, "The web server runs PHP 8.1, WP-CLI runs PHP 8.3", []string{"PHP/8.1.2", "PHP 8.3.4"}, nil,
+		}},
+		{"major differs", both("8.3.4", "X-Powered-By", "PHP/7.4.33"), &want{
+			domain.SeverityInfo, "The web server runs PHP 7.4, WP-CLI runs PHP 8.3", nil, nil,
+		}},
+	})
+}
+
+func TestSecurityHeaders(t *testing.T) {
+	with := func(url string, kv ...string) domain.Facts {
+		f := page(0, kv...)
+		f.HomeResponse = &domain.HomeResponseFacts{URL: url, Status: 200}
+		return f
+	}
+	all := []string{
+		"Strict-Transport-Security", "max-age=1", "X-Content-Type-Options", "nosniff",
+		"X-Frame-Options", "SAMEORIGIN", "Referrer-Policy", "same-origin",
+	}
+	runCases(t, "security-headers", []ruleCase{
+		{"all present", with("https://example.com/", all...), nil},
+		{"all missing on https", with("https://example.com/"), &want{
+			domain.SeverityInfo, "4 security headers missing",
+			[]string{"Strict-Transport-Security, X-Content-Type-Options, X-Frame-Options, Referrer-Policy"},
+			[]string{"Strict-Transport-Security"},
+		}},
+		{"HSTS does not count on http", with("http://example.com/"), &want{
+			domain.SeverityInfo, "3 security headers missing", []string{"X-Content-Type-Options, X-Frame-Options, Referrer-Policy"}, nil,
+		}},
+		{"all present but HSTS, on http", with("http://example.com/", all[2:]...), nil},
+		{"one missing", with("https://example.com/", all[:6]...), &want{
+			domain.SeverityInfo, "1 security header missing", []string{"Referrer-Policy"}, nil,
+		}},
+	})
+}
