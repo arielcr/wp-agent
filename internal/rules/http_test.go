@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/arielcr/wp-agent/internal/domain"
 )
@@ -75,11 +76,23 @@ func TestPageCacheMiss(t *testing.T) {
 			domain.SeverityWarning, missTitle, []string{"The last request to the home page still missed"}, nil,
 		}},
 		{"age zero is not a hit", page(0, "X-Cache-Status", "MISS", "Age", "0"), &want{domain.SeverityWarning, missTitle, nil, nil}},
-		{"no cache header", page(0), &want{domain.SeverityInfo, infoTitle, []string{"can't be seen from outside"}, nil}},
+		{"no cache header", page(0), &want{
+			domain.SeverityInfo, infoTitle,
+			[]string{"can't be seen from outside"},
+			[]string{"If a cache plugin is active, check in its settings that page caching is turned on"},
+		}},
 		{"Cloudflare dynamic says nothing", page(0, "Cf-Cache-Status", "DYNAMIC"), &want{domain.SeverityInfo, infoTitle, nil, nil}},
 		{"Cloudflare bypass says nothing", page(0, "Cf-Cache-Status", "BYPASS"), &want{domain.SeverityInfo, infoTitle, nil, nil}},
 		{"generic headers say nothing", page(0, "Cache-Control", "max-age=60", "Age", "0"), &want{domain.SeverityInfo, infoTitle, nil, nil}},
 	})
+}
+
+// cache-overlap can fire next to this finding, so its advice must not assume
+// that no page cache is set up.
+func TestPageCacheMissDoesNotAssumeNoCache(t *testing.T) {
+	got := run(t, "page-cache-miss", page(0))
+	require.Len(t, got, 1)
+	assert.NotContains(t, got[0].Recommendation, "biggest speed gain")
 }
 
 func TestSlowTTFB(t *testing.T) {

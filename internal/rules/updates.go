@@ -154,18 +154,22 @@ func blockedUpdates(f domain.Facts) []domain.Finding {
 	})
 	var out []domain.Finding
 	for _, b := range blocks {
-		var needs []string
+		// What the update needs, and what to do to meet it.
+		var needs, steps []string
 		if b.RequiresPHP != "" {
 			needs = append(needs, "PHP "+b.RequiresPHP)
+			steps = append(steps, "ask the host for PHP "+b.RequiresPHP+" or later")
 		}
 		if b.RequiresWP != "" {
 			needs = append(needs, "WordPress "+b.RequiresWP)
+			steps = append(steps, "update WordPress to "+b.RequiresWP+" or later")
 		}
 		detail := fmt.Sprintf("The %s %s has an update that this site can't install.", b.Kind, b.Name)
 		rec := "Check the " + b.Kind + "'s changelog for the reason. Until then it stays on its current version and misses the fixes."
 		if len(needs) > 0 {
 			detail = fmt.Sprintf("The %s %s has an update that needs %s, which this site doesn't meet.", b.Kind, b.Name, strings.Join(needs, " and "))
-			rec = "Raise the requirement with the host or the core update, then update the " + b.Kind +
+			first := strings.Join(steps, " and ")
+			rec = strings.ToUpper(first[:1]) + first[1:] + ", then update the " + b.Kind +
 				". Until then it stays on its current version and misses the fixes."
 		}
 		id := b.Name

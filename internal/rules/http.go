@@ -105,7 +105,7 @@ func pageCacheMiss(f domain.Facts) []domain.Finding {
 		"No page cache is visible from outside",
 		"The home page has no cache header that reports a hit or a miss. A cache that adds no header can't be seen from outside, "+
 			"so this may only mean that it doesn't say.",
-		"If a page cache is set up, check it with its own tools. If not, a page cache is the biggest speed gain for most WordPress sites.")}
+		"If a cache plugin is active, check in its settings that page caching is turned on, then test it with the plugin's own tools.")}
 }
 
 func slowTTFB(f domain.Facts) []domain.Finding {

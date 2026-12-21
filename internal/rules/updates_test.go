@@ -1,6 +1,7 @@
 package rules
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -147,6 +148,13 @@ func TestBlockedUpdate(t *testing.T) {
 		assert.Equal(t, domain.SeverityWarning, got[0].Severity)
 		assert.Equal(t, "Update for plugin acme-forms is blocked", got[0].Title)
 		assert.Contains(t, got[0].Detail, "needs PHP 99.0")
+		assert.Equal(t, "Ask the host for PHP 99.0 or later, then update the plugin. "+
+			"Until then it stays on its current version and misses the fixes.", got[0].Recommendation)
+	})
+	t.Run("wordpress requirement", func(t *testing.T) {
+		got := run(t, "blocked-update", blocks([]domain.UpdateBlock{{Kind: "plugin", Name: "acme-forms", RequiresWP: "7.0"}}, nil))
+		require.Len(t, got, 1)
+		assert.True(t, strings.HasPrefix(got[0].Recommendation, "Update WordPress to 7.0 or later, then update the plugin."), got[0].Recommendation)
 	})
 	t.Run("both requirements, no requirement", func(t *testing.T) {
 		got := run(t, "blocked-update", blocks(nil, []domain.UpdateBlock{
@@ -158,6 +166,8 @@ func TestBlockedUpdate(t *testing.T) {
 		assert.Contains(t, got[0].Detail, "can't install")
 		assert.Equal(t, "blocked-update/theme:acme-theme", got[1].ID)
 		assert.Contains(t, got[1].Detail, "needs PHP 8.3 and WordPress 7.0")
+		assert.True(t, strings.HasPrefix(got[1].Recommendation,
+			"Ask the host for PHP 8.3 or later and update WordPress to 7.0 or later, then update the theme."), got[1].Recommendation)
 	})
 }
 
