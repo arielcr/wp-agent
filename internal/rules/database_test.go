@@ -86,9 +86,10 @@ func TestLeftoverTables(t *testing.T) {
 	})
 	t.Run("a long list is cut", func(t *testing.T) {
 		got := run(t, "leftover-tables", tables(
-			"woocommerce_a", "woocommerce_b", "woocommerce_c", "woocommerce_d", "woocommerce_e", "woocommerce_f", "woocommerce_g"))
+			"woocommerce_sessions", "woocommerce_log", "woocommerce_api_keys", "woocommerce_tax_rates",
+			"woocommerce_order_items", "woocommerce_order_itemmeta", "woocommerce_attribute_taxonomies"))
 		require.Len(t, got, 1)
-		assert.Contains(t, got[0].Detail, "wp_woocommerce_e and 2 more")
+		assert.Contains(t, got[0].Detail, "wp_woocommerce_api_keys, wp_woocommerce_attribute_taxonomies, wp_woocommerce_log, wp_woocommerce_order_itemmeta, wp_woocommerce_order_items and 2 more")
 	})
 }
 
@@ -141,5 +142,67 @@ func TestOrphanedCron(t *testing.T) {
 	})
 	t.Run("core and unknown hooks", func(t *testing.T) {
 		assert.Empty(t, run(t, "orphaned-cron", facts("wp_version_check", "acme_sync")))
+	})
+}
+
+func TestLeftoversOnlyNameWhatIsCertain(t *testing.T) {
+	t.Run("a payment gateway's options and an add-on's tables are not WooCommerce's", func(t *testing.T) {
+		f := domain.Facts{
+			Options: &domain.OptionFacts{Autoloaded: []domain.Option{{Name: "woocommerce_stripe_settings", Bytes: 10}, {Name: "wpseo_local", Bytes: 10}, {Name: "wpcf7_redirect_version", Bytes: 10}, {Name: "acf_custom_thing", Bytes: 10}}},
+			Tables:  &domain.TableFacts{Items: []domain.Table{{Name: "wp_woocommerce_stripe_log", Suffix: "woocommerce_stripe_log"}, {Name: "wp_gf_addon_feed", Suffix: "gf_addon_feed"}}},
+			Cron:    &domain.CronFacts{Events: []domain.CronEvent{{Hook: "woocommerce_stripe_sync"}, {Hook: "wpseo_local_sync"}, {Hook: "aioseo_scheduled"}}},
+			Plugins: &domain.PluginFacts{},
+		}
+		assert.Empty(t, run(t, "leftover-options", f))
+		assert.Empty(t, run(t, "leftover-tables", f))
+		assert.Empty(t, run(t, "orphaned-cron", f))
+	})
+	t.Run("exact names are found", func(t *testing.T) {
+		f := domain.Facts{
+			Options: &domain.OptionFacts{Autoloaded: []domain.Option{{Name: "wpcf7", Bytes: 10}, {Name: "wpseo_titles", Bytes: 10}, {Name: "acf_version", Bytes: 10}}},
+			Plugins: &domain.PluginFacts{},
+		}
+		var ids []string
+		for _, x := range run(t, "leftover-options", f) {
+			ids = append(ids, x.ID)
+		}
+		assert.ElementsMatch(t, []string{"leftover-options/wordpress-seo", "leftover-options/contact-form-7", "leftover-options/advanced-custom-fields"}, ids)
+	})
+	t.Run("table names are matched without regard to case", func(t *testing.T) {
+		f := domain.Facts{
+			Tables:  &domain.TableFacts{Items: []domain.Table{{Name: "wp_wfconfig", Suffix: "wfconfig", Bytes: 5}, {Name: "wp_wfblocks7", Suffix: "wfblocks7", Bytes: 5}}},
+			Plugins: &domain.PluginFacts{},
+		}
+		got := run(t, "leftover-tables", f)
+		assert.Len(t, got, 1)
+		assert.Equal(t, "leftover-tables/wordfence", got[0].ID)
+		assert.Contains(t, got[0].Title, "2 tables")
+	})
+	t.Run("option names are matched with case", func(t *testing.T) {
+		f := domain.Facts{
+			Options: &domain.OptionFacts{Autoloaded: []domain.Option{{Name: "WPCF7", Bytes: 10}}},
+			Plugins: &domain.PluginFacts{},
+		}
+		assert.Empty(t, run(t, "leftover-options", f))
+	})
+	t.Run("a plugin counts as installed through any of its slugs, also by prefix", func(t *testing.T) {
+		for _, slug := range []string{"wpforms-form-locker", "wp-optimize", "wordfence-login-security"} {
+			f := domain.Facts{
+				Options: &domain.OptionFacts{Autoloaded: []domain.Option{{Name: "wpforms_settings"}, {Name: "updraft_interval"}, {Name: "wordfence_version"}}},
+				Plugins: &domain.PluginFacts{Items: []domain.Extension{{Name: slug, Status: "active"}}},
+			}
+			var found []string
+			for _, x := range run(t, "leftover-options", f) {
+				found = append(found, x.ID)
+			}
+			switch slug {
+			case "wpforms-form-locker":
+				assert.NotContains(t, found, "leftover-options/wpforms-lite")
+			case "wp-optimize":
+				assert.NotContains(t, found, "leftover-options/updraftplus")
+			default:
+				assert.NotContains(t, found, "leftover-options/wordfence")
+			}
+		}
 	})
 }

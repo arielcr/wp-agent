@@ -52,17 +52,12 @@ const leftoverAdvice = "Make a backup first. Check that nothing else uses the da
 
 // installedPlugins returns the names of the plugins in the list, whatever
 // their status.
-func installedPlugins(p *domain.PluginFacts) map[string]bool {
-	set := make(map[string]bool, len(p.Items))
-	for _, e := range p.Items {
-		set[e.Name] = true
+func installedPlugins(p *domain.PluginFacts) []string {
+	names := make([]string, len(p.Items))
+	for i, e := range p.Items {
+		names[i] = e.Name
 	}
-	return set
-}
-
-// hasPrefix reports whether s starts with any of the prefixes.
-func hasPrefix(s string, prefixes []string) bool {
-	return slices.ContainsFunc(prefixes, func(p string) bool { return strings.HasPrefix(s, p) })
+	return names
 }
 
 func leftoverTables(f domain.Facts) []domain.Finding {
@@ -75,7 +70,7 @@ func leftoverTables(f domain.Facts) []domain.Finding {
 		var names []string
 		var size int64
 		for _, t := range f.Tables.Items {
-			if hasPrefix(t.Suffix, p.TablePrefixes) {
+			if matches(p.Tables, t.Suffix, true) {
 				names = append(names, t.Name)
 				size += t.Bytes
 			}
@@ -86,7 +81,7 @@ func leftoverTables(f domain.Facts) []domain.Finding {
 		slices.Sort(names)
 		out = append(out, subjectFinding(ruleLeftoverTables, p.Slugs[0], domain.SeverityInfo,
 			fmt.Sprintf("%s is not installed: %s left behind (%s)", p.Name, format.Count(len(names), "table"), format.Bytes(size)),
-			"Tables with the prefix of "+p.Name+": "+list(names)+".", leftoverAdvice))
+			"Tables that belong to "+p.Name+": "+list(names)+".", leftoverAdvice))
 	}
 	return out
 }
@@ -101,7 +96,7 @@ func leftoverOptions(f domain.Facts) []domain.Finding {
 		var names []string
 		var size int64
 		for _, o := range f.Options.Autoloaded {
-			if hasPrefix(o.Name, p.OptionPrefixes) {
+			if matches(p.Options, o.Name, false) {
 				names = append(names, o.Name)
 				size += o.Bytes
 			}
@@ -112,7 +107,7 @@ func leftoverOptions(f domain.Facts) []domain.Finding {
 		slices.Sort(names)
 		out = append(out, subjectFinding(ruleLeftoverOptions, p.Slugs[0], domain.SeverityInfo,
 			fmt.Sprintf("%s is not installed: %s left behind (%s)", p.Name, format.Count(len(names), "autoloaded option"), format.Bytes(size)),
-			"Autoloaded options with the prefix of "+p.Name+": "+list(names)+".", leftoverAdvice))
+			"Autoloaded options that belong to "+p.Name+": "+list(names)+".", leftoverAdvice))
 	}
 	return out
 }
@@ -126,7 +121,7 @@ func orphanedCron(f domain.Facts) []domain.Finding {
 		}
 		var hooks []string
 		for _, e := range f.Cron.Events {
-			if hasPrefix(e.Hook, p.CronPrefixes) && !slices.Contains(hooks, e.Hook) {
+			if matches(p.Hooks, e.Hook, false) && !slices.Contains(hooks, e.Hook) {
 				hooks = append(hooks, e.Hook)
 			}
 		}
@@ -136,7 +131,7 @@ func orphanedCron(f domain.Facts) []domain.Finding {
 		slices.Sort(hooks)
 		out = append(out, subjectFinding(ruleOrphanedCron, p.Slugs[0], domain.SeverityInfo,
 			fmt.Sprintf("%s is not installed: %s left scheduled", p.Name, format.Count(len(hooks), "cron hook")),
-			"Scheduled hooks with the prefix of "+p.Name+": "+list(hooks)+". Nothing runs them, and WP-Cron keeps them in the queue.", leftoverAdvice))
+			"Scheduled hooks that belong to "+p.Name+": "+list(hooks)+". Nothing runs them, and WP-Cron keeps them in the queue.", leftoverAdvice))
 	}
 	return out
 }
