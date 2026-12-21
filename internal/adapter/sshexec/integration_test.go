@@ -115,10 +115,7 @@ func TestIntegrationKilledCommand(t *testing.T) {
 
 	out := run(t, r, "sh", "-c", "kill -9 $$")
 
-	// The login shell reports 137 itself, or ssh reports 255 when the
-	// process was killed by a signal. The master is alive, so it is not a
-	// lost connection.
-	assert.Contains(t, []int{137, 255}, out.ExitCode)
+	assert.Equal(t, 137, out.ExitCode)
 	assert.Zero(t, run(t, r, "true").ExitCode, "the connection must still work")
 }
 
@@ -129,9 +126,7 @@ func TestIntegrationTimedOutCommandIsNotLeftRunning(t *testing.T) {
 	out, err := r.Run(t.Context(), tools.Command{Argv: []string{"sleep", "4137"}, Timeout: time.Second})
 
 	require.NoError(t, err)
-	// BusyBox's timeout ends itself with SIGTERM after stopping the command,
-	// and ssh reports a process killed by a signal as 255.
-	assert.Contains(t, []int{124, 143, 255}, out.ExitCode)
+	assert.Contains(t, []int{124, 143}, out.ExitCode)
 	assert.Less(t, time.Since(start), 5*time.Second)
 	ps := run(t, r, "ps", "-o", "args")
 	assert.NotContains(t, ps.Stdout, "sleep 4137", "the command is still running on the server")

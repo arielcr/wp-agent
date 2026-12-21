@@ -166,7 +166,7 @@ func TestRunUsesTheMasterAndOneQuotedString(t *testing.T) {
 		"-o", "LogLevel=ERROR", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=2",
 		"-o", "ControlMaster=no", "-o", "ControlPath=" + cp,
 		"--", "example-host",
-		`'timeout' '30' 'printf' '%s' 'a b'`,
+		`'timeout' '30' 'printf' '%s' 'a b'; exit $?`,
 	}, s.lastCall(t))
 }
 
@@ -211,7 +211,7 @@ func TestOpenChecksQuotingBeforeDetectingTimeout(t *testing.T) {
 	calls := s.calls(t)
 	require.Len(t, calls, 3)
 	assert.Contains(t, calls[1][len(calls[1])-1], "'printf' '%s' ")
-	assert.Equal(t, `'timeout' '5' 'true'`, calls[2][len(calls[2])-1])
+	assert.Equal(t, `'timeout' '5' 'true'; exit $?`, calls[2][len(calls[2])-1])
 }
 
 func TestOpenAcceptsLoginBannerBeforeTheProbe(t *testing.T) {
@@ -258,7 +258,7 @@ func TestOpenDetectsTimeoutUtility(t *testing.T) {
 	_, err := s.r.Run(t.Context(), tools.Command{Argv: []string{"wp", "x"}, Timeout: 90 * time.Second})
 
 	require.NoError(t, err)
-	assert.Equal(t, `'timeout' '90' 'wp' 'x'`, s.lastCall(t)[len(s.lastCall(t))-1])
+	assert.Equal(t, `'timeout' '90' 'wp' 'x'; exit $?`, s.lastCall(t)[len(s.lastCall(t))-1])
 }
 
 func TestOpenWithoutTimeoutUtility(t *testing.T) {
@@ -272,7 +272,7 @@ esac`)
 	_, err := s.r.Run(t.Context(), tools.Command{Argv: []string{"wp", "x"}})
 
 	require.NoError(t, err)
-	assert.Equal(t, `'wp' 'x'`, s.lastCall(t)[len(s.lastCall(t))-1])
+	assert.Equal(t, `'wp' 'x'; exit $?`, s.lastCall(t)[len(s.lastCall(t))-1])
 }
 
 func TestOpenDirectoryIsPrivate(t *testing.T) {
@@ -541,4 +541,35 @@ esac`)
 	require.Error(t, err)
 	assert.Equal(t, domain.KindFailed, domain.KindOf(err))
 	assert.Contains(t, err.Error(), "larger than the limit")
+}
+
+func TestRunReportsRemoteSignalsAsExitCodes(t *testing.T) {
+	s := open(t, defaultRemote)
+	tests := []struct {
+		name   string
+		script string
+		code   int
+	}{
+		{"SIGKILL", "kill -9 $$", 137},
+		{"SIGTERM", "kill -TERM $$", 143},
+		{"ordinary code", "exit 3", 3},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			out, err := s.r.Run(t.Context(), tools.Command{Argv: []string{"sh", "-c", tt.script}})
+
+			require.NoError(t, err)
+			assert.Equal(t, tt.code, out.ExitCode)
+		})
+	}
+}
+
+func TestEveryCommandStringEndsWithTheExitSuffix(t *testing.T) {
+	s := open(t, defaultRemote)
+	_, err := s.r.Run(t.Context(), tools.Command{Argv: []string{"wp", "x"}})
+	require.NoError(t, err)
+
+	for _, call := range s.calls(t)[1:] {
+		assert.True(t, strings.HasSuffix(call[len(call)-1], "; exit $?"), "call %v", call)
+	}
 }

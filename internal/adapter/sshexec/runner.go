@@ -41,6 +41,15 @@ const (
 	maxProbeOutput = 64 << 10
 )
 
+// exitSuffix ends every command string. A login shell given a single command
+// replaces itself with it, so a command that dies by a signal makes ssh exit
+// with 255, which looks like a lost connection. With a second command the
+// shell stays the parent and reports 128 plus the signal: 137 for a kill, 143
+// for a timeout. It is a fixed string with no input in it, so it doesn't
+// weaken the quoting. Every command goes through exec, Open's quoting check
+// included, so the check covers the suffix too.
+const exitSuffix = "; exit $?"
+
 // quoteProbe has every character that matters to a POSIX shell: quotes of both
 // kinds, backslashes (one right before the closing quote), $, backticks, ;, a
 // newline and spaces. Open sends it through the host's login shell.
@@ -277,7 +286,7 @@ func (r *Runner) exec(ctx context.Context, argv []string, deadline time.Duration
 	if err != nil {
 		return tools.Output{}, &domain.ToolError{Kind: domain.KindFailed, Message: "The command can't be sent to the host.", Err: err}
 	}
-	out, err := process.Run(ctx, r.binary, r.commandArgs(line), deadline, maxOutput)
+	out, err := process.Run(ctx, r.binary, r.commandArgs(line+exitSuffix), deadline, maxOutput)
 	if err != nil {
 		return tools.Output{}, err
 	}
