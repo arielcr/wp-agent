@@ -29,11 +29,11 @@ func TestText(t *testing.T) {
 		{"authorization header", `Authorization: Bearer abc.def`, `Authorization: [redacted]`},
 		{"cookie header", `GET / Cookie: wordpress_logged_in=abc; other=1`, `GET / Cookie: [redacted]`},
 		{"set-cookie header", "Set-Cookie: sid=abc; HttpOnly\nnext line", "Set-Cookie: [redacted]\nnext line"},
-		{"json header", `{"Authorization": "Bearer abc"}`, `{"Authorization": [redacted]`},
+		{"json header", `{"Authorization": "Bearer abc"}`, `{"Authorization": "[redacted]"}`},
 		{"api key pair", `api_key=sk-ant-abc123&x=1`, `api_key=[redacted]&x=1`},
 		{"password pair upper", `DB_PASSWORD=hunter2 other`, `DB_PASSWORD=[redacted] other`},
 		{"colon pair", `client_secret: abc123`, `client_secret: [redacted]`},
-		{"quoted pair", `pwd="two words"`, `pwd=[redacted]`},
+		{"quoted pair", `pwd="two words"`, `pwd="[redacted]"`},
 		{"access key pair", `access_key=AbCdEf`, `access_key=[redacted]`},
 		{"openai-style token", `leaked sk-fake0000000000000000 here`, `leaked [redacted] here`},
 		{"github token", `ghp_fake0000000000000000000000 end`, `[redacted] end`},
@@ -41,6 +41,56 @@ func TestText(t *testing.T) {
 		{"aws key id", `key AKIAFAKE0000000000XX.`, `key [redacted].`},
 		{"slack token", `xoxb-fake-0000000000-0000`, `[redacted]`},
 		{"email", `mail to jane@example.com failed`, `mail to [email] failed`},
+
+		// Review fix round 1: escaped quotes.
+		{"escaped quote in define", `define('DB_PASSWORD', 'pa\'ss')`, `define('DB_PASSWORD', '[redacted]')`},
+		{"escaped quote in array entry", `'DB_PASSWORD' => 'a\'b',`, `'DB_PASSWORD' => '[redacted]',`},
+		{"escaped double quote in define", `define("DB_PASSWORD", "pa\"ss");`, `define("DB_PASSWORD", "[redacted]");`},
+		{"escaped double quote in array entry", `"DB_PASSWORD" => "a\"b",`, `"DB_PASSWORD" => "[redacted]",`},
+		{"escaped quote in json", `{"password":"pa\"ss","x":1}`, `{"password":"[redacted]","x":1}`},
+
+		// Review fix round 1: URL credentials with @ and / inside.
+		{"url password with at and slash", `mysql://root:p@ss/w0rd@db:3306/wp`, `mysql://[redacted]@db:3306/wp`},
+		{"url password with slash", `https://user:pa/ss@host/path`, `https://[redacted]@host/path`},
+		{"url empty user", `redis://:pw@cache:6379`, `redis://[redacted]@cache:6379`},
+		{"url credentials and at in path", `https://bob:pw@example.com/@acme/post`, `https://[redacted]@example.com/@acme/post`},
+		{"url with port and at in path", `https://example.com:8080/@acme/post`, `https://example.com:8080/@acme/post`},
+		{"url with colon in path and at", `https://example.com/a:b/@acme`, `https://example.com/a:b/@acme`},
+
+		// Review fix round 1: MySQL diagnostics and status words stay.
+		{"mysql denied yes", `Access denied for user 'root'@'localhost' (using password: YES) in /x.php:3`, `Access denied for user 'root'@'localhost' (using password: YES) in /x.php:3`},
+		{"mysql denied no", `Access denied for user 'root'@'localhost' (using password: NO) in /x.php:3`, `Access denied for user 'root'@'localhost' (using password: NO) in /x.php:3`},
+		{"status word required", `token: required`, `token: required`},
+		{"status word any case", `secret: Expired`, `secret: Expired`},
+		{"status word null", `password: NULL`, `password: NULL`},
+		{"word that only starts like a status", `password: yesterday`, `password: [redacted]`},
+		{"status word without space", `password:yes`, `password:[redacted]`},
+		{"status word with equals", `password=yes`, `password=[redacted]`},
+		{"closing paren survives", `(password: abc)`, `(password: [redacted])`},
+		{"closing bracket survives", `[token=abc]`, `[token=[redacted]]`},
+		{"balanced brackets are part of the value", `password=a(b)c`, `password=[redacted]`},
+
+		// Review fix round 1: print_r and var_dump.
+		{"print_r bracket key", "[DB_PASSWORD] => hunter2 abc", `[DB_PASSWORD] => [redacted]`},
+		{"print_r bare key", `password => hunter2`, `password => [redacted]`},
+		{"print_r keeps next line", "[db_password] => hunter2\n[db_user] => root", "[db_password] => [redacted]\n[db_user] => root"},
+		{"var_dump value on next line", "[\"password\"]=>\n  string(7) \"hunter2\"", "[\"password\"]=>\n  string(7) \"[redacted]\""},
+
+		// Review fix round 1: emails, key names, quoted headers, array keys.
+		{"package at version path", `vendor/wp-cli@2.12.0/php`, `vendor/wp-cli@2.12.0/php`},
+		{"scoped package at version", `node_modules/@wordpress/api-fetch@6.1.0`, `node_modules/@wordpress/api-fetch@6.1.0`},
+		{"x-api-key header", `X-Api-Key: abc123`, `X-Api-Key: [redacted]`},
+		{"api-key pair", `api-key=abc123&x=1`, `api-key=[redacted]&x=1`},
+		{"access-key pair", `access-key=abc123`, `access-key=[redacted]`},
+		{"json header keeps the rest", `{"cookie":"a=b","x":"y"}`, `{"cookie":"[redacted]","x":"y"}`},
+		{"quoted curl header keeps the url", `curl -H 'Authorization: Bearer abc' https://example.com`, `curl -H 'Authorization: [redacted]' https://example.com`},
+		{"meta_key is not a secret", `'meta_key' => 'color'`, `'meta_key' => 'color'`},
+		{"primary_key is not a secret", `'primary_key' => 'id'`, `'primary_key' => 'id'`},
+		{"foreign_key is not a secret", `'foreign_key' => 'user_id'`, `'foreign_key' => 'user_id'`},
+		{"auth_key entry", `'auth_key' => 'x1'`, `'auth_key' => '[redacted]'`},
+		{"logged in key entry", `'LOGGED_IN_KEY' => 'x1'`, `'LOGGED_IN_KEY' => '[redacted]'`},
+		{"license key entry", `'license_key' => 'x1'`, `'license_key' => '[redacted]'`},
+		{"define keeps the broad match", `define('MY_CUSTOM_KEY', 'x1');`, `define('MY_CUSTOM_KEY', '[redacted]');`},
 
 		// Cleaning.
 		{"ansi colors and bell", "\x1b[31mred\x1b[0m\a", `red`},
@@ -102,6 +152,11 @@ func FuzzText(f *testing.F) {
 		"\x1b]0;title\x07\x1b[31mred\x1b[0m\r\n",
 		"a\u202eb\xff",
 		`mail jane@example.com`,
+		`mysql://root:p@ss/w0rd@db:3306/wp`,
+		`curl -H 'Authorization: Bearer abc' https://example.com`,
+		`{"cookie":"a=b","x":"y"}`,
+		`(using password: YES)`,
+		"[\"password\"]=>\n  string(7) \"hunter2\"",
 	} {
 		f.Add(s)
 	}
