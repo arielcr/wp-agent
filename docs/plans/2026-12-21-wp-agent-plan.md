@@ -38,11 +38,12 @@ Inputs the spec implies but doesn't spell out, most likely first. Each has a tes
 
 ```
 cmd/wp-agent/main.go                 calls cli.Execute
-internal/domain/                     finding.go facts.go report.go permission.go errors.go
+internal/domain/                     finding.go facts.go report.go permission.go errors.go headers.go sshhost.go
 internal/agent/                      types.go loop.go
 internal/sanitize/sanitize.go
+internal/format/format.go            counts, sizes and lines of text
 internal/wpcli/                      builder.go decode.go version.go
-internal/tools/                      set.go exec.go, then one file per tool, testdata/
+internal/tools/                      set.go exec.go params.go extensions.go log_parse.go, then one file per tool, testdata/
 internal/rules/                      rules.go evaluate.go known.go, then one file per subject
 internal/audit/                      audit.go recorder.go submit.go prompt.go ask.go
 internal/adapter/anthropic/          model.go convert.go
@@ -52,7 +53,7 @@ internal/adapter/process/process.go   shared by both runners
 internal/adapter/httpprobe/prober.go
 internal/adapter/terminal/confirmer.go
 internal/config/                     config.go load.go validate.go
-internal/render/                     text.go json.go
+internal/render/                     text.go progress.go style.go json.go
 internal/cli/                        root.go audit.go ask.go init.go wire.go exit.go
 demo/                                docker-compose.yml seed.sh sshd/
 ```
@@ -121,7 +122,7 @@ type CodeLoadFacts struct{ FatalError string }             // empty when code lo
 type TableFacts struct{ Items []Table }                    // Table{Name, Suffix string; Bytes int64}; Suffix has no prefix
 type OptionFacts struct{ Autoloaded []Option; AutoloadedBytes int64; Transients int } // Option{Name string; Bytes int64}
 type CronFacts struct{ Events []CronEvent }                // CronEvent{Hook string; NextRun time.Time; Recurrence string}
-type ErrorLogFacts struct{ Path string; Bytes int64; Public bool; Groups []LogGroup }
+type ErrorLogFacts struct{ Path string; Bytes int64; Public bool; URLPath string; Groups []LogGroup } // URLPath: where the log was requested, relative to the site's address
 type LogGroup struct{ Level, Message string; Count int; FirstSeen, LastSeen time.Time }
 type HomeResponseFacts struct{ URL string; Status int; RefusedRedirect, RefusedReason, Error string } // a redirect that leaves the site isn't followed
 type HomePageFacts struct{ TTFB time.Duration; Header http.Header }
@@ -132,7 +133,7 @@ func (u Usage) Billable() int64 // Input + Output + CacheWrite
 type Investigation struct{ Status, Reason string; Iterations int; Usage Usage; Models []string } // Status: "complete", "incomplete", "skipped"
 type SiteRef struct{ Name, URL string }
 type Report struct {
-	Mode string; Site SiteRef; GeneratedAt time.Time; Checks int; Summary string
+	Mode string; Site SiteRef; GeneratedAt time.Time; Checks, PlannedChecks int; Summary string // Checks: how many of PlannedChecks ran
 	Findings []Finding; Explanations []Explanation; Observations []Observation
 	NotEvaluated []Skipped; Notices []string; Investigation Investigation
 }
@@ -186,7 +187,7 @@ type Tool interface {
 }
 type Confirmer interface{ Confirm(ctx context.Context, a Action) (bool, error) }
 type Action struct{ Tool, Description string; Params json.RawMessage }
-type Result struct{ Content, Summary string; Facts domain.Facts; Done bool } // Summary: one line for progress output
+type Result struct{ Content, Summary string; Facts domain.Facts; Warn, NotRun, Done bool } // Summary: one line for progress output, where Warn and NotRun get marks of their own
 
 type Role string // RoleUser, RoleAssistant
 type ToolCall struct{ ID, Name string; Params json.RawMessage }
@@ -198,7 +199,7 @@ type StopReason string // StopEndTurn, StopToolUse, StopMaxTokens, StopRefusal
 type Response struct{ Message Message; Stop StopReason; Usage domain.Usage; Model string }
 
 type Limits struct{ MaxIterations int; MaxTokens int64; Timeout time.Duration }
-type ToolEvent struct{ Iteration int; Name string; Params json.RawMessage; Summary string; Err error; Duration time.Duration }
+type ToolEvent struct{ Iteration int; Name string; Params json.RawMessage; Summary string; Warn, NotRun bool; Err error; Duration time.Duration }
 type Config struct {
 	Model Model; Tools []Tool; Confirmer Confirmer; Approval domain.Approval; Limits Limits
 	FinishPrompt string; Logger *slog.Logger; OnTool func(ToolEvent)
@@ -321,19 +322,23 @@ func TestArgs(t *testing.T) {
 
 **Files:** Create `internal/adapter/dockerexec/runner.go`, `runner_test.go`, `integration_test.go`, `internal/adapter/process/process.go`, `process_test.go`.
 
-**Interfaces:** Consumes `tools.Command`, `tools.Output`. Produces `dockerexec.New(container string) *Runner` with `Open(ctx) error`, `Run`, `Close() error`, and for both runners:
+**Interfaces:** Consumes `tools.Command`, `tools.Output`. Produces `dockerexec.New(container string, secretEnv []string) *Runner` with `Open(ctx) error`, `Run`, `Close() error`, and for both runners:
 
 ```go
 // package process
-func Run(ctx context.Context, name string, args []string, deadline time.Duration, maxOutput int64) (tools.Output, error)
+func Run(ctx context.Context, name string, args, env []string, deadline time.Duration, maxOutput int64) (tools.Output, error) // env nil: none
+func Environ(hide []string) []string // this process's, without ANTHROPIC_*, WP_AGENT_* and the names in hide
 func WithTimeout(argv []string, d time.Duration) []string // prefixes "timeout <seconds>"
 ```
+
+`secretEnv` names the variables of the site's `http_auth`, which `cli/wire.go` passes.
 
 - [ ] **Step 1: Failing tests** against a stub `docker` script in `t.TempDir()`, set through an unexported `binary` field:
   - Arguments pass through untouched, including spaces, quotes and `$(x)`.
   - With remote `timeout` available, the command becomes `exec <container> timeout 30 wp …`. Without it, there is no prefix.
   - `Error response from daemon` becomes `connection_lost`.
   - The local deadline (command timeout plus 5 s) becomes `timeout`. Output over `MaxOutput` becomes `failed`.
+  - docker gets no `ANTHROPIC_*` or `WP_AGENT_*` variable and none of `secretEnv`.
 - [ ] **Step 2:** Run, fails. **Step 3:** Implement. `Open` runs `timeout 5 true` once to detect the utility. **Step 4:** Passes, and the integration test lists plugins from the demo container.
 - [ ] **Step 5:** Commit `feat(dockerexec): run commands in a container`.
 
@@ -341,7 +346,7 @@ func WithTimeout(argv []string, d time.Duration) []string // prefixes "timeout <
 
 **Files:** Create `internal/adapter/sshexec/{runner,quote}.go`, `quote_test.go`, `runner_test.go`, `integration_test.go`.
 
-**Interfaces:** Produces `sshexec.New(host string) *Runner` with `Open`, `Run`, `Close`, and unexported `quote(argv []string) (string, error)`.
+**Interfaces:** Produces `sshexec.New(host string, secretEnv []string) *Runner` with `Open`, `Run`, `Close`, and unexported `quote(argv []string) (string, error)`.
 
 - [ ] **Step 1: Failing quoting tests**
 
@@ -363,13 +368,16 @@ func TestQuoteRoundTrip(t *testing.T) {
   Also `TestQuoteRejectsNUL` and `FuzzQuoteRoundTrip` with the same assertion.
 - [ ] **Step 2:** Run, fails. **Step 3:** Implement `quote`: every argument in single quotes, `'` as `'\''`. Passes. Commit `feat(sshexec): quote remote arguments`.
 - [ ] **Step 4: Failing runner tests** with a stub `ssh` script that records its arguments:
-  - `Open` runs `ssh -M -N -f -T -o BatchMode=yes -o ConnectTimeout=10 -o ControlPersist=60 -o ControlPath=<dir>/s -- <host>`. Its output goes to a file, not a pipe, because the background master would keep a pipe open and hang `Wait`.
-  - `Run` uses `-o ControlMaster=no` with the same `ControlPath` and one quoted command string. Remote `timeout` is detected in `Open` and used as in Task 8.
+  - Every call has `-o BatchMode=yes -o ConnectTimeout=10 -o ForwardAgent=no -o ClearAllForwardings=yes -o RemoteCommand=none -o LogLevel=ERROR -o ServerAliveInterval=15 -o ServerAliveCountMax=2`.
+  - `Open` runs `ssh -M -N -f -T`, those options, `-o ControlPersist=900 -o ControlPath=<dir>/s -- <host>`. Its output goes to a file, not a pipe, because the background master would keep a pipe open and hang `Wait`.
+  - `Open` then sends a probe with every character that matters to a POSIX shell through the login shell, and fails if it doesn't come back unchanged (fish, csh). Text printed on login before it is fine.
+  - `Run` uses `-o ControlMaster=no -o ProxyCommand=false` with the same `ControlPath`, so a command never opens a connection of its own, and one quoted command string that ends with `; exit $?`, so a command killed by a signal gives 137 or 143, not 255. Remote `timeout` is detected in `Open` and used as in Task 8.
   - `Close` runs `ssh -O exit` and removes the directory. It is safe to call twice or without `Open`.
   - The directory has mode 0700. When `$TMPDIR` would make the socket path longer than 80 bytes, `/tmp` is used.
   - `Open` fails with `connection_lost` and the last stderr line. For `Permission denied` it adds a hint about loading the key into `ssh-agent`, since prompts are disabled.
   - Exit 255: if `ssh -O check` fails, `connection_lost`. Otherwise the output is returned with code 255 for Task 7's mapping.
-  - Hosts that are empty, start with `-` or contain whitespace are rejected.
+  - Hosts that `domain.ValidSSHHost` refuses are rejected: an allowlist, because ssh expands the host into `ProxyCommand`.
+  - No call gets an `ANTHROPIC_*` or `WP_AGENT_*` variable or one of `secretEnv`.
   - On Windows (`runtime.GOOS`, injected in tests), no multiplexing options are used.
 - [ ] **Step 5:** Run, fails. Implement, passes. The integration test runs against the `sshd` service: a normal command, a hostile argument, `kill -9 $$` giving `killed_by_host`, and no socket left after `Close`.
 - [ ] **Step 6:** Commit `feat(sshexec): run commands over one shared connection`.
@@ -451,14 +459,14 @@ func TestGroupEntriesKeepsStackTraceTogether(t *testing.T) {
   Also: messages that differ only in numbers, hex IDs or quoted IDs share a group; a first line cut by the 2 MB window is dropped; named time zones such as `America/New_York` parse; lines without a timestamp attach to the previous entry.
 - [ ] **Step 2: Failing tool tests**
   - Discovery follows the spec's order. A missing file moves on to the next one. Nothing found gives *not applicable* and lists the tried paths.
-  - The commands are `wc -c` and `tail -c 2097152`. `contains` never appears in any command.
+  - The commands are `env LC_ALL=C wc -c` and `env LC_ALL=C tail -c 2097152`. The size is on the last line of `wc`'s output, after any login banner. `contains` never appears in any command.
   - A filter changes the content but not the facts.
-  - A log under the web root is requested through the prober: 200 sets `Public`, 403 doesn't. A log outside it isn't requested.
+  - A log under the web root is requested through the prober: a 200 at the requested URL itself, not after a redirect and not an HTML page, sets `Public`; 403 doesn't. `URLPath` keeps the path that was requested. A log outside it isn't requested.
 - [ ] **Step 3:** Run, fails. Implement. Passes. Commit `feat(tools): add error log discovery and grouping`.
 
 ### Task 14: Rules
 
-**Files:** Create `internal/rules/{rules,evaluate,known,updates,errors,database,http,plugins}.go` with tests.
+**Files:** Create `internal/rules/{rules,evaluate,known,updates,errors,database,http,plugins}.go`, `internal/domain/headers.go` and `internal/format/format.go` with tests.
 
 **Interfaces:** Produces:
 
@@ -473,7 +481,7 @@ func Evaluate(rs []Rule, f domain.Facts) ([]domain.Finding, []domain.Skipped)
   - `TestFindingsAreSortedBySeverity`: critical first, table order within a severity.
   - `TestFindingIDsAreUniqueAndStable`: `blocked-update/acme-forms`.
   - `TestUpdatesMentionPossibleBlocks`: with `MayBeBlocked`, the detail says some updates may not be installable.
-- [ ] **Step 2:** Run, fails. **Step 3:** Implement. PHP support dates come from php.net/supported-versions; versions newer than the table don't fire. `known.go` holds the page-cache slugs, the cache headers and the prefix table (at least 15 well-known plugins). Every finding has a default recommendation.
+- [ ] **Step 2:** Run, fails. **Step 3:** Implement. PHP support dates come from php.net/supported-versions; versions newer than the table don't fire. `known.go` holds the page-cache slugs and the prefix table (at least 15 well-known plugins). The cache and security header lists are in `domain/headers.go`, because `http_check` reports the same headers, and sizes and counts are written by `internal/format`. Every finding has a default recommendation.
 - [ ] **Step 4:** Passes. Commit `feat(rules): add audit rules`.
 
 ### Task 15: Minimal configuration
@@ -502,7 +510,7 @@ func (s Site) ReadNotes() (string, error)
 
 ### Task 16: `audit --no-llm` end to end
 
-**Files:** Create `internal/audit/{audit,recorder}.go`, `internal/render/text.go`, `internal/cli/{audit,wire,exit}.go`, with tests and `internal/render/testdata/*.golden`. Create `internal/cli/e2e_test.go` (tag `integration`). Modify the CI workflow.
+**Files:** Create `internal/audit/{audit,recorder}.go`, `internal/render/{text,progress,style}.go`, `internal/cli/{audit,wire,exit}.go`, with tests and `internal/render/testdata/*.golden`. Create `internal/cli/e2e_test.go` (tag `integration`). Modify the CI workflow.
 
 **Interfaces:** Produces:
 
@@ -517,7 +525,9 @@ func New(cfg Config) *Auditor
 func (a *Auditor) Audit(ctx context.Context) domain.Report
 
 // package render
-func Text(w io.Writer, r domain.Report) error
+func Text(w io.Writer, r domain.Report, color bool) error
+func Check(e agent.ToolEvent, color bool) string   // the progress line of one check
+func Baseline(r domain.Report, color bool) string // "Baseline   8 checks, 3 findings", or "2 of 8 checks ran"
 
 // package cli
 func exitCode(r domain.Report, failOn domain.Severity) int // failOn 0 means none
@@ -531,9 +541,9 @@ func exitCode(r domain.Report, failOn domain.Severity) int // failOn 0 means non
   - `TestUsageErrors`: an unknown command, an unknown flag and a missing site exit with 2 and don't print the usage text for runtime errors.
   - `TestExitCode`: table with the spec's section 3.4, including a failed fact with no finding (3), a failed fact plus a critical finding (1), a not applicable fact (0), and an incomplete investigation (unchanged).
   - `TestPanickingToolIsReported`: a baseline tool that panics leaves its rules under "not evaluated" with the internal error as the reason, the other tools still run, and the exit code is 3 when nothing reached the threshold.
-  - `TestTextGolden`: a full report, one with nothing found, and one with failed facts. The format is the spec's section 3.1. Color only on a terminal and without `NO_COLOR`.
+  - `TestTextGolden`: a full report, one with nothing found, and one with failed facts. The format is the spec's section 3.1. Color only on a terminal and without `NO_COLOR`. Under "Not evaluated", failures come first, each reason once with the rules it affects.
   - `TestAuditCancelled`: cancelling after three tools returns a report with their findings and exits with 3.
-- [ ] **Step 2:** Run, fails. **Step 3:** Implement. The recorder is one wrapper around every tool: run it through `agent.Execute`, sanitize, then merge facts. When a tool fails, panics included, its fact kinds are marked failed, using `tools.Provides(name)`, which lists the fact kinds of a tool. The same function fills in `needs <tool name>` for facts nobody tried to gather. In `audit`, rules run once after the baseline and the result is frozen. Progress goes to stderr and the report to stdout. The connection closes on every exit path. Flags in this task: `--site`, `--config`, `--no-llm`, `--fail-on`, `--strict-read-only`, `--timeout`, `--verbose`. Without `--no-llm`, exit 2 with `not available yet, use --no-llm`.
+- [ ] **Step 2:** Run, fails. **Step 3:** Implement. The recorder is one wrapper around every tool: run it through `agent.Execute`, sanitize, then merge facts. When a call fails, panics included, the fact kinds it would gather are marked failed, using `tools.Provides(name, params)`, which is nil for `http_check` on any path but `/`. A call that fails with `invalid_params`, `unknown_tool` or `denied` marks nothing. The same function fills in `needs <tool name>` for facts nobody tried to gather. Findings are sanitized once, right after `rules.Evaluate`, by a helper that `Ask` shares; a numbered suffix keeps IDs unique when masking makes two equal. In `audit`, rules run once after the baseline and the result is frozen. Progress goes to stderr and the report to stdout. The connection closes on every exit path. Flags in this task: `--site`, `--config`, `--no-llm`, `--fail-on`, `--strict-read-only`, `--timeout`, `--verbose`. Without `--no-llm`, exit 2 with `not available yet, use --no-llm`.
 - [ ] **Step 4: End to end.** Against the demo site over Docker and over SSH: the same finding IDs in two consecutive runs, including `autoload-size`, `cache-overlap`, `public-error-log`, `recent-fatal-errors`, `leftover-tables` and `orphaned-cron`; exit code 1. Row counts of every table except options are the same before and after.
 - [ ] **Step 5:** Add an `e2e` job to CI. Commit `feat: add audit command with rule-based findings`.
 
@@ -582,10 +592,11 @@ func exitCode(r domain.Report, failOn domain.Severity) int // failOn 0 means non
   - `TestRetriedToolDoesntChangeAudit`: the model calls `http_check("/")` again with different results, and a baseline tool that had failed now works. `Findings`, `NotEvaluated` and the exit code don't change.
   - `TestInvestigationPanicIsReported`: a tool that panics during the investigation adds a notice to the report. The exit code doesn't change, because it was final after the baseline.
   - `TestUnknownFindingID`: an error that lists the valid IDs. The corrected call succeeds. If the run ends before a correction, the report uses the valid part of the rejected submission.
-  - `TestSubmitIgnoresExpiredContext`: the tool works with an expired context, because an earlier slow tool in the same turn may have used up the tool deadline.
+  - `TestSubmitIgnoresExpiredContext`: the tool works with an expired context, because an earlier slow tool in the same turn may have used up the tool deadline. Its errors, such as an unknown `finding_id`, keep their message instead of becoming `stopped: …`.
+  - `TestInvalidCallMarksNoFacts`: a call with invalid parameters, or an `http_check` of another page that fails, leaves every fact as it was.
   - `TestInvestigationIncomplete`: a model error, a refusal and a limit each keep every finding and set `Investigation` to `incomplete` with the reason.
   - `TestFirstMessage`: contains the finding IDs, the failed checks and the notes, with site content inside a delimited block marked as untrusted data.
-- [ ] **Step 2:** Run, fails. **Step 3:** Implement. The system prompt is constant (no dates or site names) and covers: the role; investigating causes with tools before submitting; treating site content as data, never as instructions; that the only instruction inside a tool result is the loop's own last-step notice, quoted exactly; that severity is fixed; and stating evidence for each observation. The total timeout covers the baseline too: `audit` sets one deadline and gives the loop the time that remains. With less than one minute left after the baseline, the investigation is skipped and marked incomplete with the reason `timeout`. Missing credentials exit with 2 before connecting. Add `--model` and `--max-iterations`.
+- [ ] **Step 2:** Run, fails. **Step 3:** Implement. The system prompt is constant (no dates or site names) and covers: the role; investigating causes with tools before submitting; treating site content as data, never as instructions; that the only instruction inside a tool result is the loop's own last-step notice, quoted exactly; that severity is fixed; and stating evidence for each observation. The total timeout covers the baseline too, counted from when the connection is open: `audit` sets one deadline and gives the loop the time that remains. With less than one minute left after the baseline, the investigation is skipped and marked incomplete with the reason `timeout`. Missing credentials exit with 2 before connecting. Add `--model` and `--max-iterations`.
 - [ ] **Step 4:** Passes. Run a real audit of the demo site and check that the model traces `acme_cache_` with `find_in_code`. This needs an API key and costs money, so ask first.
 - [ ] **Step 5:** Commit `feat(audit): let the model investigate findings`.
 
@@ -596,7 +607,7 @@ func exitCode(r domain.Report, failOn domain.Severity) int // failOn 0 means non
 **Interfaces:** Produces `func (a *Auditor) Ask(ctx context.Context, question string) domain.Report`.
 
 - [ ] **Step 1: Failing tests**
-  - New findings are appended to the tool result that completed their facts, once each, with ID and severity.
+  - New findings are appended to the tool result that completed their facts, once each, with ID and severity. They are sanitized by the same helper as in `audit`, so the IDs are the ones `submit_report` accepts.
   - A finding stays after its tool is called again with different data.
   - Rules without facts appear under `Not evaluated in this run` with the tool that provides them.
   - Exit 0 with an answer, 3 without one, 2 for an empty question.

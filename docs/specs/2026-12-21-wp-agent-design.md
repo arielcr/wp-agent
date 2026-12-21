@@ -88,7 +88,7 @@ Not evaluated in this run
   page-cache-miss    needs http_check
 ```
 
-`audit` shows the same section, with the reason. There are two kinds of reason:
+`audit` shows the same section, with the reason. Failures come first, each reason once with the rules it affects, so one problem, such as a wrong `path`, reads as one. There are two kinds of reason:
 
 - **Failed:** the data exists but couldn't be read, for example after a timeout. This counts towards exit code 3.
 - **Not applicable:** there is nothing to judge, for example no error log was found or a check was turned off by a flag. This doesn't affect the exit code.
@@ -133,15 +133,18 @@ Ports and adapters, with each interface declared in the package that uses it. Th
 ```
 cmd/wp-agent/          main: wiring only
 internal/
-  domain/              Finding, Severity, Report, Observation, Facts, Permission
+  domain/              Finding, Severity, Report, Observation, Facts, Permission,
+                       header lists, ValidSSHHost
   agent/               the loop; declares Model, Tool, Confirmer
   tools/               one file per tool; declares Runner, Prober
   wpcli/               builds WP-CLI argument lists, decodes JSON into facts
   rules/               the list of rules
   audit/               use cases Audit and Ask: baseline, rule evaluation, report
   sanitize/            truncation, secret masking, control characters
+  format/              counts, sizes and lines of text
   adapter/
     anthropic/         Model
+    process/           runs a local program, for both runners
     sshexec/           Runner over the system ssh binary
     dockerexec/        Runner over docker exec
     httpprobe/         Prober
@@ -195,19 +198,20 @@ type Rule struct {
 ```
 
 - `domain.Facts` is a struct with one pointer per kind. `nil` means not gathered, and a reason is kept next to it (failed or not applicable).
+- When a call fails, the kinds it would have gathered are marked as failed. `tools.Provides` gives them from the tool's name and parameters, so `http_check` on any page but the home page marks none. A call with invalid parameters, an unknown tool or a denied call marks nothing, because it read nothing.
 - Kinds are small, so one failed command doesn't discard the rest of a tool's data: site, core updates, plugins, plugin blocks, code load, themes, theme blocks, tables, options, cron, error log, home response, home page. *Plugin blocks* and *theme blocks*, the updates that can't be installed, exist only when WP-CLI can report them. *Home response* is the outcome of the request. *Home page* (timing and headers) exists only when the configured host answered 200, so no rule judges the wrong page.
 - Rules are one slice, in report order. Evaluation is a loop over it: missing facts put the rule under "not evaluated", otherwise `Check` runs. That is the whole mechanism.
 - Stored facts are deep copies, so nothing a tool does afterwards can change them.
 - Findings are always recomputed from all the facts, so there is no incremental state to get wrong.
-- Finding IDs are stable: the rule ID, plus a subject when a rule can fire more than once (`blocked-update/acme-forms`).
+- Finding IDs are stable: the rule ID, plus a subject when a rule can fire more than once (`blocked-update/acme-forms`). Findings are sanitized as soon as the rules make them, IDs included. If masking makes two IDs equal, the later one gets a numbered suffix (`#2`).
 - In `ask`, rule evaluation is attached to tools as a wrapper in the `audit` package. The loop never learns that rules exist.
 
 ### 4.2 The loop
 
-- Runs until a result has `Done`, or it reaches the iteration limit (default 20), the token budget (default 200,000, not counting input read from the prompt cache) or the total timeout (default 10 minutes, baseline included). All are configurable. **(call)**
+- Runs until a result has `Done`, or it reaches the iteration limit (default 20), the token budget (default 200,000, not counting input read from the prompt cache) or the total timeout (default 10 minutes, counted from when the connection is open, baseline included). All are configurable. **(call)**
 - Every limit keeps room for one last turn. When any of them is close, the tool result itself tells the model to submit now, so its explanations aren't lost.
 - Tool calls run one at a time. Shared hosts limit processes, and ordered logs are easier to follow. **(call)**
-- Tool failures go back to the model as structured errors with a `kind`: `invalid_params`, `unknown_tool`, `timeout`, `killed_by_host`, `connection_lost`, `site_fatal` (PHP fatal error), `denied`, `failed`. They never crash the loop. A panic inside a tool is contained the same way: the tool fails with kind `failed` and a message that asks to report the bug, its facts are marked failed, the stack trace goes to the verbose log and the run continues. In the baseline that counts towards exit code 3. During the investigation it shows in the report, but the exit code is already final. `connection_lost` ends the investigation, because every later call would fail too.
+- Tool failures go back to the model as structured errors with a `kind`: `invalid_params`, `unknown_tool`, `timeout`, `killed_by_host`, `connection_lost`, `site_fatal` (PHP fatal error), `denied`, `failed`. They never crash the loop. A panic inside a tool is contained the same way: the tool fails with kind `failed` and a message that asks to report the bug, its facts are marked failed, the panic's type and the stack trace go to the verbose log (never its value, which can hold site data) and the run continues. In the baseline that counts towards exit code 3. During the investigation it shows in the report, but the exit code is already final. `connection_lost` ends the investigation, because every later call would fail too. Once the run's time is up or it is interrupted, only the errors that this caused say so. The others, such as invalid parameters, keep their message.
 - Cancelling the context (Ctrl-C) stops the running tool, closes the connection and prints what is known so far.
 - History is append-only. Claude models tie their thinking blocks to the exact conversation, and append-only history keeps the prompt cache valid.
 - An assistant turn carries the provider's original content as an opaque value that only its adapter reads. This keeps the loop provider-neutral without losing what a provider needs back.
@@ -258,10 +262,10 @@ A narrowing parameter changes only what the model reads, never the facts. Otherw
 
 ### 5.2 `read_error_log`
 
-- **Discovery**, first match wins: `error_log` in the site config, a path in `WP_DEBUG_LOG`, `wp-content/debug.log`, then `php_errorlog` and `error_log` in the web root. If nothing is found, the result lists the paths that were tried and the log rules are not applicable.
-- Fetches at most the last 2 MB. The `contains` filter is a fixed string applied in Go, so it never reaches the server.
+- **Discovery**, in this order: `error_log` in the site config, a path in `WP_DEBUG_LOG`, `wp-content/debug.log`, then `php_errorlog` and `error_log` in the web root. The first log with content wins, otherwise the first empty one. A log that exists but can't be read is a failure, unless another log is read. If nothing is found, the result lists the paths that were tried and the log rules are not applicable.
+- Fetches at most the last 2 MB. The `contains` filter is a fixed string applied in Go, so it never reaches the server. `wc` and `tail` run under `env LC_ALL=C`, because ssh can pass the user's language and their messages are read.
 - Groups repeated entries after removing timestamps and variable numbers. Each group has a level, count, first seen and last seen.
-- If the log is under the web root, an HTTP request checks whether it is publicly readable. Only the status is kept.
+- If the log is under the web root, an HTTP request checks whether it is publicly readable: the site answers 200 at that URL itself, not after a redirect, with something other than an HTML page. The facts keep the result and the URL path that was requested, and the finding names that address before the file on the server.
 
 ### 5.3 `http_check`
 
@@ -311,24 +315,28 @@ A narrowing parameter changes only what the model reads, never the facts. Otherw
 ### 7.1 SSH
 
 - Uses the system `ssh` binary, so `~/.ssh/config`, agents, jump hosts and `known_hosts` work as usual. It never prompts (`BatchMode`).
-- One master connection per run, opened explicitly at the start and reused by every call (`ControlMaster`). It is closed at the end. `ControlPersist` with a short idle time cleans up if the process is killed.
+- One master connection per run, opened explicitly at the start and reused by every call (`ControlMaster`). It is closed at the end. `ControlPersist` of 15 minutes cleans up if the process is killed, so a killed run leaves the master that long.
+- Every call passes `ForwardAgent=no`, `ClearAllForwardings=yes` and `RemoteCommand=none`, so the audited host gets no access to the user's agent or ports and the user's configuration can't replace the command. Commands that use the master also pass `ProxyCommand=false`: one never opens a connection of its own, so it runs through the live master or not at all.
+- ssh gets the user's environment without any `ANTHROPIC_*` or `WP_AGENT_*` variable and without the variables named in the site's `http_auth`, so a `SendEnv` in the user's configuration can't send them to the host.
+- The host must pass an allowlist (`domain.ValidSSHHost`: ASCII letters and digits, with `. _ - :` in the host and `. _ - + @` in the user, neither part starting with `-`), because ssh expands it into `ProxyCommand` and `Match exec`. Other names need an alias in `~/.ssh/config`.
 - The master's output must not share a pipe with the CLI, or waiting for it can hang.
 - The socket lives in a private temp directory with a very short name, because socket paths are limited to about 104 characters and macOS temp paths already use half of that.
 - Windows OpenSSH has no multiplexing. Windows builds open one connection per call. **(call)**
-- **Quoting happens in one function.** Tools hand over an argument list. The SSH adapter quotes every argument for a POSIX shell and rejects NUL bytes. It is tested with a table of hostile inputs, a round trip through a real `sh`, and a fuzz test.
-- Exit code 255 is ambiguous: a lost connection, a PHP fatal error and a killed process can all produce it. They are told apart in this order: a PHP fatal message in the output, then whether the master connection is still alive. WP-CLI usually catches a fatal error and exits with 1, so the message counts with any non-zero code. With no fatal message and a live master, or with exit code 137, the error is "killed by host", with a hint about hosting limits.
+- **Quoting happens in one function.** Tools hand over an argument list. The SSH adapter quotes every argument for a POSIX shell and rejects NUL bytes. It is tested with a table of hostile inputs, a round trip through a real `sh`, and a fuzz test. `Open` sends a probe with every character that matters through the account's login shell and refuses to go on if it doesn't come back unchanged, as with fish or csh.
+- Every command ends with the fixed suffix `; exit $?`. A login shell given one command replaces itself with it, so a command killed by a signal would make ssh exit with 255. With the suffix the shell reports 128 plus the signal: 137 for a kill, 143 for a timeout.
+- Exit code 255 is ambiguous: a lost connection, a PHP fatal error and a killed process can all produce it. They are told apart in this order: whether the master connection is still alive, then a PHP fatal message in the output. WP-CLI usually catches a fatal error and exits with 1, so the message counts with any non-zero code. With no fatal message and a live master, or with exit code 137, the error is "killed by host", with a hint about hosting limits.
 - Each tool has its own timeout, 30 seconds by default. Stopping the local client doesn't stop the remote command, so commands run under the server's `timeout` utility when it has one, in Docker too. That is checked once per run. Without it, only the local side stops, and the verbose log says so.
 
 ### 7.2 Docker
 
-`docker exec` with an argument list and a container name from the config. No shell is involved. It serves the demo site and local development.
+`docker exec` with an argument list and a container name from the config. No shell is involved, and docker gets the same environment as ssh. It serves the demo site and local development.
 
 ### 7.3 What "read-only" means
 
 No changes to content, configuration or code. Two documented exceptions:
 
 1. **Update data.** Listing plugins, themes and core updates refreshes the update data that WordPress caches in its database, as the dashboard does.
-2. **Site code runs.** WP-CLI loads WordPress, and `list_plugins` and `list_themes` also load plugins and the theme. That code does whatever it does on any page load, which can include writing its own options.
+2. **Site code runs.** WP-CLI loads WordPress, and `list_plugins` and `list_themes` also load plugins and the theme. That code does whatever it does on any page load, which can include writing its own options. The HTTP requests are ordinary page views too: they run the site's code, WP-Cron included where it isn't disabled.
 
 `--strict-read-only` reduces both to the minimum **(call)**: no update refresh, no plugins or theme loaded, and the core update check is skipped, because WP-CLI has no way to run it without refreshing. The report says that update data may be stale and lists what wasn't evaluated. Must-use plugins still load, because WP-CLI can't skip them.
 
@@ -383,6 +391,7 @@ A project config can come from a cloned repository, so it is treated as untruste
 - `notes` must be inside the directory of the config file that names it, and has a size limit.
 - Host and container names are validated and can't start with `-`.
 - No setting runs a command on the user's machine.
+- On Unix, a config file that its group or others can write to is refused, and so is a directory that others can write to without the sticky bit, because the file chooses programs and files on servers. A symlinked config is followed: the checks apply to the real file and to the directories of both, and notes are relative to the real file. Anything but a regular file, such as a named pipe, is refused before it is opened.
 
 ## 8. The mutating tool: `update_plugin`
 
