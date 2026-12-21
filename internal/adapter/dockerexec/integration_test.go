@@ -14,6 +14,7 @@ import (
 
 	"github.com/arielcr/wp-agent/internal/adapter/dockerexec"
 	"github.com/arielcr/wp-agent/internal/domain"
+	"github.com/arielcr/wp-agent/internal/testenv"
 	"github.com/arielcr/wp-agent/internal/tools"
 )
 
@@ -34,7 +35,7 @@ func openDemo(t *testing.T) *dockerexec.Runner {
 	t.Helper()
 	r := dockerexec.New(demoContainer, nil)
 	if err := r.Open(t.Context()); err != nil {
-		t.Skipf("the demo container is not running (%v): run `make demo-up`", err)
+		testenv.Unavailable(t, "the demo container is not running (%v): run `make demo-up`", err)
 	}
 	t.Cleanup(func() { _ = r.Close() })
 	return r
@@ -84,7 +85,7 @@ func TestIntegrationUnknownContainer(t *testing.T) {
 
 	require.Error(t, err)
 	if strings.Contains(err.Error(), "PATH") {
-		t.Skip("docker is not installed")
+		testenv.Unavailable(t, "docker is not installed")
 	}
 	assert.Equal(t, domain.KindConnectionLost, domain.KindOf(err))
 }

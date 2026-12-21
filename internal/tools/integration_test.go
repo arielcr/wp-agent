@@ -15,6 +15,7 @@ import (
 	"github.com/arielcr/wp-agent/internal/adapter/httpprobe"
 	"github.com/arielcr/wp-agent/internal/agent"
 	"github.com/arielcr/wp-agent/internal/domain"
+	"github.com/arielcr/wp-agent/internal/testenv"
 	"github.com/arielcr/wp-agent/internal/tools"
 	"github.com/arielcr/wp-agent/internal/wpcli"
 )
@@ -30,7 +31,7 @@ const (
 func TestIntegrationBaselineAgainstDemo(t *testing.T) {
 	r := dockerexec.New(demoContainer, nil)
 	if err := r.Open(t.Context()); err != nil {
-		t.Skipf("the demo container is not running (%v): run `make demo-up`", err)
+		testenv.Unavailable(t, "the demo container is not running (%v): run `make demo-up`", err)
 	}
 	t.Cleanup(func() { _ = r.Close() })
 

@@ -40,3 +40,5 @@ jobs:
           go-version-file: go.mod
       - run: make demo-up demo-ssh-up
       - run: make integration
+        env:
+          WP_AGENT_REQUIRE_DEMO: "1"

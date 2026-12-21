@@ -18,6 +18,7 @@ import (
 
 	"github.com/arielcr/wp-agent/internal/adapter/sshexec"
 	"github.com/arielcr/wp-agent/internal/domain"
+	"github.com/arielcr/wp-agent/internal/testenv"
 	"github.com/arielcr/wp-agent/internal/tools"
 )
 
@@ -48,12 +49,12 @@ func demoEnv(t *testing.T) (tmp string) {
 	}
 	realSSH, err := exec.LookPath("ssh")
 	if err != nil {
-		t.Skip("ssh is not installed")
+		testenv.Unavailable(t, "ssh is not installed")
 	}
 	_, file, _, _ := runtime.Caller(0)
 	config := filepath.Join(filepath.Dir(file), "..", "..", "..", "demo", ".ssh", "config")
 	if _, err := os.Stat(config); err != nil {
-		t.Skip("the demo SSH keys do not exist: run `make demo-up demo-ssh-up`")
+		testenv.Unavailable(t, "the demo SSH keys do not exist: run `make demo-up demo-ssh-up`")
 	}
 
 	bin := t.TempDir()
@@ -84,7 +85,7 @@ func openDemoAs(t *testing.T, host string) (r *sshexec.Runner, tmp string) {
 	// or a broken option would hide behind a skipped test.
 	conn, err := net.DialTimeout("tcp", demoAddr, time.Second)
 	if err != nil {
-		t.Skipf("the demo SSH server is not running (%v): run `make demo-up demo-ssh-up`", err)
+		testenv.Unavailable(t, "the demo SSH server is not running (%v): run `make demo-up demo-ssh-up`", err)
 	}
 	_ = conn.Close()
 	r = sshexec.New(host, nil)
@@ -220,7 +221,7 @@ func TestIntegrationUnknownHost(t *testing.T) {
 func assertNoSSHProcess(t *testing.T, tmp string) {
 	t.Helper()
 	if _, err := exec.LookPath("pgrep"); err != nil {
-		t.Skip("pgrep is not installed")
+		testenv.Unavailable(t, "pgrep is not installed")
 	}
 	assert.Eventually(t, func() bool {
 		return exec.Command("pgrep", "-f", tmp).Run() != nil //nolint:gosec // A fixed program; tmp is a directory the test made.

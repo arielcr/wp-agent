@@ -17,6 +17,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/arielcr/wp-agent/internal/testenv"
 )
 
 // The demo site. Other tests share it, so these only read from it.
@@ -44,14 +46,14 @@ const demoConfig = `sites:
     path: /var/www/html
 `
 
-// requireDemo skips the test when the demo doesn't answer. It never looks at
+// requireDemo skips the test (or fails it, under WP_AGENT_REQUIRE_DEMO=1) when the demo doesn't answer. It never looks at
 // the audit itself: a broken audit must fail, not skip.
 func requireDemo(t *testing.T) {
 	t.Helper()
 	client := http.Client{Timeout: 5 * time.Second}
 	res, err := client.Get(demoURL)
 	if err != nil {
-		t.Skipf("the demo site is not running (%v): run `make demo-up`", err)
+		testenv.Unavailable(t, "the demo site is not running (%v): run `make demo-up`", err)
 	}
 	_ = res.Body.Close()
 }
@@ -63,7 +65,7 @@ func demoSSHSetup(t *testing.T) {
 	t.Helper()
 	conn, err := net.DialTimeout("tcp", demoSSH, time.Second)
 	if err != nil {
-		t.Skipf("the demo SSH server is not running (%v): run `make demo-ssh-up`", err)
+		testenv.Unavailable(t, "the demo SSH server is not running (%v): run `make demo-ssh-up`", err)
 	}
 	_ = conn.Close()
 	realSSH, err := exec.LookPath("ssh")
