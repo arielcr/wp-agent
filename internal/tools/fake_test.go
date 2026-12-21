@@ -2,6 +2,7 @@ package tools
 
 import (
 	"context"
+	"errors"
 	"io/fs"
 	"os"
 	"path"
@@ -113,4 +114,42 @@ func errorFixture(t *testing.T, version, name string) Output {
 	require.NoError(t, err)
 	out.ExitCode = n
 	return out
+}
+
+// fakeProber answers requests from a script: for each path, the steps are
+// used in order. It fails the test on a request it has no step for.
+type fakeProber struct {
+	t     *testing.T
+	steps map[string][]probeStep
+	// Calls lists the paths requested, in order.
+	Calls []string
+}
+
+type probeStep struct {
+	res Response
+	err error
+}
+
+func newFakeProber(t *testing.T) *fakeProber {
+	t.Helper()
+	return &fakeProber{t: t, steps: map[string][]probeStep{}}
+}
+
+// Then adds the next answer for path.
+func (f *fakeProber) Then(path string, res Response, err error) *fakeProber {
+	f.steps[path] = append(f.steps[path], probeStep{res: res, err: err})
+	return f
+}
+
+// Get implements Prober.
+func (f *fakeProber) Get(_ context.Context, path string) (Response, error) {
+	f.t.Helper()
+	f.Calls = append(f.Calls, path)
+	steps := f.steps[path]
+	if len(steps) == 0 {
+		f.t.Errorf("unexpected request for %q", path)
+		return Response{}, errors.New("unexpected request")
+	}
+	f.steps[path] = steps[1:]
+	return steps[0].res, steps[0].err
 }

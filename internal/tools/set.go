@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/arielcr/wp-agent/internal/agent"
+	"github.com/arielcr/wp-agent/internal/domain"
 	"github.com/arielcr/wp-agent/internal/wpcli"
 )
 
@@ -81,7 +82,17 @@ type Set struct {
 func New(env Env) *Set { return &Set{env: env} }
 
 // Baseline returns the tools the audit always runs first.
-func (s *Set) Baseline() []agent.Tool { return nil }
+//
+// Later tools go before http_check, in the order of the design's table.
+func (s *Set) Baseline() []agent.Tool {
+	return []agent.Tool{s.httpCheck()}
+}
+
+// Provides maps the name of each baseline tool to the kinds of facts it gathers.
+// The audit marks these kinds as failed when the tool fails.
+var Provides = map[string][]domain.FactKind{
+	"http_check": {domain.FactHomeResponse, domain.FactHomePage},
+}
 
 // Investigation returns the tools the model uses to dig deeper.
 func (s *Set) Investigation() []agent.Tool { return nil }

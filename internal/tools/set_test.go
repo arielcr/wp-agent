@@ -116,8 +116,18 @@ func TestContentDir(t *testing.T) {
 	})
 }
 
-func TestNewSetHasNoToolsYet(t *testing.T) {
-	s := New(Env{})
-	assert.Empty(t, s.Baseline())
-	assert.Empty(t, s.Investigation())
+func TestBaselineToolsAreUnique(t *testing.T) {
+	seen := map[string]bool{}
+	for _, tool := range New(Env{}).Baseline() {
+		assert.False(t, seen[tool.Name()], "duplicate tool %s", tool.Name())
+		seen[tool.Name()] = true
+	}
+	assert.True(t, seen["http_check"])
+}
+
+func TestEveryBaselineToolProvidesFacts(t *testing.T) {
+	for _, tool := range New(Env{}).Baseline() {
+		assert.NotEmpty(t, Provides[tool.Name()], "Provides has no entry for %s", tool.Name())
+	}
+	assert.Equal(t, []domain.FactKind{domain.FactHomeResponse, domain.FactHomePage}, Provides["http_check"])
 }
