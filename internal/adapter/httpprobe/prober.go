@@ -29,6 +29,8 @@ const (
 	maxRedirects = 5
 	// maxBody is how much of a response body is read before it is dropped.
 	maxBody = 1 << 20
+	// maxPathBytes is the longest path the model may ask for.
+	maxPathBytes = 2000
 )
 
 // BasicAuth is the HTTP basic authentication of a protected site.
@@ -50,6 +52,10 @@ type Prober struct {
 var _ tools.Prober = (*Prober)(nil)
 
 // New returns a Prober for the site at base. auth may be nil.
+//
+// Requests use the proxy from the environment (HTTP_PROXY, HTTPS_PROXY and
+// NO_PROXY), like any Go program. That is the user's own network setup, not
+// something the model can change.
 func New(base *url.URL, auth *BasicAuth, userAgent string) *Prober {
 	return &Prober{
 		base:      base,
@@ -88,8 +94,9 @@ func (p *Prober) Get(ctx context.Context, path string) (tools.Response, error) {
 		if !ok {
 			return res, nil
 		}
-		if !p.follows(u, target) {
-			res.RedirectHost = target.Host
+		if reason := p.refusal(u, target); reason != "" {
+			res.RefusedRedirect = publicURL(target)
+			res.RefusedReason = reason
 			return res, nil
 		}
 		if hops == maxRedirects {
@@ -181,24 +188,88 @@ func redirectTarget(res tools.Response, from *url.URL) (*url.URL, bool) {
 	return target, true
 }
 
-// follows reports whether a redirect from one URL to another stays on the
-// site: same host and port as the base URL, and never from https to http. An
-// upgrade from http to https on the default ports counts as the same host.
-func (p *Prober) follows(from, to *url.URL) bool {
-	if to.User != nil || (to.Scheme != "http" && to.Scheme != "https") {
-		return false
+// Reasons a redirect is not followed.
+const (
+	reasonHost        = "it goes to another host"
+	reasonPort        = "it goes to another port"
+	reasonDowngrade   = "it goes from https to http"
+	reasonCredentials = "the URL contains credentials"
+	reasonPath        = "it leaves the site's path"
+	reasonCron        = "it runs wp-cron.php"
+)
+
+// refusal explains why a redirect from one URL to another is not followed, or
+// returns "" when it is. A redirect stays on the site: same host and port as
+// the base URL, never from https to http, under the base path and never to
+// wp-cron.php. An upgrade from http to https on the default ports counts as
+// the same host. The site may add a query string to the target.
+func (p *Prober) refusal(from, to *url.URL) string {
+	switch {
+	case to.User != nil:
+		return reasonCredentials
+	case (to.Scheme != "http" && to.Scheme != "https") || !strings.EqualFold(to.Hostname(), p.base.Hostname()):
+		return reasonHost
+	case from.Scheme == "https" && to.Scheme == "http":
+		return reasonDowngrade
+	case !p.samePort(to):
+		return reasonPort
 	}
-	if from.Scheme == "https" && to.Scheme == "http" {
-		return false
+	if err := checkSegments(to.EscapedPath()); err != nil {
+		if errors.Is(err, errCron) {
+			return reasonCron
+		}
+		return reasonPath
 	}
-	if !strings.EqualFold(to.Hostname(), p.base.Hostname()) {
-		return false
+	if base := strings.TrimRight(p.base.EscapedPath(), "/"); to.EscapedPath() != base && !strings.HasPrefix(to.EscapedPath(), base+"/") {
+		return reasonPath
 	}
-	if effectivePort(to) == effectivePort(p.base) {
+	return ""
+}
+
+// samePort reports whether u is on the base's port, or is the https upgrade of
+// a base on the default http port.
+func (p *Prober) samePort(u *url.URL) bool {
+	if effectivePort(u) == effectivePort(p.base) {
 		return true
 	}
 	return p.base.Scheme == "http" && effectivePort(p.base) == "80" &&
-		to.Scheme == "https" && effectivePort(to) == "443"
+		u.Scheme == "https" && effectivePort(u) == "443"
+}
+
+// publicURL is u without credentials, query and fragment: what the model may see.
+func publicURL(u *url.URL) string {
+	c := *u
+	c.User, c.RawQuery, c.Fragment, c.RawFragment, c.ForceQuery = nil, "", "", "", false
+	return c.String()
+}
+
+var (
+	errCron    = errors.New("wp-cron.php")
+	errSegment = errors.New("bad segment")
+)
+
+// checkSegments rejects an escaped path with a wp-cron.php segment, a "." or
+// ".." segment, or a segment that hides a slash, a backslash or a control
+// character behind percent-encoding. Each segment is decoded, cut at ";" and
+// stripped of trailing dots and spaces before it is compared, because some
+// servers ignore those. It returns errCron or errSegment.
+func checkSegments(escaped string) error {
+	for seg := range strings.SplitSeq(escaped, "/") {
+		dec, err := url.PathUnescape(seg)
+		if err != nil {
+			return errSegment
+		}
+		name, _, _ := strings.Cut(dec, ";")
+		name = strings.TrimRight(name, ". ")
+		switch {
+		case strings.EqualFold(name, "wp-cron.php"):
+			return errCron
+		case dec == "." || dec == "..", strings.ContainsAny(dec, `/\`),
+			strings.ContainsFunc(dec, func(r rune) bool { return r < 0x20 || r == 0x7f }):
+			return errSegment
+		}
+	}
+	return nil
 }
 
 // sendsCredentials reports whether basic authentication may go to u: only to
@@ -240,21 +311,14 @@ func (p *Prober) resolve(reqPath string) (*url.URL, error) {
 			return nil, reject("it contains a control character")
 		}
 	}
-	for seg := range strings.SplitSeq(reqPath, "/") {
-		dec, err := url.PathUnescape(seg)
-		if err != nil {
-			return nil, reject("it has an invalid percent-encoding")
-		}
-		switch {
-		case dec == "." || dec == "..":
-			return nil, reject(`it has a "." or ".." segment`)
-		case strings.EqualFold(dec, "wp-cron.php"):
-			return nil, reject("wp-cron.php is not allowed, because requesting it runs scheduled jobs")
-		case strings.ContainsAny(dec, `/\`):
-			return nil, reject("it has an encoded slash or backslash")
-		case strings.ContainsFunc(dec, func(r rune) bool { return r < 0x20 || r == 0x7f }):
-			return nil, reject("it contains an encoded control character")
-		}
+	if len(reqPath) > maxPathBytes {
+		return nil, reject(fmt.Sprintf("it is longer than %d bytes", maxPathBytes))
+	}
+	switch err := checkSegments(reqPath); {
+	case errors.Is(err, errCron):
+		return nil, reject("wp-cron.php is not allowed, because requesting it runs scheduled jobs")
+	case err != nil:
+		return nil, reject(`it has an invalid percent-encoding, a "." or ".." segment, or an encoded slash, backslash or control character`)
 	}
 
 	basePath := strings.TrimRight(p.base.EscapedPath(), "/")

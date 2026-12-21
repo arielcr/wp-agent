@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/arielcr/wp-agent/internal/agent"
 	"github.com/arielcr/wp-agent/internal/domain"
@@ -21,6 +22,8 @@ const (
 	homeRequests = 3
 	// maxHeaderBytes caps the header lines in a tool's content.
 	maxHeaderBytes = 4000
+	// maxHeaderValue caps one header value.
+	maxHeaderValue = 1000
 )
 
 // reportedHeaders are the only response headers that reach the facts and the
@@ -98,8 +101,8 @@ func (t *httpCheck) page(ctx context.Context, path string) (agent.Result, error)
 	}
 	var b strings.Builder
 	writeResponse(&b, res, res.TTFB, "Time to first byte")
-	if res.RedirectHost != "" {
-		fmt.Fprintf(&b, "The page redirects to another host, %s. The redirect was not followed.\n", res.RedirectHost)
+	if res.RefusedRedirect != "" {
+		fmt.Fprintf(&b, "The page redirects to %s and the redirect was not followed: %s.\n", res.RefusedRedirect, res.RefusedReason)
 	}
 	b.WriteString(timingNote)
 	return agent.Result{Content: b.String(), Summary: summarize(res)}, nil
@@ -120,13 +123,13 @@ func (t *httpCheck) home(ctx context.Context) (agent.Result, error) {
 			"request failed: "+te.Message), nil
 	}
 
-	facts := domain.HomeResponseFacts{URL: first.URL, Status: first.Status, RedirectHost: first.RedirectHost}
+	facts := domain.HomeResponseFacts{URL: first.URL, Status: first.Status, RefusedRedirect: first.RefusedRedirect, RefusedReason: first.RefusedReason}
 	switch {
-	case first.RedirectHost != "":
+	case first.RefusedRedirect != "":
 		return t.homeDown(facts,
-			"the home page redirects to another host, "+first.RedirectHost,
-			fmt.Sprintf("The home page answered %d and redirects to another host, %s. The redirect was not followed.\n%s",
-				first.Status, first.RedirectHost, timingNote),
+			fmt.Sprintf("the home page redirects to %s and the redirect was not followed: %s", first.RefusedRedirect, first.RefusedReason),
+			fmt.Sprintf("The home page answered %d and redirects to %s. The redirect was not followed: %s.\n%s",
+				first.Status, first.RefusedRedirect, first.RefusedReason, timingNote),
 			summarize(first)), nil
 	case first.Status != http.StatusOK:
 		reason := fmt.Sprintf("the home page answered %d", first.Status)
@@ -146,7 +149,10 @@ func (t *httpCheck) home(ctx context.Context) (agent.Result, error) {
 			notes = append(notes, fmt.Sprintf("Request %d failed: %s", i, te.Message))
 		case err != nil:
 			return agent.Result{}, err
-		case res.Status != http.StatusOK || res.RedirectHost != "":
+		case res.RefusedRedirect != "":
+			notes = append(notes, fmt.Sprintf("Request %d redirected to %s, which was not followed (%s), and was left out.",
+				i, res.RefusedRedirect, res.RefusedReason))
+		case res.Status != http.StatusOK:
 			notes = append(notes, fmt.Sprintf("Request %d answered %d and was left out.", i, res.Status))
 		default:
 			good = append(good, res)
@@ -204,8 +210,8 @@ func (s *Set) siteURL() string {
 }
 
 func summarize(res Response) string {
-	if res.RedirectHost != "" {
-		return fmt.Sprintf("%d, redirects to %s", res.Status, res.RedirectHost)
+	if res.RefusedRedirect != "" {
+		return fmt.Sprintf("%d, redirect to %s refused", res.Status, res.RefusedRedirect)
 	}
 	return fmt.Sprintf("%d, first byte in %d ms", res.Status, res.TTFB.Milliseconds())
 }
@@ -228,8 +234,12 @@ func writeResponse(b *strings.Builder, res Response, ttfb time.Duration, ttfbLab
 		b.WriteString("Headers: none of the reported ones were present.\n")
 	}
 
+	// A missing header on an error page says nothing about the site.
 	var missing []string
 	for _, name := range securityHeaders {
+		if res.Status != http.StatusOK {
+			break
+		}
 		if name == "Strict-Transport-Security" && !strings.HasPrefix(res.URL, "https://") {
 			continue
 		}
@@ -247,10 +257,32 @@ func pickHeaders(h http.Header) http.Header {
 	out := http.Header{}
 	for _, name := range reportedHeaders {
 		if vals := h.Values(name); len(vals) > 0 {
-			out[name] = slices.Clone(vals)
+			out[name] = cutValues(vals)
 		}
 	}
 	return out
+}
+
+// cutValues returns copies of header values cut at maxHeaderValue bytes.
+func cutValues(vals []string) []string {
+	out := make([]string, len(vals))
+	for i, v := range vals {
+		out[i] = cutBytes(v, maxHeaderValue)
+	}
+	return out
+}
+
+// cutBytes shortens s to at most n bytes, ellipsis included, on a rune boundary.
+func cutBytes(s string, n int) string {
+	const ellipsis = "…"
+	if len(s) <= n {
+		return s
+	}
+	end := n - len(ellipsis)
+	for end > 0 && !utf8.RuneStart(s[end]) {
+		end--
+	}
+	return s[:end] + ellipsis
 }
 
 // median returns the middle value of ds, or the mean of the two middle ones.

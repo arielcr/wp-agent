@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -37,6 +38,7 @@ func TestResolve(t *testing.T) {
 		{"https://example.com", "/caf\u00e9/", "https://example.com/caf%C3%A9/"},
 		{"https://example.com", "/a%20b", "https://example.com/a%20b"},
 		{"https://example.com", "/%252e%252e/x", "https://example.com/%252e%252e/x"},
+		{"https://example.com", "/" + strings.Repeat("a", 1999), "https://example.com/" + strings.Repeat("a", 1999)},
 	}
 	for _, tt := range tests {
 		t.Run(tt.base+tt.path, func(t *testing.T) {
@@ -52,7 +54,8 @@ func TestResolveRejects(t *testing.T) {
 	paths := []string{
 		"", "//evil.example/x", "about", "https://evil.example/", `/\evil.example`, `/a\b`,
 		"/a?b=1", "/a#b", "/../x", "/a/..", "/./x", "/%2e%2e/x", "/%2E/x", "/a/%2e%2E/b",
-		"/wp-cron.php", "/WP-Cron.php", "/a/wp-cron.php/b", "/wp%2dcron.php", "/wp-cron%2Ephp",
+		"/wp-cron.php", "/WP-Cron.php", "/wp-cron.php.", "/wp-cron.php%20", "/wp-cron.php;x", "/wp-cron.php. .", "/%57p-cron.php",
+		"/" + strings.Repeat("a", 2001), "/a/wp-cron.php/b", "/wp%2dcron.php", "/wp-cron%2Ephp",
 		"/a%2fb", "/a%5cb", "/a%00b", "/a\x00b", "/a\nb", "/a\tb", "/a\x7fb", "/%zz",
 	}
 	// /wp%2dcron.php is a different segment for the server only if the server
@@ -92,7 +95,7 @@ func TestGetSendsUserAgentAndAuthAndKeepsNoCookies(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, srv.URL+"/next", res.URL)
 	assert.Equal(t, 200, res.Status)
-	assert.Empty(t, res.RedirectHost)
+	assert.Empty(t, res.RefusedRedirect)
 	assert.Equal(t, "1", res.Header.Get("X-Test"))
 	assert.GreaterOrEqual(t, res.Total, res.TTFB)
 
@@ -169,7 +172,7 @@ func TestGetStopsAtRedirectToAnotherHost(t *testing.T) {
 	}))
 	defer other.Close()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		http.Redirect(w, r, other.URL+"/x", http.StatusFound)
+		http.Redirect(w, r, other.URL+"/x?token=abc#frag", http.StatusFound)
 	}))
 	defer srv.Close()
 
@@ -177,33 +180,94 @@ func TestGetStopsAtRedirectToAnotherHost(t *testing.T) {
 	res, err := p.Get(context.Background(), "/")
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusFound, res.Status)
-	assert.Equal(t, mustParse(t, other.URL).Host, res.RedirectHost)
+	assert.Equal(t, other.URL+"/x", res.RefusedRedirect, "no query or fragment")
+	assert.Equal(t, "it goes to another port", res.RefusedReason)
 	assert.Equal(t, srv.URL+"/", res.URL)
 	assert.Zero(t, otherHits.Load())
 }
 
-func TestFollows(t *testing.T) {
+func TestGetRefusesRedirectsThatBreakTheSiteRules(t *testing.T) {
 	tests := []struct {
-		name, base, current, target string
-		want                        bool
+		name, base, location, wantRedirect, wantReason string
 	}{
-		{"same", "https://example.com", "https://example.com/a", "https://example.com/b", true},
-		{"case", "https://example.com", "https://example.com/a", "https://EXAMPLE.com/b", true},
-		{"explicit default port", "https://example.com", "https://example.com/a", "https://example.com:443/b", true},
-		{"other host", "https://example.com", "https://example.com/a", "https://evil.example/b", false},
-		{"subdomain", "https://example.com", "https://example.com/a", "https://www.example.com/b", false},
-		{"other port", "https://example.com", "https://example.com/a", "https://example.com:8443/b", false},
-		{"https to http", "https://example.com", "https://example.com/a", "http://example.com/b", false},
-		{"http to https", "http://example.com", "http://example.com/a", "https://example.com/b", true},
-		{"http to https, custom port", "http://example.com:8080", "http://example.com:8080/a", "https://example.com/b", false},
-		{"https back to http after upgrade", "http://example.com", "https://example.com/a", "http://example.com/b", false},
-		{"other scheme", "https://example.com", "https://example.com/a", "ftp://example.com/b", false},
-		{"userinfo", "https://example.com", "https://example.com/a", "https://u:p@example.com/b", false},
+		{"wp-cron", "", "/wp-cron.php", "/wp-cron.php", "it runs wp-cron.php"},
+		{"wp-cron with a query", "", "/wp-cron.php?doing_wp_cron", "/wp-cron.php", "it runs wp-cron.php"},
+		{"wp-cron encoded", "", "/%57p-cron.php", "/%57p-cron.php", "it runs wp-cron.php"},
+		{"wp-cron in a subdirectory", "", "/a/WP-CRON.php/b", "/a/WP-CRON.php/b", "it runs wp-cron.php"},
+		{"wp-cron with a trailing dot", "", "/wp-cron.php.", "/wp-cron.php.", "it runs wp-cron.php"},
+		{"outside the base path", "/blog", "/other/", "/other/", "it leaves the site's path"},
+		{"sibling of the base path", "/blog", "/blogger/", "/blogger/", "it leaves the site's path"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var mu sync.Mutex
+			var paths []string
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				mu.Lock()
+				paths = append(paths, r.URL.EscapedPath())
+				mu.Unlock()
+				if r.URL.Path == tt.base+"/start" {
+					w.Header().Set("Location", tt.location)
+					w.WriteHeader(http.StatusFound)
+				}
+			}))
+			defer srv.Close()
+
+			res, err := New(mustParse(t, srv.URL+tt.base), &BasicAuth{Username: "u", Password: "p"}, "ua").Get(context.Background(), "/start")
+			require.NoError(t, err)
+			assert.Equal(t, srv.URL+tt.wantRedirect, res.RefusedRedirect)
+			assert.Equal(t, tt.wantReason, res.RefusedReason)
+			mu.Lock()
+			defer mu.Unlock()
+			assert.Equal(t, []string{tt.base + "/start"}, paths, "the refused target gets no request")
+		})
+	}
+}
+
+func TestGetFollowsRedirectsWithAQueryString(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/start" {
+			http.Redirect(w, r, "/login?redirect_to=%2Fabout", http.StatusFound)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+	res, err := New(mustParse(t, srv.URL), nil, "ua").Get(context.Background(), "/start")
+	require.NoError(t, err)
+	assert.Equal(t, 200, res.Status)
+	assert.Empty(t, res.RefusedRedirect)
+}
+
+func TestRefusal(t *testing.T) {
+	tests := []struct {
+		name, base, current, target, want string
+	}{
+		{"same", "https://example.com", "https://example.com/a", "https://example.com/b", ""},
+		{"case", "https://example.com", "https://example.com/a", "https://EXAMPLE.com/b", ""},
+		{"explicit default port", "https://example.com", "https://example.com/a", "https://example.com:443/b", ""},
+		{"query", "https://example.com", "https://example.com/a", "https://example.com/b?x=1", ""},
+		{"other host", "https://example.com", "https://example.com/a", "https://evil.example/b", "it goes to another host"},
+		{"subdomain", "https://example.com", "https://example.com/a", "https://www.example.com/b", "it goes to another host"},
+		{"other port", "https://example.com", "https://example.com/a", "https://example.com:8443/b", "it goes to another port"},
+		{"https to http", "https://example.com", "https://example.com/a", "http://example.com/b", "it goes from https to http"},
+		{"http to https", "http://example.com", "http://example.com/a", "https://example.com/b", ""},
+		{"http to https, custom port", "http://example.com:8080", "http://example.com:8080/a", "https://example.com/b", "it goes to another port"},
+		{"https back to http after upgrade", "http://example.com", "https://example.com/a", "http://example.com/b", "it goes from https to http"},
+		{"other scheme", "https://example.com", "https://example.com/a", "ftp://example.com/b", "it goes to another host"},
+		{"userinfo", "https://example.com", "https://example.com/a", "https://u:p@example.com/b", "the URL contains credentials"},
+		{"wp-cron", "https://example.com", "https://example.com/a", "https://example.com/wp-cron.php", "it runs wp-cron.php"},
+		{"wp-cron with space", "https://example.com", "https://example.com/a", "https://example.com/wp-cron.php%20", "it runs wp-cron.php"},
+		{"wp-cron with semicolon", "https://example.com", "https://example.com/a", "https://example.com/wp-cron.php;x", "it runs wp-cron.php"},
+		{"base path", "https://example.com/blog", "https://example.com/blog/a", "https://example.com/blog/b", ""},
+		{"base path itself", "https://example.com/blog", "https://example.com/blog/a", "https://example.com/blog", ""},
+		{"outside base path", "https://example.com/blog", "https://example.com/blog/a", "https://example.com/shop/", "it leaves the site's path"},
+		{"encoded base path escape", "https://example.com/blog", "https://example.com/blog/a", "https://example.com/blog%2F..%2Fshop", "it leaves the site's path"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			p := New(mustParse(t, tt.base), nil, "ua")
-			assert.Equal(t, tt.want, p.follows(mustParse(t, tt.current), mustParse(t, tt.target)))
+			assert.Equal(t, tt.want, p.refusal(mustParse(t, tt.current), mustParse(t, tt.target)))
 		})
 	}
 }

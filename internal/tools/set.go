@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"path"
+	"slices"
 	"strings"
 	"time"
 
@@ -42,11 +43,15 @@ type Runner interface {
 type Response struct {
 	URL    string
 	Status int
-	// RedirectHost is set when the site redirects to another host. That
-	// redirect is reported, not followed.
-	RedirectHost string
-	TTFB, Total  time.Duration
-	Header       http.Header
+	// RefusedRedirect is set when the site redirects somewhere wp-agent does
+	// not follow: another host or port, from https to http, a URL with
+	// credentials, outside the site's path or to wp-cron.php. It is the target
+	// without credentials, query or fragment, and no request was sent there.
+	RefusedRedirect string
+	// RefusedReason says why, for example "it goes to another host".
+	RefusedReason string
+	TTFB, Total   time.Duration
+	Header        http.Header
 }
 
 // Prober sends GET requests to the site. The host comes from the site's
@@ -88,11 +93,15 @@ func (s *Set) Baseline() []agent.Tool {
 	return []agent.Tool{s.httpCheck()}
 }
 
-// Provides maps the name of each baseline tool to the kinds of facts it gathers.
-// The audit marks these kinds as failed when the tool fails.
-var Provides = map[string][]domain.FactKind{
+// provides maps the name of each baseline tool to the kinds of facts it gathers.
+var provides = map[string][]domain.FactKind{
 	"http_check": {domain.FactHomeResponse, domain.FactHomePage},
 }
+
+// Provides returns the kinds of facts a tool gathers, or nil for an unknown
+// tool. The audit marks these kinds as failed when the tool fails. The result
+// is a copy.
+func Provides(tool string) []domain.FactKind { return slices.Clone(provides[tool]) }
 
 // Investigation returns the tools the model uses to dig deeper.
 func (s *Set) Investigation() []agent.Tool { return nil }

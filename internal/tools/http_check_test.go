@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/url"
+	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -134,7 +136,8 @@ func TestHTTPCheckHomePageProblemsStopAfterOneRequest(t *testing.T) {
 		res        Response
 		err        error
 		wantStatus int
-		wantHost   string
+		wantRedir  string
+		wantWhy    string
 		wantError  string
 		wantReason string
 		wantSum    string
@@ -148,10 +151,14 @@ func TestHTTPCheckHomePageProblemsStopAfterOneRequest(t *testing.T) {
 			wantStatus: 500, wantReason: "the home page answered 500", wantSum: "500, first byte in 70 ms",
 		},
 		{
-			name:       "redirect elsewhere",
-			res:        Response{URL: "https://example.com/", Status: 302, RedirectHost: "other.example"},
-			wantStatus: 302, wantHost: "other.example", wantReason: "redirects to another host",
-			wantSum: "302, redirects to other.example",
+			name: "redirect elsewhere",
+			res: Response{
+				URL: "https://example.com/", Status: 302,
+				RefusedRedirect: "http://example.com/", RefusedReason: "it goes from https to http",
+			},
+			wantStatus: 302, wantRedir: "http://example.com/", wantWhy: "it goes from https to http",
+			wantReason: "the home page redirects to http://example.com/ and the redirect was not followed: it goes from https to http",
+			wantSum:    "302, redirect to http://example.com/ refused",
 		},
 		{
 			name:      "network error",
@@ -175,7 +182,8 @@ func TestHTTPCheckHomePageProblemsStopAfterOneRequest(t *testing.T) {
 			assert.Equal(t, []string{"/"}, p.Calls)
 			require.NotNil(t, res.Facts.HomeResponse)
 			assert.Equal(t, tt.wantStatus, res.Facts.HomeResponse.Status)
-			assert.Equal(t, tt.wantHost, res.Facts.HomeResponse.RedirectHost)
+			assert.Equal(t, tt.wantRedir, res.Facts.HomeResponse.RefusedRedirect)
+			assert.Equal(t, tt.wantWhy, res.Facts.HomeResponse.RefusedReason)
 			assert.Equal(t, tt.wantError, res.Facts.HomeResponse.Error)
 			assert.Nil(t, res.Facts.HomePage)
 			require.Len(t, res.Facts.Missing, 1)
@@ -226,11 +234,11 @@ func TestHTTPCheckOtherPathFailureIsAToolError(t *testing.T) {
 }
 
 func TestHTTPCheckOtherPathRedirectElsewhereIsReported(t *testing.T) {
-	p := newFakeProber(t).Then("/old/", Response{URL: "https://example.com/old/", Status: 301, RedirectHost: "other.example"}, nil)
+	p := newFakeProber(t).Then("/old/", Response{URL: "https://example.com/old/", Status: 301, RefusedRedirect: "https://other.example/", RefusedReason: "it goes to another host"}, nil)
 	res, err := execHTTPCheck(t, p, `{"path":"/old/"}`)
 	require.NoError(t, err)
-	assert.Contains(t, res.Content, "other.example")
-	assert.Contains(t, res.Content, "not followed")
+	assert.Contains(t, res.Content, "The page redirects to https://other.example/ and the redirect was not followed: it goes to another host.")
+	assert.NotContains(t, res.Content, "another host,")
 }
 
 func TestHTTPCheckInvalidParams(t *testing.T) {
@@ -286,4 +294,37 @@ func TestReportedHeadersHaveNoSetCookie(t *testing.T) {
 		assert.NotEqual(t, "Set-Cookie", http.CanonicalHeaderKey(h))
 		assert.Equal(t, http.CanonicalHeaderKey(h), h, "keep the list in canonical form")
 	}
+}
+
+func TestHTTPCheckFollowUpRefusedRedirectIsNamed(t *testing.T) {
+	p := newFakeProber(t).
+		Then("/", okResponse(100, nil), nil).
+		Then("/", Response{URL: "https://example.com/", Status: 302, RefusedRedirect: "https://example.com/wp-cron.php", RefusedReason: "it runs wp-cron.php"}, nil).
+		Then("/", okResponse(300, nil), nil)
+	res, err := execHTTPCheck(t, p, `{}`)
+	require.NoError(t, err)
+	assert.Contains(t, res.Content, "Request 2 redirected to https://example.com/wp-cron.php, which was not followed (it runs wp-cron.php), and was left out.")
+}
+
+func TestHTTPCheckHeaderValuesAreCut(t *testing.T) {
+	long := strings.Repeat("\u00e9", 800) // 1,600 bytes
+	h := http.Header{"X-Powered-By": {long}}
+	p := newFakeProber(t)
+	for range 3 {
+		p.Then("/", okResponse(100, h), nil)
+	}
+	res, err := execHTTPCheck(t, p, `{}`)
+	require.NoError(t, err)
+	got := res.Facts.HomePage.Header.Get("X-Powered-By")
+	assert.LessOrEqual(t, len(got), 1000)
+	assert.True(t, utf8.ValidString(got))
+	assert.True(t, strings.HasSuffix(got, "\u2026"))
+	assert.Less(t, len(res.Content), 2000)
+}
+
+func TestHTTPCheckMissingSecurityHeadersOnlyFor200(t *testing.T) {
+	p := newFakeProber(t).Then("/missing/", Response{URL: "https://example.com/missing/", Status: 404}, nil)
+	res, err := execHTTPCheck(t, p, `{"path":"/missing/"}`)
+	require.NoError(t, err)
+	assert.NotContains(t, res.Content, "Missing security headers")
 }

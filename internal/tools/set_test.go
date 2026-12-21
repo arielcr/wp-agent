@@ -127,7 +127,12 @@ func TestBaselineToolsAreUnique(t *testing.T) {
 
 func TestEveryBaselineToolProvidesFacts(t *testing.T) {
 	for _, tool := range New(Env{}).Baseline() {
-		assert.NotEmpty(t, Provides[tool.Name()], "Provides has no entry for %s", tool.Name())
+		assert.NotEmpty(t, Provides(tool.Name()), "Provides has no entry for %s", tool.Name())
 	}
-	assert.Equal(t, []domain.FactKind{domain.FactHomeResponse, domain.FactHomePage}, Provides["http_check"])
+	assert.Equal(t, []domain.FactKind{domain.FactHomeResponse, domain.FactHomePage}, Provides("http_check"))
+	assert.Empty(t, Provides("nope"))
+
+	got := Provides("http_check")
+	got[0] = domain.FactSite
+	assert.Equal(t, domain.FactHomeResponse, Provides("http_check")[0], "a caller can not change the map")
 }

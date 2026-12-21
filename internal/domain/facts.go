@@ -326,10 +326,14 @@ func (f *ErrorLogFacts) clone() *ErrorLogFacts {
 
 // HomeResponseFacts is the result of a request to the home page.
 type HomeResponseFacts struct {
-	URL          string
-	Status       int
-	RedirectHost string
-	Error        string
+	URL    string
+	Status int
+	// RefusedRedirect is where the site redirects to, when wp-agent did not
+	// follow it: the URL without credentials, query or fragment.
+	RefusedRedirect string
+	// RefusedReason says why that redirect was not followed.
+	RefusedReason string
+	Error         string
 }
 
 func (f *HomeResponseFacts) clone() *HomeResponseFacts {
