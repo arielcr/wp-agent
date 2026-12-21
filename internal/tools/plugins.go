@@ -40,7 +40,7 @@ func (t *listPlugins) Execute(ctx context.Context, raw json.RawMessage) (agent.R
 	}
 	l, err := t.set.readExtensions(ctx, "plugin")
 	if err != nil {
-		if l.crash == "" || retryEndsRun(ctx, err) {
+		if l.crash == "" || endsRun(ctx, err) {
 			return agent.Result{}, err
 		}
 		return unreadablePlugins(l), nil

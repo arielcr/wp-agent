@@ -1,0 +1,118 @@
+package tools
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/arielcr/wp-agent/internal/agent"
+	"github.com/arielcr/wp-agent/internal/domain"
+	"github.com/arielcr/wp-agent/internal/sanitize"
+	"github.com/arielcr/wp-agent/internal/wpcli"
+)
+
+// cronTimeLayout is how "wp cron event list" prints next_run_gmt.
+const cronTimeLayout = "2006-01-02 15:04:05"
+
+// listCronEvents is the list_cron_events tool.
+type listCronEvents struct{ set *Set }
+
+func (s *Set) listCronEvents() *listCronEvents { return &listCronEvents{set: s} }
+
+func (*listCronEvents) Name() string { return "list_cron_events" }
+
+func (*listCronEvents) Description() string {
+	return "List the scheduled WP-Cron events, grouped by hook: how many events each hook has, " +
+		"when the next one runs (UTC) and how often it repeats. Event arguments are not shown. Takes no parameters."
+}
+
+func (*listCronEvents) Schema() json.RawMessage { return emptySchema() }
+
+func (*listCronEvents) Permission() domain.Permission { return domain.PermissionReadOnly }
+
+// cronRow is a row of "wp cron event list". The arguments of an event can hold
+// personal data, so the command never asks for them.
+type cronRow struct {
+	Hook       string      `json:"hook"`
+	NextRunGMT looseString `json:"next_run_gmt"`
+	Recurrence looseString `json:"recurrence"`
+}
+
+// Execute implements agent.Tool.
+func (t *listCronEvents) Execute(ctx context.Context, raw json.RawMessage) (agent.Result, error) {
+	if err := noParams(raw); err != nil {
+		return agent.Result{}, err
+	}
+	s := t.set
+	out, err := s.run(ctx, Command{Argv: s.env.WP.Args(false, "cron", "event", "list", "--fields=hook,next_run_gmt,recurrence")})
+	if err != nil {
+		return agent.Result{}, err
+	}
+	var rows []cronRow
+	// WP-CLI may print nothing, not an empty list, when nothing is scheduled.
+	if strings.TrimSpace(out.Stdout) != "" {
+		if rows, err = wpcli.Decode[[]cronRow](out.Stdout); err != nil {
+			return agent.Result{}, err
+		}
+	}
+
+	facts := &domain.CronFacts{}
+	for _, r := range rows {
+		// A time that can't be read is the zero time: the event stays.
+		next, _ := time.ParseInLocation(cronTimeLayout, string(r.NextRunGMT), time.UTC)
+		facts.Events = append(facts.Events, domain.CronEvent{Hook: r.Hook, NextRun: next, Recurrence: string(r.Recurrence)})
+	}
+	slices.SortStableFunc(facts.Events, func(a, b domain.CronEvent) int {
+		return cmp.Or(a.NextRun.Compare(b.NextRun), strings.Compare(a.Hook, b.Hook))
+	})
+
+	content, hooks := cronContent(facts.Events)
+	return agent.Result{
+		Content: content,
+		Summary: count(len(facts.Events), "event") + ", " + count(hooks, "hook"),
+		Facts:   domain.Facts{Cron: facts},
+	}, nil
+}
+
+// cronContent returns the totals and one line per hook, and the number of
+// hooks. Events are sorted, so a hook's first event is its next one.
+func cronContent(events []domain.CronEvent) (string, int) {
+	type group struct {
+		first domain.CronEvent
+		n     int
+	}
+	var order []string
+	groups := map[string]*group{}
+	for _, e := range events {
+		g, ok := groups[e.Hook]
+		if !ok {
+			g = &group{first: e}
+			groups[e.Hook] = g
+			order = append(order, e.Hook)
+		}
+		g.n++
+	}
+
+	lines := make([]string, len(order))
+	for i, hook := range order {
+		g := groups[hook]
+		next := "next time unknown"
+		if !g.first.NextRun.IsZero() {
+			next = "next " + g.first.NextRun.Format(cronTimeLayout)
+		}
+		line := fmt.Sprintf("- %s: %s, %s", hook, count(g.n, "event"), next)
+		if g.first.Recurrence != "" {
+			line += ", recurrence " + g.first.Recurrence
+		}
+		lines[i] = line
+	}
+	head := fmt.Sprintf("%s, %s. Times are UTC.", count(len(events), "event"), count(len(order), "hook"))
+	if len(lines) == 0 {
+		return head + "\n", 0
+	}
+	return head + "\n" + sanitize.Limit(lines, maxListBytes), len(order)
+}

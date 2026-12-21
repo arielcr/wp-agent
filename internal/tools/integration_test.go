@@ -32,14 +32,14 @@ func TestIntegrationBaselineAgainstDemo(t *testing.T) {
 	results := map[string]agent.Result{}
 	for _, tool := range set.Baseline() {
 		switch tool.Name() {
-		case "site_info", "check_core_updates", "list_plugins", "list_themes":
+		case "site_info", "check_core_updates", "list_plugins", "list_themes", "db_overview", "list_cron_events":
 			res, err := tool.Execute(context.Background(), nil)
 			require.NoError(t, err, tool.Name())
 			results[tool.Name()] = res
 			t.Logf("%s: %s\n%s", tool.Name(), res.Summary, res.Content)
 		}
 	}
-	require.Len(t, results, 4)
+	require.Len(t, results, 6)
 
 	site := results["site_info"].Facts.Site
 	require.NotNil(t, site)
@@ -70,6 +70,25 @@ func TestIntegrationBaselineAgainstDemo(t *testing.T) {
 	require.NotNil(t, themes.Themes)
 	assert.NotNil(t, themes.ThemeBlocks)
 	assert.Nil(t, themes.CodeLoad)
+
+	db := results["db_overview"].Facts
+	require.NotNil(t, db.Tables)
+	var suffixes []string
+	for _, tb := range db.Tables.Items {
+		suffixes = append(suffixes, tb.Suffix)
+	}
+	assert.Contains(t, suffixes, "woocommerce_sessions", "the seeded leftover table")
+	require.NotNil(t, db.Options)
+	assert.GreaterOrEqual(t, db.Options.AutoloadedBytes, int64(2_400_000), "the seeded autoloaded options")
+	assert.Empty(t, db.Missing)
+
+	cron := results["list_cron_events"].Facts
+	require.NotNil(t, cron.Cron)
+	var hooks []string
+	for _, e := range cron.Cron.Events {
+		hooks = append(hooks, e.Hook)
+	}
+	assert.Contains(t, hooks, "woocommerce_cleanup_sessions", "the seeded cron hook")
 }
 
 func blockedNames(b *domain.UpdateBlockFacts) []string {

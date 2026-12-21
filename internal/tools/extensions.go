@@ -154,9 +154,10 @@ func oldNotice(version string) string {
 		"Run `wp cli update` to upgrade it, or ask the host to."
 }
 
-// retryEndsRun reports whether a failed retry ends the run: a lost connection
-// or a cancelled context. Other failures are about this one command.
-func retryEndsRun(ctx context.Context, err error) bool {
+// endsRun reports whether err ends the run: a lost connection or a cancelled
+// context. A tool with more commands to run, or a retry to make, stops there.
+// Other failures are about one command only.
+func endsRun(ctx context.Context, err error) bool {
 	return ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) ||
 		domain.KindOf(err) == domain.KindConnectionLost
 }

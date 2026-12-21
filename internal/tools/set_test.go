@@ -124,7 +124,7 @@ func TestBaselineToolsAreUnique(t *testing.T) {
 		seen[tool.Name()] = true
 		names = append(names, tool.Name())
 	}
-	assert.Equal(t, []string{"site_info", "check_core_updates", "list_plugins", "list_themes", "http_check"}, names,
+	assert.Equal(t, []string{"site_info", "check_core_updates", "list_plugins", "list_themes", "db_overview", "list_cron_events", "http_check"}, names,
 		"the order of the design's table, with http_check last")
 }
 
@@ -136,6 +136,8 @@ func TestEveryBaselineToolProvidesFacts(t *testing.T) {
 	assert.Equal(t, []domain.FactKind{domain.FactCoreUpdates}, Provides("check_core_updates"))
 	assert.Equal(t, []domain.FactKind{domain.FactPlugins, domain.FactPluginBlocks, domain.FactCodeLoad}, Provides("list_plugins"))
 	assert.Equal(t, []domain.FactKind{domain.FactThemes, domain.FactThemeBlocks}, Provides("list_themes"))
+	assert.Equal(t, []domain.FactKind{domain.FactTables, domain.FactOptions}, Provides("db_overview"))
+	assert.Equal(t, []domain.FactKind{domain.FactCron}, Provides("list_cron_events"))
 	assert.Equal(t, []domain.FactKind{domain.FactHomeResponse, domain.FactHomePage}, Provides("http_check"))
 	assert.Empty(t, Provides("nope"))
 
