@@ -17,18 +17,10 @@ phar_versions=(2.12.0 2.10.0)
 docker exec "$cli" test -f "$site/wp-config.php" || { echo "demo site not running: make demo-up" >&2; exit 1; }
 
 tmp="$(mktemp -d)"
-original_plugins=""
-restore_plugins() {
-  if [ -n "$original_plugins" ]; then
-    printf '%s' "$original_plugins" | docker exec -i "$cli" wp --path="$site" option update active_plugins --format=json --skip-plugins >/dev/null 2>&1 || true
-  fi
-}
 cleanup() {
-  # Put the site back whatever happened.
-  restore_plugins
-  docker exec "$cli" rm -rf "$site/wp-content/plugins/acme-fatal-demo"
-  docker exec -u 0 "$cli" sh -c "rm -rf $site/wp-content/plugins/acme-fatal-demo /tmp/wp-cli-*.phar" 2>/dev/null || true
-  rm -rf "$tmp"
+  # Each step is independent: one failing must not stop the others.
+  docker exec -u 0 "$cli" sh -c "rm -f /tmp/wp-cli-*.phar /tmp/acme-fatal-demo.php" >/dev/null 2>&1 || true
+  rm -rf "$tmp" || true
 }
 trap cleanup EXIT
 
@@ -61,6 +53,13 @@ result() {
 }
 
 for v in "${phar_versions[@]}"; do fetch_phar "$v"; done
+docker exec -i "$cli" sh -c 'cat > /tmp/acme-fatal-demo.php' <<'PHP'
+<?php
+// Calls a function that doesn't exist once plugins are loaded.
+WP_CLI::add_wp_hook( 'plugins_loaded', function () {
+	acme_fatal_demo_missing_function();
+} );
+PHP
 
 capture_version() {
   local dir=$1
@@ -86,13 +85,9 @@ capture_version() {
   # Errors: no WordPress here, run as root, and a plugin with a PHP fatal error.
   result 33 /tmp "${wp[@]}" plugin list "${json[@]}" --no-color "${skip[@]}" >"$d/error_not_wordpress.txt"
   result 0 "$site" "${wp[@]}" plugin list --path="$site" "${json[@]}" --no-color "${skip[@]}" >"$d/error_root.txt"
-  # A plugin that calls a missing function, active only for this capture.
-  docker exec "$cli" sh -c "mkdir -p $site/wp-content/plugins/acme-fatal-demo && printf '%s\\n' '<?php' '/** Plugin Name: Acme Fatal Demo */' 'acme_fatal_demo_missing_function();' > $site/wp-content/plugins/acme-fatal-demo/acme-fatal-demo.php"
-  original_plugins=$(docker exec "$cli" wp --path="$site" option get active_plugins --format=json)
-  docker exec -i "$cli" wp --path="$site" option update active_plugins --format=json --skip-plugins >/dev/null <<<"$(printf '%s' "$original_plugins" | sed 's/\]$/,"acme-fatal-demo\/acme-fatal-demo.php"]/')"
-  result 33 "$site" "${wp[@]}" plugin list --path="$site" "${json[@]}" --no-color >"$d/error_fatal.txt"
-  restore_plugins
-  docker exec "$cli" rm -rf "$site/wp-content/plugins/acme-fatal-demo"
+  # A PHP fatal error, loaded only by this WP-CLI process through --require,
+  # so the site itself is never touched.
+  result 33 "$site" "${wp[@]}" --require=/tmp/acme-fatal-demo.php plugin list --path="$site" "${json[@]}" --no-color >"$d/error_fatal.txt"
 }
 
 capture_version wpcli-3.0 wp

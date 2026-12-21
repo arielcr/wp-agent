@@ -1,29 +1,35 @@
 --- stdout ---
 --- stderr ---
-[21-Dec-2026 18:10:31 UTC] PHP Fatal error:  Uncaught Error: Call to undefined function acme_fatal_demo_missing_function() in /var/www/html/wp-content/plugins/acme-fatal-demo/acme-fatal-demo.php:3
+[21-Dec-2026 18:14:24 UTC] PHP Fatal error:  Uncaught Error: Call to undefined function acme_fatal_demo_missing_function() in /tmp/acme-fatal-demo.php:4
 Stack trace:
-#0 /var/www/html/wp-settings.php(625): include_once()
-#1 phar:///tmp/wp-cli-2.12.0.phar/vendor/wp-cli/wp-cli/php/WP_CLI/Runner.php(1374): require('/var/www/html/w...')
-#2 phar:///tmp/wp-cli-2.12.0.phar/vendor/wp-cli/wp-cli/php/WP_CLI/Runner.php(1293): WP_CLI\Runner->load_wordpress()
-#3 phar:///tmp/wp-cli-2.12.0.phar/vendor/wp-cli/wp-cli/php/WP_CLI/Bootstrap/LaunchRunner.php(28): WP_CLI\Runner->start()
-#4 phar:///tmp/wp-cli-2.12.0.phar/vendor/wp-cli/wp-cli/php/bootstrap.php(84): WP_CLI\Bootstrap\LaunchRunner->process(Object(WP_CLI\Bootstrap\BootstrapState))
-#5 phar:///tmp/wp-cli-2.12.0.phar/vendor/wp-cli/wp-cli/php/wp-cli.php(35): WP_CLI\bootstrap()
-#6 phar:///tmp/wp-cli-2.12.0.phar/php/boot-phar.php(20): include('phar:///tmp/wp-...')
-#7 /tmp/wp-cli-2.12.0.phar(4): include('phar:///tmp/wp-...')
-#8 {main}
-  thrown in /var/www/html/wp-content/plugins/acme-fatal-demo/acme-fatal-demo.php on line 3
-Fatal error: Uncaught Error: Call to undefined function acme_fatal_demo_missing_function() in /var/www/html/wp-content/plugins/acme-fatal-demo/acme-fatal-demo.php:3
+#0 /var/www/html/wp-includes/class-wp-hook.php(369): {closure}('')
+#1 /var/www/html/wp-includes/class-wp-hook.php(393): WP_Hook->apply_filters(NULL, Array)
+#2 /var/www/html/wp-includes/plugin.php(528): WP_Hook->do_action(Array)
+#3 /var/www/html/wp-settings.php(658): do_action('plugins_loaded')
+#4 phar:///tmp/wp-cli-2.12.0.phar/vendor/wp-cli/wp-cli/php/WP_CLI/Runner.php(1374): require('/var/www/html/w...')
+#5 phar:///tmp/wp-cli-2.12.0.phar/vendor/wp-cli/wp-cli/php/WP_CLI/Runner.php(1293): WP_CLI\Runner->load_wordpress()
+#6 phar:///tmp/wp-cli-2.12.0.phar/vendor/wp-cli/wp-cli/php/WP_CLI/Bootstrap/LaunchRunner.php(28): WP_CLI\Runner->start()
+#7 phar:///tmp/wp-cli-2.12.0.phar/vendor/wp-cli/wp-cli/php/bootstrap.php(84): WP_CLI\Bootstrap\LaunchRunner->process(Object(WP_CLI\Bootstrap\BootstrapState))
+#8 phar:///tmp/wp-cli-2.12.0.phar/vendor/wp-cli/wp-cli/php/wp-cli.php(35): WP_CLI\bootstrap()
+#9 phar:///tmp/wp-cli-2.12.0.phar/php/boot-phar.php(20): include('phar:///tmp/wp-...')
+#10 /tmp/wp-cli-2.12.0.phar(4): include('phar:///tmp/wp-...')
+#11 {main}
+  thrown in /tmp/acme-fatal-demo.php on line 4
+Fatal error: Uncaught Error: Call to undefined function acme_fatal_demo_missing_function() in /tmp/acme-fatal-demo.php:4
 Stack trace:
-#0 /var/www/html/wp-settings.php(625): include_once()
-#1 phar:///tmp/wp-cli-2.12.0.phar/vendor/wp-cli/wp-cli/php/WP_CLI/Runner.php(1374): require('/var/www/html/w...')
-#2 phar:///tmp/wp-cli-2.12.0.phar/vendor/wp-cli/wp-cli/php/WP_CLI/Runner.php(1293): WP_CLI\Runner->load_wordpress()
-#3 phar:///tmp/wp-cli-2.12.0.phar/vendor/wp-cli/wp-cli/php/WP_CLI/Bootstrap/LaunchRunner.php(28): WP_CLI\Runner->start()
-#4 phar:///tmp/wp-cli-2.12.0.phar/vendor/wp-cli/wp-cli/php/bootstrap.php(84): WP_CLI\Bootstrap\LaunchRunner->process(Object(WP_CLI\Bootstrap\BootstrapState))
-#5 phar:///tmp/wp-cli-2.12.0.phar/vendor/wp-cli/wp-cli/php/wp-cli.php(35): WP_CLI\bootstrap()
-#6 phar:///tmp/wp-cli-2.12.0.phar/php/boot-phar.php(20): include('phar:///tmp/wp-...')
-#7 /tmp/wp-cli-2.12.0.phar(4): include('phar:///tmp/wp-...')
-#8 {main}
-  thrown in /var/www/html/wp-content/plugins/acme-fatal-demo/acme-fatal-demo.php on line 3
+#0 /var/www/html/wp-includes/class-wp-hook.php(369): {closure}('')
+#1 /var/www/html/wp-includes/class-wp-hook.php(393): WP_Hook->apply_filters(NULL, Array)
+#2 /var/www/html/wp-includes/plugin.php(528): WP_Hook->do_action(Array)
+#3 /var/www/html/wp-settings.php(658): do_action('plugins_loaded')
+#4 phar:///tmp/wp-cli-2.12.0.phar/vendor/wp-cli/wp-cli/php/WP_CLI/Runner.php(1374): require('/var/www/html/w...')
+#5 phar:///tmp/wp-cli-2.12.0.phar/vendor/wp-cli/wp-cli/php/WP_CLI/Runner.php(1293): WP_CLI\Runner->load_wordpress()
+#6 phar:///tmp/wp-cli-2.12.0.phar/vendor/wp-cli/wp-cli/php/WP_CLI/Bootstrap/LaunchRunner.php(28): WP_CLI\Runner->start()
+#7 phar:///tmp/wp-cli-2.12.0.phar/vendor/wp-cli/wp-cli/php/bootstrap.php(84): WP_CLI\Bootstrap\LaunchRunner->process(Object(WP_CLI\Bootstrap\BootstrapState))
+#8 phar:///tmp/wp-cli-2.12.0.phar/vendor/wp-cli/wp-cli/php/wp-cli.php(35): WP_CLI\bootstrap()
+#9 phar:///tmp/wp-cli-2.12.0.phar/php/boot-phar.php(20): include('phar:///tmp/wp-...')
+#10 /tmp/wp-cli-2.12.0.phar(4): include('phar:///tmp/wp-...')
+#11 {main}
+  thrown in /tmp/acme-fatal-demo.php on line 4
 Error: There has been a critical error on this website.Learn more about troubleshooting WordPress. There has been a critical error on this website.
 --- exit code ---
 1

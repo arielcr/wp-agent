@@ -21,9 +21,9 @@ Host wp-agent-demo
   HostName 127.0.0.1
   Port 2222
   User wpuser
-  IdentityFile $dir/id_ed25519
+  IdentityFile "$dir/id_ed25519"
   IdentitiesOnly yes
-  UserKnownHostsFile $dir/known_hosts
+  UserKnownHostsFile "$dir/known_hosts"
   GlobalKnownHostsFile /dev/null
   StrictHostKeyChecking yes
   BatchMode yes

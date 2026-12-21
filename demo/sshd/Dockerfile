@@ -4,8 +4,8 @@ FROM wordpress:cli
 
 USER root
 RUN apk add --no-cache openssh-server \
-    && deluser xfs 2>/dev/null; \
-    adduser -D -u 33 -h /home/wpuser -s /bin/sh wpuser \
+    && { deluser xfs 2>/dev/null || true; } \
+    && adduser -D -u 33 -h /home/wpuser -s /bin/sh wpuser \
     && sed -i 's/^wpuser:!/wpuser:*/' /etc/shadow \
     && mkdir -p /etc/ssh/authorized_keys
 

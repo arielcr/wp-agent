@@ -116,7 +116,8 @@ wp db query "CREATE TABLE IF NOT EXISTS wp_woocommerce_sessions (
   UNIQUE KEY session_key (session_key)
 )"
 wp option update woocommerce_db_version 9.0.0 >/dev/null
-if ! wp cron event list --format=ids | grep -q woocommerce_cleanup_sessions; then
+cron_hooks=$(wp cron event list --format=ids)
+if ! grep -q woocommerce_cleanup_sessions <<<"$cron_hooks"; then
   wp cron event schedule woocommerce_cleanup_sessions now hourly
 fi
 
