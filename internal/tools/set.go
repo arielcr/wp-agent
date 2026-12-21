@@ -1,0 +1,216 @@
+// Package tools holds the tools the audit gives to the model. Each tool
+// gathers facts through WP-CLI, HTTP or the filesystem of the site.
+package tools
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/url"
+	"path"
+	"strings"
+	"time"
+
+	"github.com/arielcr/wp-agent/internal/agent"
+	"github.com/arielcr/wp-agent/internal/wpcli"
+)
+
+// Command is one program to run on the site's host.
+type Command struct {
+	Argv []string
+	// Timeout bounds the command. Zero means 30 seconds.
+	Timeout time.Duration
+	// MaxOutput caps stdout and stderr, each, in bytes. Zero means 8 MB.
+	MaxOutput int64
+}
+
+// Output is what a command printed.
+type Output struct {
+	Stdout, Stderr string
+	ExitCode       int
+}
+
+// Runner runs a command on the site's host. A non-zero exit code is not an
+// error: it comes back in Output. Errors are for failures to run at all, such
+// as a lost connection or a context that ended.
+type Runner interface {
+	Run(ctx context.Context, c Command) (Output, error)
+}
+
+// Response is the outcome of one HTTP request to the site.
+type Response struct {
+	URL    string
+	Status int
+	// RedirectHost is set when the site redirects to another host. That
+	// redirect is reported, not followed.
+	RedirectHost string
+	TTFB, Total  time.Duration
+	Header       http.Header
+}
+
+// Prober sends GET requests to the site. The host comes from the site's
+// configuration, never from the caller: only the path varies.
+type Prober interface {
+	Get(ctx context.Context, path string) (Response, error)
+}
+
+// Env is everything the tools need to reach the site.
+type Env struct {
+	Runner  Runner
+	Prober  Prober
+	WP      wpcli.Builder
+	SiteURL *url.URL
+	// ErrorLog is the error log path from the site's configuration, if any.
+	ErrorLog string
+	// StrictReadOnly leaves out anything that can write, even to caches that
+	// WordPress itself refreshes.
+	StrictReadOnly bool
+}
+
+// Set builds the tools for one site and holds what they share.
+//
+// Tools run one at a time, so Set caches without locking.
+type Set struct {
+	env Env
+
+	info   *CLIInfo
+	consts *Constants
+}
+
+// New returns the tools for a site.
+func New(env Env) *Set { return &Set{env: env} }
+
+// Baseline returns the tools the audit always runs first.
+func (s *Set) Baseline() []agent.Tool { return nil }
+
+// Investigation returns the tools the model uses to dig deeper.
+func (s *Set) Investigation() []agent.Tool { return nil }
+
+// CLIInfo is the part of "wp cli info" the audit uses.
+type CLIInfo struct {
+	WPCLIVersion string `json:"wp_cli_version"`
+	PHPVersion   string `json:"php_version"`
+	PHPBinary    string `json:"php_binary_path"`
+}
+
+// cliInfo returns the output of "wp cli info". The first success is kept.
+func (s *Set) cliInfo(ctx context.Context) (CLIInfo, error) {
+	if s.info != nil {
+		return *s.info, nil
+	}
+	out, err := s.run(ctx, Command{Argv: s.env.WP.Args(false, "cli", "info")})
+	if err != nil {
+		return CLIInfo{}, err
+	}
+	info, err := wpcli.Decode[CLIInfo](out.Stdout)
+	if err != nil {
+		return CLIInfo{}, err
+	}
+	s.info = &info
+	return info, nil
+}
+
+// configNames are the constants the audit reads. Database credentials, keys
+// and salts are never on the list.
+var configNames = []string{"WP_DEBUG", "WP_DEBUG_LOG", "WP_DEBUG_DISPLAY", "WP_CONTENT_DIR", "MULTISITE", "table_prefix"}
+
+type configEntry struct {
+	Name  string      `json:"name"`
+	Value ConfigValue `json:"value"`
+}
+
+// ConfigValue is a constant from wp-config.php. WP-CLI prints it as a JSON
+// boolean, number or string.
+type ConfigValue struct {
+	raw json.RawMessage
+}
+
+// UnmarshalJSON keeps the raw value.
+func (v *ConfigValue) UnmarshalJSON(b []byte) error {
+	v.raw = append(v.raw[:0], b...)
+	return nil
+}
+
+// IsTrue reports whether PHP would treat the constant as enabled: true, 1 or
+// a string that is "1" or "true".
+func (v ConfigValue) IsTrue() bool {
+	var b bool
+	if json.Unmarshal(v.raw, &b) == nil {
+		return b
+	}
+	var n float64
+	if json.Unmarshal(v.raw, &n) == nil {
+		return n != 0
+	}
+	switch strings.ToLower(v.String()) {
+	case "1", "true":
+		return true
+	}
+	return false
+}
+
+// String returns the value as text. Booleans and numbers use their JSON form.
+func (v ConfigValue) String() string {
+	var s string
+	if json.Unmarshal(v.raw, &s) == nil {
+		return s
+	}
+	if string(v.raw) == "null" {
+		return ""
+	}
+	return string(v.raw)
+}
+
+// Constants are the wp-config.php constants the audit reads.
+type Constants struct {
+	values map[string]ConfigValue
+}
+
+func newConstants(entries []configEntry) Constants {
+	c := Constants{values: make(map[string]ConfigValue, len(entries))}
+	for _, e := range entries {
+		c.values[e.Name] = e.Value
+	}
+	return c
+}
+
+// Get returns a constant. One that is not defined reads as false and "".
+func (c Constants) Get(name string) ConfigValue { return c.values[name] }
+
+// Has reports whether wp-config.php defines the constant.
+func (c Constants) Has(name string) bool {
+	_, ok := c.values[name]
+	return ok
+}
+
+// constants reads the fixed list of constants. The first success is kept.
+func (s *Set) constants(ctx context.Context) (Constants, error) {
+	if s.consts != nil {
+		return *s.consts, nil
+	}
+	sub := append([]string{"config", "list"}, configNames...)
+	out, err := s.run(ctx, Command{Argv: s.env.WP.Args(false, append(sub, "--strict")...)})
+	if err != nil {
+		return Constants{}, err
+	}
+	entries, err := wpcli.Decode[[]configEntry](out.Stdout)
+	if err != nil {
+		return Constants{}, err
+	}
+	c := newConstants(entries)
+	s.consts = &c
+	return c, nil
+}
+
+// ContentDir returns the content directory: WP_CONTENT_DIR when defined,
+// otherwise wp-content inside the WordPress directory.
+func (s *Set) ContentDir(ctx context.Context) (string, error) {
+	c, err := s.constants(ctx)
+	if err != nil {
+		return "", err
+	}
+	if dir := c.Get("WP_CONTENT_DIR").String(); dir != "" {
+		return dir, nil
+	}
+	return path.Join(s.env.WP.Path, "wp-content"), nil
+}
