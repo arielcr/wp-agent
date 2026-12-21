@@ -5,8 +5,11 @@
 # "wp cli info" is blanked: it describes the machine that ran the capture.
 # Safe to run again: the demo site is left as it was found.
 #
-# Two kinds of file change between runs by nature: cron_event_list.json holds
-# times relative to now, and error_fatal.txt holds PHP's log timestamp.
+# Some files change between runs by nature: cron_event_list.json holds times
+# relative to now, and error_fatal.txt holds PHP's log timestamp. After the demo
+# is recreated from fresh volumes, db_size.json, option_list.json and
+# option_list_transients.json change too: table and option sizes differ, and so
+# do the transients that plugins have set so far.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
