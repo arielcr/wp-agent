@@ -557,6 +557,41 @@ func TestErrorLogPublic(t *testing.T) {
 	}
 }
 
+func TestErrorLogKeepsTheURLPathItRequested(t *testing.T) {
+	const name = "/srv/acme/logs/my log.txt"
+	for _, tt := range []struct {
+		name string
+		res  Response
+		err  error
+		want string
+	}{
+		{"public", publicResponse("https://example.com/logs/my%20log.txt", 200, "text/plain"), nil, "/logs/my%20log.txt"},
+		{"not public", publicResponse("https://example.com/logs/my%20log.txt", 403, "text/html"), nil, "/logs/my%20log.txt"},
+		{"not checked", Response{}, &domain.ToolError{Kind: domain.KindFailed, Message: "TLS certificate expired"}, ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			r := newLogRunner(t, constantsOut(`WP_DEBUG_LOG="`+name+`"`)).file(name, sampleLog)
+			p := newFakeProber(t).Then("/logs/my%20log.txt", tt.res, tt.err)
+			res, err := runErrorLog(t, errorLogSet(r, p, ""), "")
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, res.Facts.ErrorLog.URLPath)
+			assert.Equal(t, name, res.Facts.ErrorLog.Path)
+		})
+	}
+}
+
+func TestErrorLogReadsTheSizeAfterALoginBanner(t *testing.T) {
+	r := newLogRunner(t, constantsOut(`WP_DEBUG_LOG=false`))
+	r.Answer(wcArgv(pathDebug), Output{Stdout: loginBanner + fmt.Sprintf("%d %s\n", len(sampleLog), pathDebug)}).
+		Answer(tailArgv(pathDebug), Output{Stdout: sampleLog})
+
+	res, err := runErrorLog(t, errorLogSet(r, nil, ""), "")
+
+	require.NoError(t, err)
+	assert.Equal(t, int64(len(sampleLog)), res.Facts.ErrorLog.Bytes)
+	assert.Len(t, res.Facts.ErrorLog.Groups, 2)
+}
+
 func TestErrorLogPublicEndsTheRun(t *testing.T) {
 	r := newLogRunner(t, constantsOut(`WP_DEBUG_LOG=false`)).file(pathDebug, sampleLog)
 	p := newFakeProber(t).Then("/wp-content/debug.log", Response{}, context.Canceled)
@@ -705,6 +740,22 @@ func TestErrorLogUnknownZoneGivesOneNotice(t *testing.T) {
 		require.NoError(t, err)
 		assert.Empty(t, noticesWith(res, "time zone"))
 	})
+}
+
+func TestErrorLogListsAtMostFiveUnknownZones(t *testing.T) {
+	var log strings.Builder
+	for i := 1; i <= 7; i++ {
+		fmt.Fprintf(&log, "[19-Dec-2026 10:00:00 Not/Zone%d] PHP Warning:  a\n", i)
+	}
+	r := newLogRunner(t, constantsOut(`WP_DEBUG_LOG=false`)).file(pathDebug, log.String())
+
+	res, err := runErrorLog(t, errorLogSet(r, nil, ""), "")
+
+	require.NoError(t, err)
+	notices := noticesWith(res, "time zone")
+	require.Len(t, notices, 1)
+	assert.Contains(t, notices[0], `time zones "Not/Zone1", "Not/Zone2", "Not/Zone3", "Not/Zone4", "Not/Zone5" and 2 more, which are not recognized`)
+	assert.NotContains(t, notices[0], "Not/Zone6")
 }
 
 // noticesWith returns the notices of a result that contain text.

@@ -111,7 +111,7 @@ func TestCutSecretsDontLeaveATool(t *testing.T) {
 		{"crash of the site's code", "list_plugins", "--no-color plugin list", 300, func(s string) tools.Output {
 			return tools.Output{ExitCode: 1, Stderr: "PHP Fatal error:  " + s}
 		}, false},
-		{"output that is not JSON", "check_core_updates", "core check-update", 200, func(s string) tools.Output {
+		{"output that is not JSON", "list_cron_events", "cron event list", 200, func(s string) tools.Output {
 			return tools.Output{Stdout: s}
 		}, true},
 		{"output that is not a version", "site_info", "core version", 200, func(s string) tools.Output {

@@ -28,6 +28,8 @@ const (
 	maxLogLimit     = 50
 	// maxContainsChars bounds the filter.
 	maxContainsChars = 200
+	// maxZones is how many unknown time zones a notice names.
+	maxZones = 5
 
 	// logTimeLayout is how a result writes a time. Times are UTC.
 	logTimeLayout = "2006-01-02 15:04"
@@ -125,7 +127,7 @@ func (t *readErrorLog) Execute(ctx context.Context, raw json.RawMessage) (agent.
 	if found.size > 0 && len(entries) == 0 {
 		notices = append(notices, fmt.Sprintf("The error log %s has content, but no entries could be read from it.", found.path))
 	}
-	facts := domain.ErrorLogFacts{Path: found.path, Bytes: found.size, Public: public.public, Groups: groups}
+	facts := domain.ErrorLogFacts{Path: found.path, Bytes: found.size, Public: public.public, URLPath: public.urlPath, Groups: groups}
 
 	view := logView{found: found, entries: len(entries), groups: groups, limit: limit, public: public, note: note}
 	if p.Contains != "" {
@@ -227,17 +229,27 @@ func (f foundLog) notices() []string {
 	return out
 }
 
-// notices says which time zones of the log were not recognized.
+// notices says which time zones of the log were not recognized. It names at
+// most maxZones of them: a crafted log can have thousands.
 func (p parsedLog) notices(logPath string) []string {
-	if len(p.unknownZones) == 0 {
+	zones := p.unknownZones
+	if len(zones) == 0 {
 		return nil
 	}
-	quoted := make([]string, len(p.unknownZones))
-	for i, z := range p.unknownZones {
+	shown := zones[:min(len(zones), maxZones)]
+	quoted := make([]string, len(shown))
+	for i, z := range shown {
 		quoted[i] = strconv.Quote(z)
 	}
-	return []string{fmt.Sprintf("The error log %s has times in the time zone %s, which is not recognized: they are read as UTC.",
-		logPath, strings.Join(quoted, ", "))}
+	list := strings.Join(quoted, ", ")
+	if more := len(zones) - len(shown); more > 0 {
+		list += fmt.Sprintf(" and %d more", more)
+	}
+	what := "the time zone " + list + ", which is not recognized"
+	if len(zones) > 1 {
+		what = "the time zones " + list + ", which are not recognized"
+	}
+	return []string{fmt.Sprintf("The error log %s has times in %s: they are read as UTC.", logPath, what)}
 }
 
 var errLogMissing = errors.New("the file does not exist")
@@ -287,7 +299,9 @@ func (t *readErrorLog) size(ctx context.Context, p string) (int64, error) {
 	if out.ExitCode != 0 {
 		return 0, readFailure("wc", out)
 	}
-	fields := strings.Fields(out.Stdout)
+	// The size is on the last line: what the account prints on login comes
+	// first.
+	fields := strings.Fields(format.LastLine(out.Stdout))
 	if len(fields) == 0 {
 		return 0, errors.New("wc printed unexpected output")
 	}
@@ -335,7 +349,8 @@ type publicness struct {
 	// checked is false when the log is outside the WordPress directory, so no
 	// request was sent, or the request failed.
 	checked bool
-	// urlPath is the path that was requested.
+	// urlPath is the path that was requested, relative to the site's address.
+	// It is set only when checked is.
 	urlPath string
 }
 

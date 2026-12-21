@@ -39,6 +39,13 @@ func TestCheckCoreUpdates(t *testing.T) {
 		{name: "empty list", out: "[]", wantContent: "up to date", wantSummary: "up to date"},
 		{name: "empty output from old WP-CLI", out: "", wantContent: "up to date", wantSummary: "up to date"},
 		{name: "blank output", out: "\n", wantContent: "up to date", wantSummary: "up to date"},
+		{name: "login banner and nothing else", out: loginBanner, wantContent: "up to date", wantSummary: "up to date"},
+		{name: "text without JSON", out: "Success: WordPress is at the latest version.\n", wantContent: "up to date", wantSummary: "up to date"},
+		{
+			name: "login banner before updates", out: loginBanner + coreUpdatesJSON,
+			want:        []domain.CoreUpdate{{Version: "7.2.1", Type: "minor"}, {Version: "8.0", Type: "major"}},
+			wantContent: "2 updates available", wantSummary: "2 updates",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -75,8 +82,8 @@ func TestCheckCoreUpdatesErrors(t *testing.T) {
 		require.Error(t, err)
 		assert.Nil(t, res.Facts.CoreUpdates)
 	})
-	t.Run("not JSON", func(t *testing.T) {
-		r := newFakeRunner(t).Answer(coreCheckArgv, Output{Stdout: "Success: WordPress is at the latest version."})
+	t.Run("JSON of another shape", func(t *testing.T) {
+		r := newFakeRunner(t).Answer(coreCheckArgv, Output{Stdout: `{"version":"8.0"}`})
 		_, err := testSet(t, r).coreUpdates().Execute(context.Background(), nil)
 		require.Error(t, err)
 	})

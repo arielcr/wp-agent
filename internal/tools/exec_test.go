@@ -119,6 +119,57 @@ func TestExecErrorFixtures(t *testing.T) {
 	}
 }
 
+func TestExecNamesTheConfiguredWPPath(t *testing.T) {
+	argv := []string{"/opt/acme/bin/wp", "x"}
+	s := New(Env{Runner: newFakeRunner(t).Answer(argv, Output{ExitCode: 127}), WP: wpcli.Builder{Bin: "/opt/acme/bin/wp", Path: "/srv/acme"}})
+
+	_, err := s.run(context.Background(), Command{Argv: argv})
+
+	require.EqualError(t, err, "WP-CLI was not found at /opt/acme/bin/wp, the wp_path in the site's configuration. Check that path on the host.")
+}
+
+func TestExecRootHintCoversDocker(t *testing.T) {
+	argv := []string{"wp", "x"}
+	s := testSet(t, newFakeRunner(t).Answer(argv, errorFixture(t, "3.0", "error_root.txt")))
+
+	_, err := s.run(context.Background(), Command{Argv: argv})
+
+	require.EqualError(t, err, "WP-CLI refuses to run as root, and wp-agent never passes --allow-root. "+
+		"Over SSH, connect as the user that owns the site's files. With Docker, run the container as that user.")
+}
+
+// noWordPressRunner answers like a host whose configured path holds no
+// WordPress: "wp cli info" works, "wp config list" finds no wp-config.php, and
+// every other command finds no installation.
+type noWordPressRunner struct{ t *testing.T }
+
+func (r noWordPressRunner) Run(_ context.Context, c Command) (Output, error) {
+	line := strings.Join(c.Argv, " ")
+	switch {
+	case strings.Contains(line, " cli info"):
+		return Output{Stdout: fixture(r.t, "3.0", "cli_info.json")}, nil
+	case strings.Contains(line, " config list"):
+		return Output{ExitCode: 1, Stderr: "Error: 'wp-config.php' not found.\nEither create one manually or use `wp config create`.\n"}, nil
+	}
+	return errorFixture(r.t, "3.0", "error_not_wordpress.txt"), nil
+}
+
+// TestAWrongPathIsOneError checks that every tool that needs WordPress fails
+// with the same message, so the report can show it once.
+func TestAWrongPathIsOneError(t *testing.T) {
+	const want = "WP-CLI found no WordPress installation at /srv/acme. Check the path in the site's configuration."
+	for _, tool := range testSet(t, noWordPressRunner{t}).Baseline() {
+		if tool.Name() == "read_error_log" || tool.Name() == "http_check" {
+			continue // they don't need WordPress
+		}
+		t.Run(tool.Name(), func(t *testing.T) {
+			_, err := tool.Execute(context.Background(), nil)
+			require.EqualError(t, err, want)
+			assert.Equal(t, domain.KindFailed, domain.KindOf(err))
+		})
+	}
+}
+
 func TestExecRunnerErrorsPassThrough(t *testing.T) {
 	argv := []string{"wp", "x"}
 	lost := &domain.ToolError{Kind: domain.KindConnectionLost, Message: "lost"}

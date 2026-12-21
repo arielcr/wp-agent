@@ -104,7 +104,7 @@ func (s *Set) optionList(ctx context.Context) ([]optionEntry, error) {
 	}
 	more, err := s.readOptions(ctx, "--transients")
 	if err != nil {
-		return nil, fmt.Errorf("read the transients: %w", err)
+		return nil, withStep("read the transients", err)
 	}
 	s.options = append(list, more...)
 	return s.options, nil
@@ -145,7 +145,7 @@ func isTransient(name string) bool {
 func (s *Set) tableFacts(ctx context.Context) (*domain.TableFacts, string, error) {
 	consts, err := s.constants(ctx)
 	if err != nil {
-		return nil, "", fmt.Errorf("read the table prefix: %w", err)
+		return nil, "", withStep("read the table prefix", err)
 	}
 	prefix := consts.Get("table_prefix").String()
 	if prefix == "" {

@@ -159,6 +159,20 @@ func TestSiteInfoDebugSettings(t *testing.T) {
 	}
 }
 
+func TestSiteInfoNoticesAMultisite(t *testing.T) {
+	for config, want := range map[string][]string{
+		`[{"name":"MULTISITE","value":true}]`:  {"The site is a multisite network: only its main site is audited."},
+		`[{"name":"MULTISITE","value":false}]`: nil,
+	} {
+		r := siteRunner(t, "3.0").Answer(constantsArgv, Output{Stdout: config})
+
+		res, err := testSet(t, r).siteInfo().Execute(context.Background(), nil)
+
+		require.NoError(t, err)
+		assert.Equal(t, want, res.Facts.Notices, config)
+	}
+}
+
 func TestSiteInfoFailsWhenACommandFails(t *testing.T) {
 	for _, argv := range [][]string{coreVersionArgv, cliInfoArgv, constantsArgv, activeThemeArgv} {
 		t.Run(strings.Join(argv[len(argv)-3:], " "), func(t *testing.T) {

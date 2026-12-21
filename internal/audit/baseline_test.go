@@ -96,3 +96,29 @@ func TestBaselineCoversEveryRule(t *testing.T) {
 		})
 	}
 }
+
+// bannerRunner is a fixtureRunner on a host that prints text on every login.
+type bannerRunner struct{ fixtureRunner }
+
+func (r bannerRunner) Run(ctx context.Context, c tools.Command) (tools.Output, error) {
+	out, err := r.fixtureRunner.Run(ctx, c)
+	out.Stdout = "Welcome to acme hosting\n\n" + out.Stdout
+	return out, err
+}
+
+func TestBaselineWithALoginBanner(t *testing.T) {
+	audit := func(runner tools.Runner) domain.Report {
+		set := tools.New(tools.Env{Runner: runner, Prober: okProber{}, WP: wpcli.Builder{Path: "/var/www/html"}})
+		return New(Config{Baseline: set.Baseline(), Rules: rules.All(clock), Now: clock}).Audit(t.Context())
+	}
+	for _, version := range []string{"3.0", "2.10"} {
+		t.Run(version, func(t *testing.T) {
+			plain := fixtureRunner{t: t, dir: filepath.Join("..", "tools", "testdata", "wpcli-"+version)}
+
+			want, got := audit(plain), audit(bannerRunner{plain})
+
+			assert.Equal(t, want.NotEvaluated, got.NotEvaluated)
+			assert.Equal(t, want.Findings, got.Findings)
+		})
+	}
+}

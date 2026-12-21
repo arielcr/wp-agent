@@ -1,5 +1,5 @@
 // Package format turns numbers into the short text used in findings and tool
-// output.
+// output, and picks lines out of what a command printed.
 package format
 
 import (
@@ -41,3 +41,10 @@ func Bytes(n int64) string {
 // Clause returns s without the period that ends it, so that a sentence can go
 // on after it, as in "could not be read (%s), so".
 func Clause(s string) string { return strings.TrimSuffix(strings.TrimSpace(s), ".") }
+
+// LastLine returns the last line of s that isn't blank, without the spaces
+// around it, or "" if there is none.
+func LastLine(s string) string {
+	lines := strings.Split(strings.TrimSpace(s), "\n")
+	return strings.TrimSpace(lines[len(lines)-1])
+}

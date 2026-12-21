@@ -9,6 +9,11 @@ import (
 	"github.com/arielcr/wp-agent/internal/sanitize"
 )
 
+// ErrNoJSON is the error of Decode for output that holds no JSON value at all:
+// empty output, or only text such as PHP notices or what an account prints on
+// login.
+var ErrNoJSON = errors.New("wp-cli printed no JSON")
+
 // maxQuote limits how much of the output an error message repeats, in characters.
 const maxQuote = 200
 
@@ -24,7 +29,7 @@ const maxQuote = 200
 func Decode[T any](stdout string) (T, error) {
 	var zero T
 	if strings.TrimSpace(stdout) == "" {
-		return zero, errors.New("wp-cli printed empty output, expected JSON")
+		return zero, fmt.Errorf("%w: the output is empty", ErrNoJSON)
 	}
 	var shapeErr error
 	rest := stdout
@@ -51,7 +56,7 @@ func Decode[T any](stdout string) (T, error) {
 	if shapeErr != nil {
 		return zero, shapeErr
 	}
-	return zero, fmt.Errorf("wp-cli printed no JSON, first line: %q", firstLine(stdout))
+	return zero, fmt.Errorf("%w, first line: %q", ErrNoJSON, firstLine(stdout))
 }
 
 // firstLine returns the first non-empty line of s, masked and cut, for an error.

@@ -51,6 +51,16 @@ func TestDecode(t *testing.T) {
 	}
 }
 
+func TestDecodeSaysWhenThereIsNoJSON(t *testing.T) {
+	for _, in := range []string{"", " \n", "Welcome to acme hosting\n", "[21-Dec-2026 10:00:00 UTC] PHP Warning:  boom\n"} {
+		_, err := wpcli.Decode[[]item](in)
+		require.ErrorIs(t, err, wpcli.ErrNoJSON, "%q", in)
+	}
+	_, err := wpcli.Decode[[]item](`{"name":"a"}`)
+	require.Error(t, err)
+	assert.NotErrorIs(t, err, wpcli.ErrNoJSON, "JSON of another shape is JSON")
+}
+
 func TestDecodeObject(t *testing.T) {
 	got, err := wpcli.Decode[item](`Deprecated: x` + "\n" + `{"name":"b"}`)
 	require.NoError(t, err)

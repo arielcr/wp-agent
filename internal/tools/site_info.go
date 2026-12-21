@@ -43,27 +43,27 @@ func (t *siteInfo) Execute(ctx context.Context, raw json.RawMessage) (agent.Resu
 
 	out, err := s.run(ctx, Command{Argv: s.env.WP.CoreVersion()})
 	if err != nil {
-		return agent.Result{}, fmt.Errorf("read the WordPress version: %w", err)
+		return agent.Result{}, withStep("read the WordPress version", err)
 	}
 	wp, err := wpcli.ParseVersion(out.Stdout)
 	if err != nil {
-		return agent.Result{}, fmt.Errorf("read the WordPress version: %w", err)
+		return agent.Result{}, withStep("read the WordPress version", err)
 	}
 	info, err := s.cliInfo(ctx)
 	if err != nil {
-		return agent.Result{}, fmt.Errorf("read the WP-CLI information: %w", err)
+		return agent.Result{}, withStep("read the WP-CLI information", err)
 	}
 	consts, err := s.constants(ctx)
 	if err != nil {
-		return agent.Result{}, fmt.Errorf("read wp-config.php constants: %w", err)
+		return agent.Result{}, withStep("read wp-config.php constants", err)
 	}
 	dir, err := s.contentDir(ctx)
 	if err != nil {
-		return agent.Result{}, fmt.Errorf("read wp-config.php constants: %w", err)
+		return agent.Result{}, withStep("read wp-config.php constants", err)
 	}
 	theme, err := t.activeTheme(ctx)
 	if err != nil {
-		return agent.Result{}, fmt.Errorf("read the active theme: %w", err)
+		return agent.Result{}, withStep("read the active theme", err)
 	}
 
 	logOn, logPath := debugLog(consts)
@@ -81,10 +81,14 @@ func (t *siteInfo) Execute(ctx context.Context, raw json.RawMessage) (agent.Resu
 		DebugDisplay: debug && (!consts.Has("WP_DEBUG_DISPLAY") || consts.Get("WP_DEBUG_DISPLAY").IsTrue()),
 		DebugLog:     logOn,
 	}
+	facts := domain.Facts{Site: &site}
+	if site.Multisite {
+		facts.Notices = []string{"The site is a multisite network: only its main site is audited."}
+	}
 	return agent.Result{
 		Content: siteContent(site),
 		Summary: fmt.Sprintf("WordPress %s, PHP %s, WP-CLI %s", site.WPVersion, site.PHPVersion, site.WPCLIVersion),
-		Facts:   domain.Facts{Site: &site},
+		Facts:   facts,
 	}, nil
 }
 

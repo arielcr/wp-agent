@@ -103,7 +103,7 @@ type extensionList struct {
 func (s *Set) readExtensions(ctx context.Context, noun string) (extensionList, error) {
 	info, err := s.cliInfo(ctx)
 	if err != nil {
-		return extensionList{}, fmt.Errorf("read the WP-CLI information: %w", err)
+		return extensionList{}, withStep("read the WP-CLI information", err)
 	}
 
 	sub := []string{noun, "list"}

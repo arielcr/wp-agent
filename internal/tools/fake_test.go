@@ -75,6 +75,10 @@ func (e *unexpectedCommandError) Error() string {
 	return "unexpected command: " + strings.Join(e.argv, " ")
 }
 
+// loginBanner is text that some accounts print on every login, before any
+// command's output.
+const loginBanner = "Welcome to acme hosting\nToday's tip: back up often.\n\n"
+
 // fixture returns testdata/wpcli-<version>/<name>.
 func fixture(t *testing.T, version, name string) string {
 	t.Helper()

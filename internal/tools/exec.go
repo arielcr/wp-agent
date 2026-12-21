@@ -2,6 +2,7 @@ package tools
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path"
 	"strings"
@@ -134,6 +135,26 @@ func specialExit(c Command, out Output, label, notFound string) *domain.ToolErro
 	return nil
 }
 
+// noWordPressError is how every WP-CLI command fails when the configured path
+// holds no WordPress. It says the same whatever the command was, so withStep
+// leaves it as it is, and a wrong path reads as one problem in the report.
+type noWordPressError struct{ err *domain.ToolError }
+
+func (e *noWordPressError) Error() string { return e.err.Error() }
+
+func (e *noWordPressError) Unwrap() error { return e.err }
+
+// withStep adds to err what the tool was doing, such as "read the table
+// prefix". An error about the whole site, such as no WordPress at the
+// configured path, stays as it is.
+func withStep(step string, err error) error {
+	var nowp *noWordPressError
+	if errors.As(err, &nowp) {
+		return err
+	}
+	return fmt.Errorf("%s: %w", step, err)
+}
+
 // exitError explains a non-zero exit code. Its messages tell the user what to
 // do next. They are not sanitized: a wrapper does that.
 func (s *Set) exitError(c Command, out Output) error {
@@ -148,18 +169,26 @@ func (s *Set) exitError(c Command, out Output) error {
 			PHP: msg,
 		}
 	}
-	const wpNotFound = "The wp command was not found on the host. Set wp_path in the site's configuration to the absolute path of WP-CLI."
+	wpNotFound := "The wp command was not found on the host. Set wp_path in the site's configuration to the absolute path of WP-CLI."
+	if bin := s.env.WP.Bin; bin != "" && bin != "wp" {
+		wpNotFound = fmt.Sprintf("WP-CLI was not found at %s, the wp_path in the site's configuration. Check that path on the host.", bin)
+	}
 	if special := specialExit(c, out, "command", wpNotFound); special != nil {
 		return special
 	}
 	stderr := out.Stderr
 	switch {
-	case strings.Contains(stderr, "This does not seem to be a WordPress installation"):
-		return fail(domain.KindFailed,
-			"WP-CLI found no WordPress installation at %s. Check the path in the site's configuration.", s.env.WP.Path)
+	// Without wp-config.php, "wp config list" says so instead.
+	case strings.Contains(stderr, "This does not seem to be a WordPress installation"),
+		strings.Contains(stderr, "'wp-config.php' not found"):
+		return &noWordPressError{fail(domain.KindFailed,
+			"WP-CLI found no WordPress installation at %s. Check the path in the site's configuration.", s.env.WP.Path)}
 	case strings.Contains(stderr, "running this as root"):
+		// Docker has no user setting in the configuration: the container's
+		// own user runs the commands.
 		return fail(domain.KindFailed,
-			"WP-CLI refuses to run as root. Connect as the user that owns the site's files: wp-agent never passes --allow-root.")
+			"WP-CLI refuses to run as root, and wp-agent never passes --allow-root. "+
+				"Over SSH, connect as the user that owns the site's files. With Docker, run the container as that user.")
 	}
 	if line := firstLine(stderr); line != "" {
 		return fail(domain.KindFailed, "wp exited with code %d: %s", out.ExitCode, line)

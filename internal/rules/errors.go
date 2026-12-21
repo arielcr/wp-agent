@@ -109,12 +109,18 @@ func countUndated(gs []domain.LogGroup) int {
 }
 
 func publicErrorLog(f domain.Facts) []domain.Finding {
-	if !f.ErrorLog.Public {
+	log := f.ErrorLog
+	if !log.Public {
 		return nil
+	}
+	// The address first: it is what the owner can check.
+	where := "the file " + log.Path
+	if log.URLPath != "" {
+		where = fmt.Sprintf("%s on the site (the file %s)", log.URLPath, log.Path)
 	}
 	return []domain.Finding{finding(rulePublicErrorLog, domain.SeverityWarning,
 		"The error log can be read over HTTP",
-		fmt.Sprintf("Anyone can fetch the error log at %s. It shows file paths, plugin names and error details.", f.ErrorLog.Path),
+		"Anyone can fetch the error log at "+where+". It shows file paths, plugin names and error details.",
 		"Block web access to the file in the web server's configuration, or move the log outside the web root "+
 			"(point WP_DEBUG_LOG to a path there). Don't just delete it: it is the record of the site's errors.")}
 }

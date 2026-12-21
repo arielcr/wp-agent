@@ -3,6 +3,7 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -56,12 +57,12 @@ func (t *coreUpdates) Execute(ctx context.Context, raw json.RawMessage) (agent.R
 	if err != nil {
 		return agent.Result{}, err
 	}
-	var rows []coreUpdateRow
-	// Old WP-CLI prints nothing, not an empty list, when core is up to date.
-	if strings.TrimSpace(out.Stdout) != "" {
-		if rows, err = wpcli.Decode[[]coreUpdateRow](out.Stdout); err != nil {
-			return agent.Result{}, err
-		}
+	// Old WP-CLI prints nothing, not an empty list, when core is up to date,
+	// and what the account prints on login can come before that nothing. So
+	// output without any JSON means no updates.
+	rows, err := wpcli.Decode[[]coreUpdateRow](out.Stdout)
+	if err != nil && !errors.Is(err, wpcli.ErrNoJSON) {
+		return agent.Result{}, err
 	}
 
 	var facts domain.CoreUpdateFacts
