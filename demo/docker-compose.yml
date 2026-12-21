@@ -1,0 +1,83 @@
+# Demo WordPress site for wp-agent: development target, end-to-end test
+# target and source of the README's sample output. Every credential below is
+# a throwaway value and every port is bound to localhost only.
+name: wp-agent-demo
+
+services:
+  db:
+    image: mariadb:lts
+    container_name: wp-agent-demo-db
+    environment:
+      MARIADB_DATABASE: wordpress
+      MARIADB_USER: wp_demo
+      MARIADB_PASSWORD: demo-only-password
+      MARIADB_RANDOM_ROOT_PASSWORD: "1"
+    volumes:
+      - db:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 3s
+      timeout: 5s
+      retries: 30
+
+  wordpress:
+    image: wordpress:latest
+    container_name: wp-agent-demo-wordpress
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      WORDPRESS_DB_HOST: db
+      WORDPRESS_DB_NAME: wordpress
+      WORDPRESS_DB_USER: wp_demo
+      WORDPRESS_DB_PASSWORD: demo-only-password
+    ports:
+      - "127.0.0.1:8080:80"
+    volumes:
+      - site:/var/www/html
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/80"]
+      interval: 3s
+      timeout: 5s
+      retries: 30
+
+  # WP-CLI on Alpine (BusyBox tools), running as the web container's UID 33
+  # so both see the same files.
+  cli:
+    image: wordpress:cli
+    container_name: wp-agent-demo-cli
+    user: "33:33"
+    depends_on:
+      wordpress:
+        condition: service_healthy
+    environment:
+      HOME: /tmp
+    working_dir: /var/www/html
+    volumes:
+      - site:/var/www/html
+    command: ["tail", "-f", "/dev/null"]
+
+  # OpenSSH next to WP-CLI, sharing the site's files. Start it with
+  # `make demo-ssh-up`, which creates the keys in demo/.ssh first.
+  sshd:
+    profiles: ["ssh"]
+    build: ./sshd
+    container_name: wp-agent-demo-sshd
+    depends_on:
+      wordpress:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:2222:22"
+    volumes:
+      - site:/var/www/html
+      - ./.ssh/authorized_keys:/keys/authorized_keys:ro
+      - ./.ssh/ssh_host_ed25519_key:/keys/ssh_host_ed25519_key:ro
+    healthcheck:
+      test: ["CMD", "nc", "-z", "127.0.0.1", "22"]
+      interval: 3s
+      timeout: 5s
+      retries: 20
+
+volumes:
+  db:
+  site:

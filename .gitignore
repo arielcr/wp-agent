@@ -2,3 +2,4 @@ bin/
 dist/
 .wp-agent.yaml
 .DS_Store
+demo/.ssh/

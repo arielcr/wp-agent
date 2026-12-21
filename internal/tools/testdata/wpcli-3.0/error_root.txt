@@ -1,0 +1,24 @@
+--- stdout ---
+--- stderr ---
+Error: YIKES! It looks like you're running this as root. You probably meant to run this as the user that your WordPress installation exists under.
+
+If you REALLY mean to run this as root, we won't stop you, but just bear in mind that any code on this site will then have full control of your server, making it quite DANGEROUS.
+
+If you'd like to continue as root, please run this again, adding this flag:  --allow-root
+
+If you'd like to run it as the user that this site is under, you can run the following to become the respective user:
+
+    sudo -u USER -i -- wp <command>
+
+(omit -i when using a system user account)
+
+Note: When using 'sudo -i', the command is passed via the login shell's '-c' flag, which strips one layer of quotes. To correctly pass empty arguments or arguments with spaces, wrap them in an extra set of quotes (e.g. single quotes inside double quotes):
+
+    sudo -u USER -i -- wp search-replace "'old'" "''" --path=/var/www/html
+
+The outer double quotes are consumed by the login shell, and the inner single quotes are used only for grouping, so WP-CLI receives the intended
+arguments (including empty and space-containing ones) without the quote
+characters themselves.
+
+--- exit code ---
+1

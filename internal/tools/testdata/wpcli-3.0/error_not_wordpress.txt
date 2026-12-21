@@ -1,0 +1,7 @@
+--- stdout ---
+--- stderr ---
+Error: This does not seem to be a WordPress installation.
+The used path is: /tmp/
+Pass --path=`path/to/wordpress` or run `wp core download`.
+--- exit code ---
+1
