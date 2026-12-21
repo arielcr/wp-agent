@@ -110,14 +110,26 @@ func TestIntegrationWPCLIInfo(t *testing.T) {
 	assert.Contains(t, out.Stdout, "WP-CLI")
 }
 
-func TestIntegrationHostileArgumentArrivesUnchanged(t *testing.T) {
-	r, _ := openDemo(t)
-	arg := "two  spaces \"double\" 'single' $(id) ; | * `id` \\ \\' end\\\nline2"
+// TestIntegrationHostileArgumentsArriveUnchanged sends every hostile input
+// through the demo's SSH server and login shell, with the plain account and
+// with the one whose shell prints a banner. "$#" proves that exactly one
+// argument arrived, and the shell's own printf echoes it.
+func TestIntegrationHostileArgumentsArriveUnchanged(t *testing.T) {
+	long := "two  spaces \"double\" 'single' $(id) ; | * `id` \\ \\' end\\\nline2"
+	args := append([]string{long}, sshexec.Hostile...)
+	for _, host := range []string{demoHost, bannerHost} {
+		t.Run(host, func(t *testing.T) {
+			r, _ := openDemoAs(t, host)
+			for _, arg := range args {
+				t.Run(arg, func(t *testing.T) {
+					out := run(t, r, "sh", "-c", `printf '%s:%s' "$#" "$1"`, "sh", arg)
 
-	out := run(t, r, "printf", "%s", arg)
-
-	assert.Zero(t, out.ExitCode, out.Stderr)
-	assert.Equal(t, arg, out.Stdout)
+					assert.Zero(t, out.ExitCode, out.Stderr)
+					assert.Equal(t, "1:"+arg, out.Stdout)
+				})
+			}
+		})
+	}
 }
 
 // TestIntegrationLoginBannerIsDropped audits nothing: it checks that the
