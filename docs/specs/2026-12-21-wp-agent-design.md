@@ -195,7 +195,7 @@ type Rule struct {
 ```
 
 - `domain.Facts` is a struct with one pointer per kind. `nil` means not gathered, and a reason is kept next to it (failed or not applicable).
-- Kinds are small, so one failed command doesn't discard the rest of a tool's data: site, core updates, plugins, update blocks, code load, themes, tables, options, cron, error log, home response, home page. *Update blocks* exists only when WP-CLI can report them. *Home response* is the outcome of the request. *Home page* (timing and headers) exists only when the configured host answered 200, so no rule judges the wrong page.
+- Kinds are small, so one failed command doesn't discard the rest of a tool's data: site, core updates, plugins, plugin blocks, code load, themes, theme blocks, tables, options, cron, error log, home response, home page. *Plugin blocks* and *theme blocks*, the updates that can't be installed, exist only when WP-CLI can report them. *Home response* is the outcome of the request. *Home page* (timing and headers) exists only when the configured host answered 200, so no rule judges the wrong page.
 - Rules are one slice, in report order. Evaluation is a loop over it: missing facts put the rule under "not evaluated", otherwise `Check` runs. That is the whole mechanism.
 - Stored facts are deep copies, so nothing a tool does afterwards can change them.
 - Findings are always recomputed from all the facts, so there is no incremental state to get wrong.
@@ -287,7 +287,7 @@ A narrowing parameter changes only what the model reads, never the facts. Otherw
 | `core-update` | core updates | Newer core available (minor: warning, major: info) | warning |
 | `plugin-updates` | plugins | Updates available and installable | warning |
 | `theme-updates` | themes | Updates available and installable | warning |
-| `blocked-update` | update blocks | An update exists but the site doesn't meet its requirements, such as the PHP version | warning |
+| `blocked-update` | plugin blocks, theme blocks | An update exists but the site doesn't meet its requirements, such as the PHP version | warning |
 | `public-error-log` | error log | The log is publicly readable | warning |
 | `debug-display` | site | Errors are shown to visitors | warning |
 | `autoload-size` | options | Autoloaded options over 800 KB | warning |

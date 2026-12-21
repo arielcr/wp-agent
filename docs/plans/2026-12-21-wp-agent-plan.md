@@ -98,11 +98,11 @@ type Finding struct{ ID, RuleID, Title, Detail, Recommendation string; Severity 
 type Explanation struct{ FindingID, Cause, Recommendation string }
 type Observation struct{ Title, Detail, Evidence string }
 
-type FactKind string // FactSite, FactCoreUpdates, FactPlugins, FactUpdateBlocks, FactCodeLoad, FactThemes,
+type FactKind string // FactSite, FactCoreUpdates, FactPlugins, FactPluginBlocks, FactCodeLoad, FactThemes, FactThemeBlocks,
                      // FactTables, FactOptions, FactCron, FactErrorLog, FactHomeResponse, FactHomePage
 type MissingFact struct{ Kind FactKind; Failed bool; Reason string }
 type Facts struct {
-	Site *SiteFacts; CoreUpdates *CoreUpdateFacts; Plugins *PluginFacts; UpdateBlocks *UpdateBlockFacts
+	Site *SiteFacts; CoreUpdates *CoreUpdateFacts; Plugins *PluginFacts; PluginBlocks, ThemeBlocks *UpdateBlockFacts
 	CodeLoad *CodeLoadFacts; Themes *ThemeFacts; Tables *TableFacts; Options *OptionFacts; Cron *CronFacts
 	ErrorLog *ErrorLogFacts; HomeResponse *HomeResponseFacts; HomePage *HomePageFacts
 	Missing []MissingFact
@@ -400,13 +400,13 @@ func TestQuoteRoundTrip(t *testing.T) {
 
 **Files:** Create `internal/tools/{site_info,core_updates,plugins,themes}.go` with tests.
 
-**Interfaces:** Fills `Site`, `CoreUpdates`, `Plugins`, `UpdateBlocks`, `CodeLoad`, `Themes`.
+**Interfaces:** Fills `Site`, `CoreUpdates`, `Plugins`, `PluginBlocks`, `CodeLoad`, `Themes`, `ThemeBlocks`. Blocks are two kinds because a fact is written once and two tools find them.
 
 - [ ] **Step 1: Failing tests** with a fake runner keyed by command and Task 5's fixtures:
   - `site_info`: runs `core version`, `cli info`, `config list WP_DEBUG WP_DEBUG_LOG WP_DEBUG_DISPLAY WP_CONTENT_DIR MULTISITE table_prefix --strict`, and `theme list --status=active --skip-update-check`. The test asserts that no `DB_`, `_KEY` or `_SALT` name is ever requested. `DebugDisplay` is true when `WP_DEBUG` is on and `WP_DEBUG_DISPLAY` isn't defined. `WP_DEBUG_LOG` may be a boolean or a path.
   - `check_core_updates`: updates; `[]`; and empty output from old WP-CLI, which means no updates. In strict mode it runs nothing and records *not applicable: turned off by --strict-read-only*.
-  - `list_plugins`: runs with site code loaded. Items with `update: "unavailable"` go to `UpdateBlocks` and aren't counted as installable.
-  - `TestListPluginsOldWPCLI`: with 2.10 fixtures, `UpdateBlocks` is missing with `Failed: false` and reason `WP-CLI version too old`, `MayBeBlocked` is true, and the notice says WP-CLI 2.10.0 can't detect blocked updates and suggests `wp cli update` or asking the host.
+  - `list_plugins`: runs with site code loaded. Items with `update: "unavailable"` go to `PluginBlocks` and aren't counted as installable.
+  - `TestListPluginsOldWPCLI`: with 2.10 fixtures, `PluginBlocks` is missing with `Failed: false` and reason `WP-CLI version too old`, `MayBeBlocked` is true, and the notice says WP-CLI 2.10.0 can't detect blocked updates and suggests `wp cli update` or asking the host.
   - `TestListPluginsFatal`: `site_fatal` on the first call triggers one retry without site code. `CodeLoad.FatalError` is set and `Plugins` comes from the retry. A `timeout` isn't retried and marks the facts as failed.
   - Strict mode: `--skip-update-check`, no site code, `CodeLoad` not applicable, and a notice that update data may be stale.
   - `list_themes`: the same update handling. It never sets `CodeLoad`.
@@ -533,7 +533,7 @@ func exitCode(r domain.Report, failOn domain.Severity) int // failOn 0 means non
   - `TestPanickingToolIsReported`: a baseline tool that panics leaves its rules under "not evaluated" with the internal error as the reason, the other tools still run, and the exit code is 3 when nothing reached the threshold.
   - `TestTextGolden`: a full report, one with nothing found, and one with failed facts. The format is the spec's section 3.1. Color only on a terminal and without `NO_COLOR`.
   - `TestAuditCancelled`: cancelling after three tools returns a report with their findings and exits with 3.
-- [ ] **Step 2:** Run, fails. **Step 3:** Implement. The recorder is one wrapper around every tool: run it through `agent.Execute`, sanitize, then merge facts. When a tool fails, panics included, its fact kinds are marked failed, using `tools.Provides`, a map from tool name to fact kinds. The same map fills in `needs <tool name>` for facts nobody tried to gather. In `audit`, rules run once after the baseline and the result is frozen. Progress goes to stderr and the report to stdout. The connection closes on every exit path. Flags in this task: `--site`, `--config`, `--no-llm`, `--fail-on`, `--strict-read-only`, `--timeout`, `--verbose`. Without `--no-llm`, exit 2 with `not available yet, use --no-llm`.
+- [ ] **Step 2:** Run, fails. **Step 3:** Implement. The recorder is one wrapper around every tool: run it through `agent.Execute`, sanitize, then merge facts. When a tool fails, panics included, its fact kinds are marked failed, using `tools.Provides(name)`, which lists the fact kinds of a tool. The same function fills in `needs <tool name>` for facts nobody tried to gather. In `audit`, rules run once after the baseline and the result is frozen. Progress goes to stderr and the report to stdout. The connection closes on every exit path. Flags in this task: `--site`, `--config`, `--no-llm`, `--fail-on`, `--strict-read-only`, `--timeout`, `--verbose`. Without `--no-llm`, exit 2 with `not available yet, use --no-llm`.
 - [ ] **Step 4: End to end.** Against the demo site over Docker and over SSH: the same finding IDs in two consecutive runs, including `autoload-size`, `cache-overlap`, `public-error-log`, `recent-fatal-errors`, `leftover-tables` and `orphaned-cron`; exit code 1. Row counts of every table except options are the same before and after.
 - [ ] **Step 5:** Add an `e2e` job to CI. Commit `feat: add audit command with rule-based findings`.
 
