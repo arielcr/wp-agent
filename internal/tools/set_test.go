@@ -117,18 +117,25 @@ func TestContentDir(t *testing.T) {
 }
 
 func TestBaselineToolsAreUnique(t *testing.T) {
+	var names []string
 	seen := map[string]bool{}
 	for _, tool := range New(Env{}).Baseline() {
 		assert.False(t, seen[tool.Name()], "duplicate tool %s", tool.Name())
 		seen[tool.Name()] = true
+		names = append(names, tool.Name())
 	}
-	assert.True(t, seen["http_check"])
+	assert.Equal(t, []string{"site_info", "check_core_updates", "list_plugins", "list_themes", "http_check"}, names,
+		"the order of the design's table, with http_check last")
 }
 
 func TestEveryBaselineToolProvidesFacts(t *testing.T) {
 	for _, tool := range New(Env{}).Baseline() {
 		assert.NotEmpty(t, Provides(tool.Name()), "Provides has no entry for %s", tool.Name())
 	}
+	assert.Equal(t, []domain.FactKind{domain.FactSite}, Provides("site_info"))
+	assert.Equal(t, []domain.FactKind{domain.FactCoreUpdates}, Provides("check_core_updates"))
+	assert.Equal(t, []domain.FactKind{domain.FactPlugins, domain.FactPluginBlocks, domain.FactCodeLoad}, Provides("list_plugins"))
+	assert.Equal(t, []domain.FactKind{domain.FactThemes, domain.FactThemeBlocks}, Provides("list_themes"))
 	assert.Equal(t, []domain.FactKind{domain.FactHomeResponse, domain.FactHomePage}, Provides("http_check"))
 	assert.Empty(t, Provides("nope"))
 

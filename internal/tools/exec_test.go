@@ -144,3 +144,15 @@ func TestExecDefaults(t *testing.T) {
 	assert.Equal(t, time.Minute, r.Calls[1].Timeout)
 	assert.Equal(t, int64(10), r.Calls[1].MaxOutput)
 }
+
+func TestPHPFatalMessage(t *testing.T) {
+	argv := []string{"wp", "x"}
+	s := testSet(t, newFakeRunner(t).
+		Answer(argv, Output{ExitCode: 1, Stderr: "PHP Fatal error:  Uncaught Error: boom in /x.php:4"}))
+	_, err := s.run(context.Background(), Command{Argv: argv})
+	assert.Equal(t, "Uncaught Error: boom in /x.php:4", phpFatalMessage(err))
+
+	assert.Empty(t, phpFatalMessage(nil))
+	assert.Empty(t, phpFatalMessage(&domain.ToolError{Kind: domain.KindFailed, Message: "x"}))
+	assert.Empty(t, phpFatalMessage(errors.New("plain")))
+}

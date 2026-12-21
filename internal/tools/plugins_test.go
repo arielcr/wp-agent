@@ -1,0 +1,315 @@
+package tools
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/arielcr/wp-agent/internal/domain"
+)
+
+var (
+	pluginListArgv        = acme.Args(true, "plugin", "list")
+	pluginListNoCodeArgv  = acme.Args(false, "plugin", "list")
+	pluginListStrictArgv  = acme.Args(false, "plugin", "list", "--skip-update-check")
+	themeListArgv         = acme.Args(true, "theme", "list")
+	themeListNoCodeArgv   = acme.Args(false, "theme", "list")
+	themeListStrictArgv   = acme.Args(false, "theme", "list", "--skip-update-check")
+	oldWPCLINoticePattern = "WP-CLI 2.10.0 can't detect blocked updates"
+)
+
+func pluginRunner(t *testing.T, v string) *fakeRunner {
+	t.Helper()
+	return newFakeRunner(t).
+		Answer(cliInfoArgv, Output{Stdout: fixture(t, v, "cli_info.json")}).
+		Answer(pluginListArgv, Output{Stdout: fixture(t, v, "plugin_list.json")})
+}
+
+func TestListPlugins(t *testing.T) {
+	for _, v := range []string{"3.0", "2.12"} {
+		t.Run(v, func(t *testing.T) {
+			r := pluginRunner(t, v)
+
+			res, err := testSet(t, r).listPlugins().Execute(context.Background(), nil)
+
+			require.NoError(t, err)
+			assert.Equal(t, [][]string{cliInfoArgv, pluginListArgv}, argvs(r))
+			assert.Equal(t, 60*time.Second, r.Calls[1].Timeout)
+			assert.NotContains(t, r.Calls[1].Argv, "--skip-plugins", "site code is loaded")
+			assertNoSecrets(t, r)
+
+			f := res.Facts
+			require.NotNil(t, f.Plugins)
+			assert.False(t, f.Plugins.MayBeBlocked)
+			assert.Len(t, f.Plugins.Items, 7)
+			assert.Contains(t, f.Plugins.Items, domain.Extension{Name: "akismet", Status: "inactive", Version: "5.0", UpdateVersion: "5.7.2"})
+			assert.Contains(t, f.Plugins.Items, domain.Extension{Name: "acme-forms", Status: "active", Version: "1.4.0"},
+				"a blocked update is not an installable one")
+			assert.Contains(t, f.Plugins.Items, domain.Extension{Name: "acme-demo-blocked-update", Status: "must-use"})
+			assert.Contains(t, f.Plugins.Items, domain.Extension{Name: "advanced-cache.php", Status: "dropin"})
+			assert.Equal(t, &domain.UpdateBlockFacts{Items: []domain.UpdateBlock{
+				{Kind: "plugin", Name: "acme-forms", RequiresPHP: "99.0"},
+			}}, f.PluginBlocks)
+			assert.Equal(t, &domain.CodeLoadFacts{}, f.CodeLoad)
+			assert.Empty(t, f.Missing)
+			assert.Empty(t, f.Notices)
+
+			assert.Equal(t, "5 plugins, 1 update, 1 blocked", res.Summary)
+			lines := strings.Split(res.Content, "\n")
+			assert.Equal(t, "5 plugins: 3 active, 2 inactive. 1 update available, 1 update blocked. "+
+				"Also 1 must-use and 1 drop-in, not counted above.", lines[0])
+			assert.Contains(t, res.Content, "- acme-forms 1.4.0 (active): update 2.0.0 blocked: needs PHP 99.0")
+			assert.Contains(t, res.Content, "- akismet 5.0 (inactive): update 5.7.2 available")
+			assert.Contains(t, res.Content, "- acme-demo-blocked-update (must-use)")
+			assert.Contains(t, res.Content, "- advanced-cache.php (dropin)")
+		})
+	}
+}
+
+func TestListPluginsOrdersWhatNeedsAttentionFirst(t *testing.T) {
+	r := pluginRunner(t, "3.0")
+	res, err := testSet(t, r).listPlugins().Execute(context.Background(), nil)
+	require.NoError(t, err)
+
+	var names []string
+	for _, line := range strings.Split(res.Content, "\n")[1:] {
+		names = append(names, strings.Fields(line)[1])
+	}
+	assert.Equal(t, []string{
+		"acme-forms", "akismet", // updates, in WP-CLI's order
+		"cache-enabler", "wp-super-cache", // active
+		"hello", "acme-demo-blocked-update", "advanced-cache.php", // the rest
+	}, names)
+}
+
+func TestListPluginsBlockKeepsRequirementsAsPrinted(t *testing.T) {
+	list := `[{"name":"acme-seo","status":"active","update":"unavailable","version":"1.0","update_version":"3.1","requires":"6.9","requires_php":"8.2"},
+	{"name":"acme-shop","status":"inactive","update":"unavailable","version":"1.0","update_version":"2.0","requires":"6.9.1","requires_php":""},
+	{"name":"acme-odd","status":"inactive","update":"unavailable","version":"1.0","update_version":"2.0"}]`
+	r := pluginRunner(t, "3.0").Answer(pluginListArgv, Output{Stdout: list})
+
+	res, err := testSet(t, r).listPlugins().Execute(context.Background(), nil)
+
+	require.NoError(t, err)
+	assert.Equal(t, []domain.UpdateBlock{
+		{Kind: "plugin", Name: "acme-seo", RequiresPHP: "8.2", RequiresWP: "6.9"},
+		{Kind: "plugin", Name: "acme-shop", RequiresWP: "6.9.1"},
+		{Kind: "plugin", Name: "acme-odd"},
+	}, res.Facts.PluginBlocks.Items)
+	assert.Contains(t, res.Content, "update 3.1 blocked: needs PHP 8.2 and WordPress 6.9")
+	assert.Contains(t, res.Content, "update 2.0 blocked: needs WordPress 6.9.1")
+	assert.Contains(t, res.Content, "update 2.0 blocked: no requirement was reported")
+	assert.Equal(t, "3 plugins, 3 blocked", res.Summary)
+}
+
+func TestListPluginsOldWPCLI(t *testing.T) {
+	r := pluginRunner(t, "2.10")
+
+	res, err := testSet(t, r).listPlugins().Execute(context.Background(), nil)
+
+	require.NoError(t, err)
+	f := res.Facts
+	require.NotNil(t, f.Plugins)
+	assert.True(t, f.Plugins.MayBeBlocked)
+	assert.Contains(t, f.Plugins.Items, domain.Extension{Name: "acme-forms", Status: "active", Version: "1.4.0", UpdateVersion: "2.0.0"})
+	assert.Nil(t, f.PluginBlocks)
+	assert.Equal(t, []domain.MissingFact{
+		{Kind: domain.FactPluginBlocks, Failed: false, Reason: "WP-CLI version too old"},
+	}, f.Missing)
+	require.Len(t, f.Notices, 1)
+	assert.Contains(t, f.Notices[0], oldWPCLINoticePattern)
+	assert.Contains(t, f.Notices[0], "`wp cli update`")
+	assert.Contains(t, f.Notices[0], "ask the host")
+	assert.Contains(t, res.Content, "some updates may not be installable")
+	assert.Equal(t, "5 plugins, 2 updates", res.Summary)
+}
+
+func TestOldWPCLINoticeIsTheSameForPluginsAndThemes(t *testing.T) {
+	r := pluginRunner(t, "2.10").Answer(themeListArgv, Output{Stdout: fixture(t, "2.10", "theme_list.json")})
+	s := testSet(t, r)
+
+	p, err := s.listPlugins().Execute(context.Background(), nil)
+	require.NoError(t, err)
+	th, err := s.listThemes().Execute(context.Background(), nil)
+	require.NoError(t, err)
+
+	var facts domain.Facts
+	facts.Merge(p.Facts)
+	facts.Merge(th.Facts)
+	assert.Equal(t, p.Facts.Notices, facts.Notices, "the notice appears once")
+	assert.Len(t, facts.Notices, 1)
+}
+
+func TestListPluginsWPCLIVersionBoundary(t *testing.T) {
+	for _, tt := range []struct {
+		version string
+		old     bool
+	}{{"2.11.9", true}, {"2.12.0", false}, {"not-a-version", true}} {
+		t.Run(tt.version, func(t *testing.T) {
+			info := fmt.Sprintf(`{"wp_cli_version":%q,"php_version":"8.3.1"}`, tt.version)
+			r := pluginRunner(t, "3.0").Answer(cliInfoArgv, Output{Stdout: info})
+			res, err := testSet(t, r).listPlugins().Execute(context.Background(), nil)
+			require.NoError(t, err)
+			assert.Equal(t, tt.old, res.Facts.Plugins.MayBeBlocked)
+		})
+	}
+}
+
+func TestListPluginsFailsWhenCLIInfoFails(t *testing.T) {
+	r := newFakeRunner(t).Answer(cliInfoArgv, Output{ExitCode: 1, Stderr: "Error: no"})
+	res, err := testSet(t, r).listPlugins().Execute(context.Background(), nil)
+	require.Error(t, err)
+	assert.Equal(t, 0, r.Count(pluginListArgv), "the list is not read without knowing the WP-CLI version")
+	assert.Nil(t, res.Facts.Plugins)
+}
+
+func TestListPluginsFatal(t *testing.T) {
+	for _, v := range wpVersions {
+		t.Run(v, func(t *testing.T) {
+			r := pluginRunner(t, v).
+				Answer(pluginListArgv, errorFixture(t, v, "error_fatal.txt")).
+				Answer(pluginListNoCodeArgv, Output{Stdout: fixture(t, v, "plugin_list.json")})
+
+			res, err := testSet(t, r).listPlugins().Execute(context.Background(), nil)
+
+			require.NoError(t, err)
+			assert.Equal(t, [][]string{cliInfoArgv, pluginListArgv, pluginListNoCodeArgv}, argvs(r))
+			assert.Equal(t, 60*time.Second, r.Calls[2].Timeout)
+			require.NotNil(t, res.Facts.CodeLoad)
+			assert.Contains(t, res.Facts.CodeLoad.FatalError, "Call to undefined function acme_fatal_demo_missing_function()")
+			assert.NotContains(t, res.Facts.CodeLoad.FatalError, "Plugin or theme code may be broken")
+			require.NotNil(t, res.Facts.Plugins)
+			assert.Len(t, res.Facts.Plugins.Items, 7)
+			assert.Contains(t, res.Content, "The site's code crashes when WordPress loads: Uncaught Error: Call to undefined function")
+			assert.Contains(t, res.Content, "updates of commercial plugins may be missing")
+			assert.Contains(t, res.Summary, "site code crashes")
+		})
+	}
+}
+
+func TestListPluginsFatalOnRetryKeepsCodeLoad(t *testing.T) {
+	r := pluginRunner(t, "3.0").
+		Answer(pluginListArgv, errorFixture(t, "3.0", "error_fatal.txt")).
+		Answer(pluginListNoCodeArgv, Output{ExitCode: 1, Stderr: "Error: database is gone"})
+
+	res, err := testSet(t, r).listPlugins().Execute(context.Background(), nil)
+
+	require.Error(t, err)
+	assert.Equal(t, domain.KindSiteFatal, domain.KindOf(err), "the first error is returned")
+	require.NotNil(t, res.Facts.CodeLoad)
+	assert.Contains(t, res.Facts.CodeLoad.FatalError, "acme_fatal_demo_missing_function")
+	assert.Nil(t, res.Facts.Plugins)
+	assert.Equal(t, 2, len(res.Facts.Missing))
+	kinds := map[domain.FactKind]domain.MissingFact{}
+	for _, m := range res.Facts.Missing {
+		kinds[m.Kind] = m
+		assert.True(t, m.Failed)
+		assert.NotEmpty(t, m.Reason)
+	}
+	assert.Contains(t, kinds, domain.FactPlugins)
+	assert.Contains(t, kinds, domain.FactPluginBlocks)
+
+	// What the audit stores: the code load failure is kept, nothing else.
+	var stored domain.Facts
+	stored.Merge(res.Facts)
+	assert.True(t, stored.Has(domain.FactCodeLoad))
+}
+
+func TestListPluginsDoesNotRetryOtherErrors(t *testing.T) {
+	tests := []struct {
+		name string
+		out  Output
+		err  error
+		kind domain.ErrorKind
+	}{
+		{name: "timeout", out: Output{ExitCode: 124}, kind: domain.KindTimeout},
+		{name: "killed", out: Output{ExitCode: 137}, kind: domain.KindKilledByHost},
+		{name: "plain failure", out: Output{ExitCode: 1, Stderr: "Error: nope"}, kind: domain.KindFailed},
+		{name: "connection lost", err: &domain.ToolError{Kind: domain.KindConnectionLost, Message: "gone"}, kind: domain.KindConnectionLost},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := pluginRunner(t, "3.0")
+			if tt.err != nil {
+				r.Fail(pluginListArgv, tt.err)
+			} else {
+				r.Answer(pluginListArgv, tt.out)
+			}
+
+			res, err := testSet(t, r).listPlugins().Execute(context.Background(), nil)
+
+			require.Error(t, err)
+			assert.Equal(t, tt.kind, domain.KindOf(err))
+			assert.Equal(t, 0, r.Count(pluginListNoCodeArgv))
+			assert.Nil(t, res.Facts.CodeLoad, "code load stays unset: the tool's kinds are marked failed")
+			assert.Nil(t, res.Facts.Plugins)
+		})
+	}
+}
+
+func TestListPluginsStrictMode(t *testing.T) {
+	r := newFakeRunner(t).
+		Answer(cliInfoArgv, Output{Stdout: fixture(t, "3.0", "cli_info.json")}).
+		Answer(pluginListStrictArgv, Output{Stdout: fixture(t, "3.0", "plugin_list.json")})
+
+	res, err := strictSet(r).listPlugins().Execute(context.Background(), nil)
+
+	require.NoError(t, err)
+	assert.Equal(t, [][]string{cliInfoArgv, pluginListStrictArgv}, argvs(r))
+	assert.Nil(t, res.Facts.CodeLoad)
+	assert.Equal(t, []domain.MissingFact{{
+		Kind: domain.FactCodeLoad, Failed: false, Reason: "turned off by --strict-read-only: site code is not loaded",
+	}}, res.Facts.Missing)
+	assert.Equal(t, []string{"Update data may be stale: --strict-read-only skips the update check."}, res.Facts.Notices)
+	assert.NotNil(t, res.Facts.Plugins)
+	assert.NotNil(t, res.Facts.PluginBlocks)
+}
+
+func TestListPluginsStrictFatalIsNotRetried(t *testing.T) {
+	r := newFakeRunner(t).
+		Answer(cliInfoArgv, Output{Stdout: fixture(t, "3.0", "cli_info.json")}).
+		Answer(pluginListStrictArgv, errorFixture(t, "3.0", "error_fatal.txt"))
+
+	_, err := strictSet(r).listPlugins().Execute(context.Background(), nil)
+
+	require.Error(t, err)
+	assert.Equal(t, domain.KindSiteFatal, domain.KindOf(err))
+	assert.Len(t, r.Calls, 2)
+}
+
+func TestListPluginsBadOutput(t *testing.T) {
+	r := pluginRunner(t, "3.0").Answer(pluginListArgv, Output{Stdout: `{"name":"x"}`})
+	_, err := testSet(t, r).listPlugins().Execute(context.Background(), nil)
+	require.Error(t, err)
+}
+
+func TestListPluginsLimitsTheList(t *testing.T) {
+	var rows []string
+	for i := range 400 {
+		rows = append(rows, fmt.Sprintf(`{"name":"acme-plugin-%03d","status":"inactive","update":"none","version":"1.%d","update_version":""}`, i, i))
+	}
+	rows = append(rows, `{"name":"zz-last","status":"inactive","update":"available","version":"1.0","update_version":"2.0"}`)
+	r := pluginRunner(t, "3.0").Answer(pluginListArgv, Output{Stdout: "[" + strings.Join(rows, ",") + "]"})
+
+	res, err := testSet(t, r).listPlugins().Execute(context.Background(), nil)
+
+	require.NoError(t, err)
+	assert.Len(t, res.Facts.Plugins.Items, 401, "facts are never cut")
+	assert.Less(t, len(res.Content), 8300)
+	assert.Contains(t, res.Content, "more not shown")
+	assert.Contains(t, res.Content, "- zz-last 1.0 (inactive): update 2.0 available", "what needs attention is kept")
+	assert.True(t, strings.HasPrefix(res.Content, "401 plugins: 401 inactive. 1 update available."))
+}
+
+func TestListPluginsSkipsNoise(t *testing.T) {
+	out := "PHP Warning:  Undefined variable $x in /x.php on line 3\n" + fixture(t, "3.0", "plugin_list.json")
+	r := pluginRunner(t, "3.0").Answer(pluginListArgv, Output{Stdout: out})
+	res, err := testSet(t, r).listPlugins().Execute(context.Background(), nil)
+	require.NoError(t, err)
+	assert.Len(t, res.Facts.Plugins.Items, 7)
+}

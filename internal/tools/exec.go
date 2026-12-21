@@ -2,6 +2,7 @@ package tools
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -41,6 +42,23 @@ func (s *Set) run(ctx context.Context, c Command) (Output, error) {
 	return Output{}, s.exitError(c, out)
 }
 
+// The message of a site_fatal error is fatalPrefix, the PHP error and
+// fatalSuffix. phpFatalMessage takes the PHP error out again.
+const (
+	fatalPrefix = "The site hit a PHP fatal error: "
+	fatalSuffix = ". Plugin or theme code may be broken."
+)
+
+// phpFatalMessage returns the PHP error of a site_fatal error from run, or ""
+// for any other error.
+func phpFatalMessage(err error) string {
+	var te *domain.ToolError
+	if !errors.As(err, &te) || te.Kind != domain.KindSiteFatal {
+		return ""
+	}
+	return strings.TrimSuffix(strings.TrimPrefix(te.Message, fatalPrefix), fatalSuffix)
+}
+
 // exitError explains a non-zero exit code. Its messages tell the user what to
 // do next. They are not sanitized: a wrapper does that.
 func (s *Set) exitError(c Command, out Output) *domain.ToolError {
@@ -49,9 +67,7 @@ func (s *Set) exitError(c Command, out Output) *domain.ToolError {
 	}
 
 	if msg, ok := wpcli.FatalError(out.Stdout + "\n" + out.Stderr); ok {
-		return fail(domain.KindSiteFatal,
-			"The site hit a PHP fatal error: %s. Plugin or theme code may be broken.",
-			excerpt(strings.TrimSuffix(msg, ".")))
+		return fail(domain.KindSiteFatal, fatalPrefix+"%s"+fatalSuffix, excerpt(strings.TrimSuffix(msg, ".")))
 	}
 	switch out.ExitCode {
 	case 124, 143:

@@ -49,3 +49,15 @@ func describeDecodeError(err error) string {
 	}
 	return "the parameters are not valid JSON: " + err.Error()
 }
+
+// emptySchema returns the schema of a tool that takes no parameters. Together
+// with decodeParams[struct{}] it makes any parameter an invalid_params error.
+func emptySchema() json.RawMessage {
+	return json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`)
+}
+
+// noParams checks that a tool without parameters got none.
+func noParams(raw json.RawMessage) error {
+	_, err := decodeParams[struct{}](raw)
+	return err
+}

@@ -3,6 +3,7 @@
 package tools
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -90,12 +91,16 @@ func New(env Env) *Set { return &Set{env: env} }
 //
 // Later tools go before http_check, in the order of the design's table.
 func (s *Set) Baseline() []agent.Tool {
-	return []agent.Tool{s.httpCheck()}
+	return []agent.Tool{s.siteInfo(), s.coreUpdates(), s.listPlugins(), s.listThemes(), s.httpCheck()}
 }
 
 // provides maps the name of each baseline tool to the kinds of facts it gathers.
 var provides = map[string][]domain.FactKind{
-	"http_check": {domain.FactHomeResponse, domain.FactHomePage},
+	"site_info":          {domain.FactSite},
+	"check_core_updates": {domain.FactCoreUpdates},
+	"list_plugins":       {domain.FactPlugins, domain.FactPluginBlocks, domain.FactCodeLoad},
+	"list_themes":        {domain.FactThemes, domain.FactThemeBlocks},
+	"http_check":         {domain.FactHomeResponse, domain.FactHomePage},
 }
 
 // Provides returns the kinds of facts a tool gathers, or nil for an unknown
@@ -150,6 +155,9 @@ func (v *configValue) UnmarshalJSON(b []byte) error {
 	v.raw = append(v.raw[:0], b...)
 	return nil
 }
+
+// isString reports whether WP-CLI printed the value as a JSON string.
+func (v configValue) isString() bool { return bytes.HasPrefix(v.raw, []byte(`"`)) }
 
 // IsTrue reports whether PHP would treat the constant as enabled: true, 1 or
 // a string that is "1" or "true".
