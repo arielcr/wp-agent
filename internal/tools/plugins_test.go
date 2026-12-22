@@ -134,6 +134,34 @@ func TestListPluginsBlockKeepsRequirementsItCantCheck(t *testing.T) {
 	assert.Contains(t, res.Content, "update 3.1 blocked: needs PHP 8.2 and WordPress 6.9")
 }
 
+func TestListPluginsBlockOnAPreReleaseOfWordPress(t *testing.T) {
+	// WP-CLI compares with PHP's version_compare, for which 7.3-RC1 comes
+	// before 7.3.
+	tests := []struct {
+		site, requires string
+		want           domain.UpdateBlock
+	}{
+		{"7.3-RC1", "7.3", domain.UpdateBlock{Kind: "plugin", Name: "acme-seo", RequiresWP: "7.3"}},
+		{"7.3-RC1", "7.3.0", domain.UpdateBlock{Kind: "plugin", Name: "acme-seo", RequiresWP: "7.3.0"}},
+		{"7.3-beta2", "7.3.1", domain.UpdateBlock{Kind: "plugin", Name: "acme-seo", RequiresWP: "7.3.1"}},
+		{"7.3-RC1", "7.2", domain.UpdateBlock{Kind: "plugin", Name: "acme-seo"}},
+		{"7.3-RC1", "7.2.9", domain.UpdateBlock{Kind: "plugin", Name: "acme-seo"}},
+		{"7.3", "7.3", domain.UpdateBlock{Kind: "plugin", Name: "acme-seo"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.site+" needs "+tt.requires, func(t *testing.T) {
+			list := fmt.Sprintf(`[{"name":"acme-seo","status":"active","update":"unavailable","version":"1.0","update_version":"3.1","requires":%q}]`, tt.requires)
+			r := pluginRunner(t, "3.0").Answer(pluginListArgv, Output{Stdout: list}).
+				Answer(coreVersionArgv, Output{Stdout: tt.site + "\n"})
+
+			res, err := testSet(t, r).listPlugins().Execute(context.Background(), nil)
+
+			require.NoError(t, err)
+			assert.Equal(t, []domain.UpdateBlock{tt.want}, res.Facts.PluginBlocks.Items)
+		})
+	}
+}
+
 func TestListPluginsReusesTheWordPressVersionOfSiteInfo(t *testing.T) {
 	list := `[{"name":"acme-forms","status":"active","update":"unavailable","version":"1.4.0","update_version":"2.0.0","requires":"6.5","requires_php":"8.4"}]`
 	r := siteRunner(t, "3.0").Answer(pluginListArgv, Output{Stdout: list})
@@ -219,7 +247,13 @@ func TestListPluginsFatal(t *testing.T) {
 			res, err := testSet(t, r).listPlugins().Execute(context.Background(), nil)
 
 			require.NoError(t, err)
-			assert.Equal(t, [][]string{cliInfoArgv, pluginListArgv, pluginListNoCodeArgv}, argvs(r)[:3])
+			if v == "2.10" {
+				assert.Equal(t, [][]string{cliInfoArgv, pluginListArgv, pluginListNoCodeArgv}, argvs(r),
+					"WP-CLI 2.10 reports no blocked update, so no requirement to check")
+			} else {
+				assert.Equal(t, [][]string{cliInfoArgv, pluginListArgv, pluginListNoCodeArgv, coreVersionArgv}, argvs(r),
+					"the blocked update names a WordPress version")
+			}
 			assert.Equal(t, 60*time.Second, r.Calls[2].Timeout)
 			require.NotNil(t, res.Facts.CodeLoad)
 			assert.Contains(t, res.Facts.CodeLoad.FatalError, "Call to undefined function acme_fatal_demo_missing_function()")

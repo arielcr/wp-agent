@@ -179,11 +179,25 @@ func (s *Set) dropMetRequirements(ctx context.Context, php string, items []liste
 			wp, _ = s.coreVersion(ctx)
 			wpRead = true
 		}
-		if wpcli.AtLeast(wp, req) {
+		if meetsWordPress(wp, req) {
 			e.met = append(e.met, "WordPress "+req)
 			e.block.RequiresWP = ""
 		}
 	}
+}
+
+// meetsWordPress reports whether a WordPress version meets a requirement as
+// WP-CLI judges it, with PHP's version_compare. A pre-release such as 7.3-RC1
+// comes before its release there, so it meets only a requirement for an older
+// release: 7.2, not 7.3.
+func meetsWordPress(version, required string) bool {
+	if !wpcli.AtLeast(version, required) {
+		return false
+	}
+	if strings.Contains(version, "-") {
+		return !wpcli.AtLeast(required, version)
+	}
+	return true
 }
 
 // oldNotice warns that blocked updates can't be detected. It is the same
