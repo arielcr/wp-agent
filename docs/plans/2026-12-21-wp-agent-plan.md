@@ -39,15 +39,15 @@ Inputs the spec implies but doesn't spell out, most likely first. Each has a tes
 ```
 cmd/wp-agent/main.go                 calls cli.Execute
 internal/domain/                     finding.go facts.go report.go permission.go errors.go headers.go sshhost.go
-internal/agent/                      types.go loop.go
+internal/agent/                      types.go loop.go limits.go execute.go
 internal/sanitize/sanitize.go
 internal/format/format.go            counts, sizes and lines of text
-internal/wpcli/                      builder.go decode.go version.go
+internal/wpcli/                      builder.go decode.go version.go fatal.go
 internal/tools/                      set.go exec.go params.go extensions.go log_parse.go, then one file per tool, testdata/
 internal/rules/                      rules.go evaluate.go known.go, then one file per subject
 internal/audit/                      audit.go recorder.go submit.go prompt.go investigate.go ask.go
 internal/adapter/anthropic/          model.go convert.go schema.go credentials.go
-internal/adapter/sshexec/            runner.go quote.go
+internal/adapter/sshexec/            runner.go quote.go errors.go
 internal/adapter/dockerexec/runner.go
 internal/adapter/process/process.go   shared by both runners
 internal/adapter/httpprobe/prober.go
@@ -55,7 +55,7 @@ internal/adapter/terminal/confirmer.go
 internal/config/                     config.go load.go validate.go
 internal/render/                     text.go progress.go style.go json.go
 internal/cli/                        root.go session.go audit.go ask.go init.go wire.go exit.go logger.go
-internal/testenv/                    shared by tests: the demo, and no Claude credentials
+internal/testenv/                    testenv.go demolock.go demolock_other.go, shared by tests: the demo and its lock, and no Claude credentials
 demo/                                docker-compose.yml seed.sh sshd/
 ```
 
