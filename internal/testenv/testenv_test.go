@@ -2,9 +2,11 @@ package testenv_test
 
 import (
 	"fmt"
+	"os"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/arielcr/wp-agent/internal/testenv"
 )
@@ -52,4 +54,23 @@ func TestUnavailable(t *testing.T) {
 
 func TestRequireDemoVarName(t *testing.T) {
 	assert.Equal(t, "WP_AGENT_REQUIRE_DEMO", testenv.RequireDemoVar)
+}
+
+func TestIsolateAnthropic(t *testing.T) {
+	t.Setenv("ANTHROPIC_API_KEY", "sk-ant-example")
+	t.Setenv("ANTHROPIC_PROFILE", "work")
+	t.Setenv("HOME", "/home/someone")
+
+	dir := testenv.IsolateAnthropic(t)
+
+	for _, name := range []string{"ANTHROPIC_API_KEY", "ANTHROPIC_PROFILE"} {
+		_, set := os.LookupEnv(name)
+		assert.False(t, set, "%s is still set", name)
+	}
+	for _, name := range []string{"ANTHROPIC_CONFIG_DIR", "XDG_CONFIG_HOME", "HOME"} {
+		assert.Equal(t, dir, os.Getenv(name), name)
+	}
+	entries, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	assert.Empty(t, entries)
 }

@@ -23,6 +23,7 @@ import (
 
 	"github.com/arielcr/wp-agent/internal/agent"
 	"github.com/arielcr/wp-agent/internal/domain"
+	"github.com/arielcr/wp-agent/internal/testenv"
 )
 
 // No test here may reach the real API, which bills its owner. Every client
@@ -30,27 +31,11 @@ import (
 // host that isn't a loopback address, and isolate hides the machine's own
 // credentials from the SDK.
 
-// isolate hides the machine's credentials from the SDK. Its default chain reads
-// ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, ANTHROPIC_PROFILE and the
-// federation variables, then a profile from ANTHROPIC_CONFIG_DIR, else
-// $XDG_CONFIG_HOME/anthropic, else $HOME/.config/anthropic (%APPDATA%\Anthropic
-// on Windows). The variables are unset and the directories are an empty
-// temporary one. An explicit key already turns the chain off; this makes sure.
+// isolate hides the machine's credentials from the SDK. An explicit key
+// already turns its default chain off; this makes sure.
 func isolate(t *testing.T) {
 	t.Helper()
-	for _, name := range []string{
-		"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_PROFILE",
-		"ANTHROPIC_BASE_URL", "ANTHROPIC_CUSTOM_HEADERS", "ANTHROPIC_WEBHOOK_SIGNING_KEY",
-		"ANTHROPIC_FEDERATION_RULE_ID", "ANTHROPIC_ORGANIZATION_ID", "ANTHROPIC_SERVICE_ACCOUNT_ID",
-		"ANTHROPIC_WORKSPACE_ID", "ANTHROPIC_SCOPE", "ANTHROPIC_IDENTITY_TOKEN_FILE", "ANTHROPIC_IDENTITY_TOKEN",
-	} {
-		t.Setenv(name, "") // restores the original value after the test
-		require.NoError(t, os.Unsetenv(name))
-	}
-	dir := t.TempDir()
-	for _, name := range []string{"ANTHROPIC_CONFIG_DIR", "XDG_CONFIG_HOME", "HOME", "USERPROFILE", "APPDATA"} {
-		t.Setenv(name, dir)
-	}
+	testenv.IsolateAnthropic(t)
 }
 
 // loopbackOnly fails every request whose host isn't a loopback IP address,
