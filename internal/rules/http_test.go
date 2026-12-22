@@ -1,6 +1,8 @@
 package rules
 
 import (
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -133,6 +135,62 @@ func TestSlowTTFB(t *testing.T) {
 	})
 }
 
+// Caches usually skip authenticated requests, so a slow first byte behind Basic
+// Auth may not be what visitors get.
+func TestSlowTTFBOfAnAuthenticatedRequest(t *testing.T) {
+	slow := func(authenticated bool) domain.Facts {
+		f := page(1200 * time.Millisecond)
+		f.HomePage.Authenticated = authenticated
+		return f
+	}
+	tests := []struct {
+		name           string
+		facts          domain.Facts
+		title          string
+		detail, advice []string
+		absent         []string
+	}{
+		{
+			name: "unauthenticated", facts: slow(false), title: "Home page first byte takes 1200 ms",
+			detail: []string{"The median time to first byte is 1200 ms, over 800 ms."},
+			advice: []string{"another network"},
+			absent: []string{"authenticated", "Basic Auth"},
+		},
+		{
+			name: "authenticated", facts: slow(true), title: "Home page first byte takes 1200 ms on an authenticated request",
+			detail: []string{
+				"The median time to first byte is 1200 ms, over 800 ms.",
+				"The requests carried HTTP Basic Auth from http_auth, and caches usually skip authenticated requests, " +
+					"so visitors may get a faster first byte.",
+			},
+			advice: []string{"another network", "without the Basic Auth header"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := run(t, "slow-ttfb", tt.facts)
+
+			require.Len(t, got, 1)
+			assert.Equal(t, domain.SeverityInfo, got[0].Severity, "not a warning either way")
+			assert.Equal(t, tt.title, got[0].Title)
+			for _, want := range tt.detail {
+				assert.Contains(t, got[0].Detail, want)
+			}
+			for _, want := range tt.advice {
+				assert.Contains(t, got[0].Recommendation, want)
+			}
+			for _, no := range tt.absent {
+				assert.NotContains(t, got[0].Title+got[0].Detail+got[0].Recommendation, no)
+			}
+		})
+	}
+	assert.Empty(t, run(t, "slow-ttfb", func() domain.Facts {
+		f := page(200 * time.Millisecond)
+		f.HomePage.Authenticated = true
+		return f
+	}()), "a fast page says nothing, authenticated or not")
+}
+
 func TestPHPVersionMismatch(t *testing.T) {
 	both := func(cli string, kv ...string) domain.Facts {
 		f := page(0, kv...)
@@ -187,5 +245,32 @@ func TestSecurityHeaders(t *testing.T) {
 		"when it is there": with("https://example.com/", all[:6]...),
 	} {
 		assert.NotContains(t, run(t, "security-headers", f)[0].Recommendation, "Strict-Transport-Security", "%s", name)
+	}
+}
+
+// Headers rarely depend on authentication, so the finding keeps its severity
+// and only says where the response came from.
+func TestSecurityHeadersOfAnAuthenticatedRequest(t *testing.T) {
+	const authenticated = "This response came from an authenticated request (HTTP Basic Auth from http_auth), " +
+		"though headers rarely depend on that."
+	for _, auth := range []bool{false, true} {
+		t.Run(fmt.Sprintf("authenticated %t", auth), func(t *testing.T) {
+			f := page(0)
+			f.HomePage.Authenticated = auth
+			f.HomeResponse = &domain.HomeResponseFacts{URL: "http://example.com/", Status: 200}
+
+			got := run(t, "security-headers", f)
+
+			require.Len(t, got, 1)
+			assert.Equal(t, domain.SeverityInfo, got[0].Severity)
+			assert.Equal(t, "3 security headers missing", got[0].Title)
+			assert.True(t, strings.HasPrefix(got[0].Detail,
+				"The home page response does not send: X-Content-Type-Options, X-Frame-Options, Referrer-Policy."), got[0].Detail)
+			if auth {
+				assert.True(t, strings.HasSuffix(got[0].Detail, " "+authenticated), got[0].Detail)
+			} else {
+				assert.NotContains(t, got[0].Detail, "authenticated")
+			}
+		})
 	}
 }

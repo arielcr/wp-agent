@@ -56,9 +56,9 @@ Every tool, in the baseline and in the investigation, runs through one wrapper, 
 | `leftover-options` | info | Autoloaded options of a known plugin that isn't installed |
 | `orphaned-cron` | info | Scheduled events of a known plugin that isn't installed |
 | `inactive-plugins` | info | Plugins are installed but inactive |
-| `slow-ttfb` | info | The median time to first byte is over 800 ms |
+| `slow-ttfb` | info | The median time to first byte is over 800 ms. Behind basic auth, the finding says that visitors may get a faster page |
 | `php-version-mismatch` | info | The web server reports a PHP version other than WP-CLI's |
-| `security-headers` | info | Common security headers are missing |
+| `security-headers` | info | Common security headers are missing. Behind basic auth, the finding says where the response came from |
 | `many-transients` | info | There are more than 1,000 transients |
 
 The three leftover rules only name plugins from a small table of well-known prefixes. Anything else, such as the demo's `acme_cache_` options, is left for the model to trace. **At this point the findings, their severities and the exit code of `audit` are final.**

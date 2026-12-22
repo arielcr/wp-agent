@@ -118,16 +118,25 @@ func pageCacheMiss(f domain.Facts) []domain.Finding {
 		"If a cache plugin is active, check in its settings that page caching is turned on, then test it with the plugin's own tools.")}
 }
 
+// slowTTFB reads the median time to first byte of the home page. Caches
+// usually skip requests with an Authorization header, so when the requests
+// carried Basic Auth, the finding says that visitors may get a faster page.
 func slowTTFB(f domain.Facts) []domain.Finding {
 	t := f.HomePage.TTFB
 	if t <= ttfbLimit {
 		return nil
 	}
-	return []domain.Finding{finding(ruleSlowTTFB, domain.SeverityInfo,
-		fmt.Sprintf("Home page first byte takes %d ms", t.Milliseconds()),
-		fmt.Sprintf("The median time to first byte is %d ms, over %d ms. It is measured from the machine running wp-agent, so network distance is included.",
-			t.Milliseconds(), ttfbLimit.Milliseconds()),
-		"Check for a page cache, the PHP version and slow plugins. Compare with a measurement from another network before changing anything.")}
+	title := fmt.Sprintf("Home page first byte takes %d ms", t.Milliseconds())
+	detail := fmt.Sprintf("The median time to first byte is %d ms, over %d ms. It is measured from the machine running wp-agent, so network distance is included.",
+		t.Milliseconds(), ttfbLimit.Milliseconds())
+	rec := "Check for a page cache, the PHP version and slow plugins. Compare with a measurement from another network before changing anything."
+	if f.HomePage.Authenticated {
+		title += " on an authenticated request"
+		detail += " The requests carried HTTP Basic Auth from http_auth, and caches usually skip authenticated requests, " +
+			"so visitors may get a faster first byte."
+		rec += " Measure the page without the Basic Auth header too, where the server allows it: that is what visitors get."
+	}
+	return []domain.Finding{finding(ruleSlowTTFB, domain.SeverityInfo, title, detail, rec)}
 }
 
 var poweredByRe = regexp.MustCompile(`PHP/(\d+)\.(\d+)`)
@@ -166,7 +175,11 @@ func securityHeaders(f domain.Facts) []domain.Finding {
 	if slices.Contains(missing, hsts) {
 		advice += " Test " + hsts + " carefully: browsers remember it, so only turn it on when every page works over https."
 	}
+	detail := "The home page response does not send: " + strings.Join(missing, ", ") + "."
+	if f.HomePage.Authenticated {
+		// Headers rarely depend on it, so the severity stays.
+		detail += " This response came from an authenticated request (HTTP Basic Auth from http_auth), though headers rarely depend on that."
+	}
 	return []domain.Finding{finding(ruleSecurityHeaders, domain.SeverityInfo,
-		format.Count(len(missing), "security header")+" missing",
-		"The home page response does not send: "+strings.Join(missing, ", ")+".", advice)}
+		format.Count(len(missing), "security header")+" missing", detail, advice)}
 }

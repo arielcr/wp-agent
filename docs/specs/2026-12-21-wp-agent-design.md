@@ -366,9 +366,9 @@ A narrowing parameter changes only what the model reads, never the facts. Otherw
 | `leftover-options` | options, plugins | Autoloaded options of a known plugin that isn't installed | info |
 | `orphaned-cron` | cron, plugins | Events of a known plugin that isn't installed | info |
 | `inactive-plugins` | plugins | Installed but inactive | info |
-| `slow-ttfb` | home page | Median TTFB over 800 ms | info |
+| `slow-ttfb` | home page | Median TTFB over 800 ms (the requests carried Basic Auth from `http_auth`: the finding says so, because caches usually skip authenticated requests and visitors may get a faster page) | info |
 | `php-version-mismatch` | site, home page | The web server exposes a PHP version other than WP-CLI's | info |
-| `security-headers` | home response, home page | Common security headers missing | info |
+| `security-headers` | home response, home page | Common security headers missing (the request carried Basic Auth: the finding says so, with the same severity, since headers rarely depend on it) | info |
 | `many-transients` | options | More than 1,000 transients | info |
 
 - The three leftover rules share one small Go table that maps well-known prefixes to plugin slugs. They only state what the table knows. Unknown prefixes are left for the model to trace with `find_in_code`. This keeps rules certain and gives the model real work.
