@@ -42,17 +42,79 @@ func TestCLIInfoIsCached(t *testing.T) {
 	}
 }
 
-func TestCLIInfoFailureIsNotCached(t *testing.T) {
-	r := newFakeRunner(t).Answer(cliInfoArgv, Output{ExitCode: 1, Stderr: "Error: nope"})
-	s := testSet(t, r)
+// TestCLIInfoFailureIsCached checks that a failed "wp cli info" is kept for
+// the run, with its error: every tool that loads WordPress needs it first, and
+// would otherwise run it again over SSH, only to fail the same way.
+func TestCLIInfoFailureIsCached(t *testing.T) {
+	tests := []struct {
+		name string
+		out  Output
+		err  error
+	}{
+		{name: "failed", out: Output{ExitCode: 1, Stderr: "Error: nope"}},
+		{name: "not JSON", out: Output{Stdout: "<html>maintenance</html>"}},
+		{name: "connection lost", err: &domain.ToolError{Kind: domain.KindConnectionLost, Message: "ssh gone"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := newFakeRunner(t).Answer(cliInfoArgv, tt.out)
+			if tt.err != nil {
+				r.Fail(cliInfoArgv, tt.err)
+			}
+			s := testSet(t, r)
 
-	_, err := s.cliInfo(context.Background())
+			_, first := s.cliInfo(context.Background())
+			require.Error(t, first)
+
+			r.Answer(cliInfoArgv, Output{Stdout: fixture(t, "3.0", "cli_info.json")})
+			_, again := s.cliInfo(context.Background())
+			assert.Equal(t, first, again, "the same error")
+			assert.Equal(t, 1, r.Count(cliInfoArgv))
+		})
+	}
+}
+
+// TestCLIInfoFailureOfAnEndedContextIsNotCached checks that a "wp cli info"
+// that failed because the run's context ended is not kept: it says nothing
+// about WP-CLI, and the last turn of an investigation gets a context with
+// time left.
+func TestCLIInfoFailureOfAnEndedContextIsNotCached(t *testing.T) {
+	r := newFakeRunner(t).Fail(cliInfoArgv, context.DeadlineExceeded)
+	s := testSet(t, r)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	_, err := s.cliInfo(ctx)
 	require.Error(t, err)
 
 	r.Answer(cliInfoArgv, Output{Stdout: fixture(t, "3.0", "cli_info.json")})
-	_, err = s.cliInfo(context.Background())
+	info, err := s.cliInfo(context.Background())
 	require.NoError(t, err)
+	assert.Equal(t, "3.0.1", info.WPCLIVersion)
 	assert.Equal(t, 2, r.Count(cliInfoArgv))
+}
+
+// TestARunReadsTheWPCLIInformationOnce runs every tool of one Set, as a run
+// does, and counts the "wp cli info" calls, whether it works or fails.
+func TestARunReadsTheWPCLIInformationOnce(t *testing.T) {
+	for _, tt := range []struct{ name, version string }{{"fails", ""}, {"works", "3.0.1"}} {
+		t.Run(tt.name, func(t *testing.T) {
+			r := &anyWPRunner{t: t, version: tt.version}
+			s := New(Env{Runner: r, Prober: anyProber{}, WP: acme})
+
+			for _, tool := range slices.Concat(s.Baseline(), s.Investigation()) {
+				_, _ = tool.Execute(context.Background(), toolParams[tool.Name()])
+			}
+
+			n := 0
+			for _, argv := range r.calls {
+				if argv[0] == "wp" && subcommand(argv) == "cli info" {
+					n++
+				}
+			}
+			assert.Equal(t, 1, n)
+		})
+	}
 }
 
 func TestConstantsAreCached(t *testing.T) {

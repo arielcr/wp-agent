@@ -88,7 +88,9 @@ type Env struct {
 type Set struct {
 	env Env
 
-	info      *cliInfoData
+	info *cliInfoData
+	// infoErr is why "wp cli info" failed. It is kept for the run, as info is.
+	infoErr   error
 	wpVersion string
 	consts    *wpConstants
 	options   []optionEntry
@@ -143,21 +145,35 @@ type cliInfoData struct {
 	PHPBinary    string `json:"php_binary_path"`
 }
 
-// cliInfo returns the output of "wp cli info". The first success is kept.
+// cliInfo returns the output of "wp cli info". The first answer is kept for
+// the run, and so is a failure: every tool that loads WordPress needs it
+// first, and would otherwise run it again over SSH only to fail the same way.
+// A failure because ctx ended is not kept, since it says nothing about WP-CLI.
 func (s *Set) cliInfo(ctx context.Context) (cliInfoData, error) {
-	if s.info != nil {
+	switch {
+	case s.info != nil:
 		return *s.info, nil
+	case s.infoErr != nil:
+		return cliInfoData{}, s.infoErr
 	}
-	out, err := s.run(ctx, Command{Argv: s.env.WP.Args(false, "cli", "info")})
+	info, err := s.readCLIInfo(ctx)
 	if err != nil {
-		return cliInfoData{}, err
-	}
-	info, err := wpcli.Decode[cliInfoData](out.Stdout)
-	if err != nil {
+		if ctx.Err() == nil {
+			s.infoErr = err
+		}
 		return cliInfoData{}, err
 	}
 	s.info = &info
 	return info, nil
+}
+
+// readCLIInfo runs "wp cli info".
+func (s *Set) readCLIInfo(ctx context.Context) (cliInfoData, error) {
+	out, err := s.run(ctx, Command{Argv: s.env.WP.Args(false, "cli", "info")})
+	if err != nil {
+		return cliInfoData{}, err
+	}
+	return wpcli.Decode[cliInfoData](out.Stdout)
 }
 
 // minCLIContextVersion is the first WP-CLI that takes --context.
