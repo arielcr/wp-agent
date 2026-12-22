@@ -1,0 +1,291 @@
+package tools
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/arielcr/wp-agent/internal/domain"
+)
+
+const contentDir = "/var/www/html/wp-content"
+
+func grepArgv(text string) []string {
+	return []string{"grep", "-rnoF", "-e", text, "--", contentDir + "/plugins", contentDir + "/themes", contentDir + "/mu-plugins"}
+}
+
+func codeRunner(t *testing.T, text string, out Output) *fakeRunner {
+	t.Helper()
+	return newFakeRunner(t).
+		Answer(constantsArgv, Output{Stdout: fixture(t, "3.0", "config_list.json")}).
+		Answer(grepArgv(text), out)
+}
+
+func findParams(text string) json.RawMessage {
+	b, _ := json.Marshal(map[string]string{"text": text})
+	return b
+}
+
+func TestFindInCodeCommand(t *testing.T) {
+	r := codeRunner(t, "acme_cache_", Output{ExitCode: 1})
+	res, err := testSet(t, r).findInCode().Execute(context.Background(), findParams("acme_cache_"))
+	require.NoError(t, err)
+	assert.Equal(t, "no matches in installed code", res.Summary)
+	assert.Contains(t, res.Content, "no matches in installed code")
+	require.Len(t, r.Calls, 2)
+	assert.Equal(t, 20*time.Second, r.Calls[1].Timeout)
+	assert.Positive(t, r.Calls[1].MaxOutput)
+	assert.Empty(t, res.Facts)
+}
+
+func TestFindInCodeHostileTextStaysOneArgument(t *testing.T) {
+	for _, text := range []string{"--include=*", "$(id)", "-rf", "-ee", "---", "a;b", "`id`", "it's \"x\"", "a b", "%s%s", "\\n\\"} {
+		t.Run(text, func(t *testing.T) {
+			r := codeRunner(t, text, Output{ExitCode: 1})
+			_, err := testSet(t, r).findInCode().Execute(context.Background(), findParams(text))
+			require.NoError(t, err)
+			require.Len(t, r.Calls, 2)
+			argv := r.Calls[1].Argv
+			assert.Len(t, argv, 8)
+			assert.Equal(t, []string{"-e", text, "--"}, argv[2:5], "the text is the argument of -e, before --")
+		})
+	}
+}
+
+func TestFindInCodeInvalidParams(t *testing.T) {
+	tests := []struct{ name, params string }{
+		{"missing text", `{}`},
+		{"too short", `{"text":"ab"}`},
+		{"two multibyte characters", `{"text":"éé"}`},
+		{"too long", `{"text":"` + strings.Repeat("a", 201) + `"}`},
+		{"line break", `{"text":"abc\ndef"}`},
+		{"carriage return", `{"text":"abc\rdef"}`},
+		{"NUL", `{"text":"abc\u0000def"}`},
+		{"limit 0", `{"text":"abcd","limit":0}`},
+		{"limit 51", `{"text":"abcd","limit":51}`},
+		{"unknown parameter", `{"text":"abcd","path":"/etc"}`},
+		{"wrong type", `{"text":5}`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := newFakeRunner(t)
+			_, err := testSet(t, r).findInCode().Execute(context.Background(), json.RawMessage(tt.params))
+			require.Error(t, err)
+			assert.Equal(t, domain.KindInvalidParams, domain.KindOf(err))
+			assert.Empty(t, r.Calls)
+		})
+	}
+}
+
+func TestFindInCodeAcceptsTheLimits(t *testing.T) {
+	for _, text := range []string{"abc", strings.Repeat("a", 200), "ééé"} {
+		r := codeRunner(t, text, Output{ExitCode: 1})
+		_, err := testSet(t, r).findInCode().Execute(context.Background(), findParams(text))
+		require.NoError(t, err, text)
+	}
+}
+
+func TestFindInCodeMatches(t *testing.T) {
+	const text = "acme_cache_"
+	stdout := strings.Join([]string{
+		contentDir + "/plugins/acme-forms/includes/b.php:30:" + text,
+		contentDir + "/plugins/acme-forms/acme-forms.php:7:" + text,
+		contentDir + "/plugins/acme-forms/acme-forms.php:7:" + text,
+		contentDir + "/themes/acme-theme/functions.php:214:" + text,
+		contentDir + "/mu-plugins/acme-demo.php:3:" + text,
+		contentDir + "/plugins/acme-forms/readme.txt:1:" + text,
+		contentDir + "/plugins/acme-forms/assets/app.js:9:" + text,
+		contentDir + "/plugins/odd:name/x.php:12:" + text,
+		"Binary file " + contentDir + "/plugins/acme-forms/logo.png matches",
+		"grep: " + contentDir + "/plugins/acme-forms/logo.php: binary file matches",
+		contentDir + "/plugins/acme-forms/noline.php:abc:" + text,
+		"",
+	}, "\n")
+
+	res, err := testSet(t, codeRunner(t, text, Output{Stdout: stdout})).findInCode().Execute(context.Background(), findParams(text))
+
+	require.NoError(t, err)
+	assert.Equal(t, "6 matches", res.Summary)
+	want := []string{
+		"6 matches in 4 components.",
+		"- plugins/acme-forms: plugins/acme-forms/acme-forms.php line 7",
+		"- plugins/acme-forms: plugins/acme-forms/includes/b.php line 30",
+		"- plugins/odd:name: plugins/odd:name/x.php line 12",
+		"- themes/acme-theme: themes/acme-theme/functions.php line 214",
+		"- mu-plugins/acme-demo.php: mu-plugins/acme-demo.php line 3",
+		"3 lines of grep output did not fit the expected format and was ignored.",
+	}
+	for _, w := range want {
+		assert.Contains(t, res.Content, w)
+	}
+	assert.Equal(t, 2, strings.Count(res.Content, "acme-forms.php line 7"), "two matches on a line are two matches")
+	assert.NotContains(t, res.Content, "readme.txt")
+	assert.NotContains(t, res.Content, "app.js")
+	assert.NotContains(t, res.Content, contentDir, "paths are relative to the content directory")
+	assert.NotContains(t, res.Content, "could not be read")
+}
+
+func TestFindInCodeLimit(t *testing.T) {
+	var lines []string
+	for i := 1; i <= 30; i++ {
+		lines = append(lines, fmt.Sprintf("%s/plugins/acme-forms/a.php:%d:needle", contentDir, i))
+	}
+	r := codeRunner(t, "needle", Output{Stdout: strings.Join(lines, "\n")})
+	res, err := testSet(t, r).findInCode().Execute(context.Background(), json.RawMessage(`{"text":"needle","limit":5}`))
+	require.NoError(t, err)
+	assert.Contains(t, res.Content, "30 matches in 1 component.")
+	assert.Equal(t, 5, strings.Count(res.Content, "\n- "))
+	assert.Contains(t, res.Content, "25 more not listed because of the limit.")
+	assert.Contains(t, res.Content, "a.php line 5\n")
+	assert.NotContains(t, res.Content, "a.php line 6\n")
+}
+
+func TestFindInCodeDefaultLimitIs20(t *testing.T) {
+	var lines []string
+	for i := 1; i <= 25; i++ {
+		lines = append(lines, fmt.Sprintf("%s/plugins/acme-forms/a.php:%d:needle", contentDir, i))
+	}
+	res, err := testSet(t, codeRunner(t, "needle", Output{Stdout: strings.Join(lines, "\n")})).
+		findInCode().Execute(context.Background(), findParams("needle"))
+	require.NoError(t, err)
+	assert.Equal(t, 20, strings.Count(res.Content, "\n- "))
+	assert.Contains(t, res.Content, "5 more not listed")
+}
+
+func TestFindInCodeTextWithColonsAndPathWithColons(t *testing.T) {
+	const text = "a:1:b"
+	stdout := contentDir + "/plugins/x:y:7/f.php:12:" + text + "\n"
+	res, err := testSet(t, codeRunner(t, text, Output{Stdout: stdout})).findInCode().Execute(context.Background(), findParams(text))
+	require.NoError(t, err)
+	assert.Contains(t, res.Content, "- plugins/x:y:7: plugins/x:y:7/f.php line 12")
+}
+
+func TestFindInCodeNeverShowsTheLine(t *testing.T) {
+	// A runner that prints more than path:line:text is not expected, but
+	// whatever else is on a line must not reach the result.
+	stdout := contentDir + "/plugins/p/f.php:3:secret_key\n" + contentDir + "/plugins/p/f.php:4:secret_key = 'hunter2';\n"
+	res, err := testSet(t, codeRunner(t, "secret_key", Output{Stdout: stdout})).findInCode().Execute(context.Background(), findParams("secret_key"))
+	require.NoError(t, err)
+	assert.NotContains(t, res.Content, "hunter2")
+	assert.Equal(t, "1 match", res.Summary)
+	assert.Contains(t, res.Content, "1 line of grep output did not fit")
+}
+
+func TestFindInCodeExitTwo(t *testing.T) {
+	const text = "needle"
+	match := contentDir + "/plugins/acme-forms/a.php:3:needle\n"
+	tests := []struct {
+		name      string
+		out       Output
+		wantErr   string
+		want      []string
+		wantAbsnt string
+	}{
+		{
+			"missing mu-plugins keeps the matches",
+			Output{
+				ExitCode: 2, Stdout: match,
+				Stderr: "grep: " + contentDir + "/mu-plugins: No such file or directory\n",
+			},
+			"",
+			[]string{"1 match in 1 component", "1 path could not be read"},
+			"",
+		},
+		{
+			"mixed permission errors",
+			Output{ExitCode: 2, Stdout: match, Stderr: "grep: " + contentDir + "/plugins/x/a.php: Permission denied\n" +
+				"grep: " + contentDir + "/plugins/x/b: Permission denied\ngrep: " + contentDir + "/mu-plugins: No such file or directory"},
+			"",
+			[]string{"1 match", "3 paths could not be read"},
+			"",
+		},
+		{
+			"only unreadable paths",
+			Output{ExitCode: 2, Stderr: "grep: " + contentDir + "/themes: Permission denied\n"},
+			"",
+			[]string{"no matches in installed code", "1 path could not be read"},
+			"",
+		},
+		{
+			"another error fails even with matches",
+			Output{
+				ExitCode: 2, Stdout: match,
+				Stderr: "grep: " + contentDir + "/mu-plugins: No such file or directory\ngrep: out of memory\n",
+			},
+			"grep exited with code 2: grep: " + contentDir + "/mu-plugins: No such file or directory", nil, "",
+		},
+		{"no error text", Output{ExitCode: 2, Stdout: match}, "grep exited with code 2 and printed no error.", nil, ""},
+		{"unknown exit code", Output{ExitCode: 3, Stderr: "boom"}, "grep exited with code 3: boom", nil, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			res, err := testSet(t, codeRunner(t, text, tt.out)).findInCode().Execute(context.Background(), findParams(text))
+			if tt.wantErr != "" {
+				require.Error(t, err)
+				assert.Equal(t, domain.KindFailed, domain.KindOf(err))
+				assert.Contains(t, err.Error(), tt.wantErr)
+				assert.Empty(t, res.Content)
+				return
+			}
+			require.NoError(t, err)
+			for _, w := range tt.want {
+				assert.Contains(t, res.Content, w)
+			}
+		})
+	}
+}
+
+func TestFindInCodeSpecialExitCodes(t *testing.T) {
+	tests := []struct {
+		code int
+		kind domain.ErrorKind
+	}{{124, domain.KindTimeout}, {137, domain.KindKilledByHost}, {127, domain.KindFailed}}
+	for _, tt := range tests {
+		t.Run(fmt.Sprint(tt.code), func(t *testing.T) {
+			_, err := testSet(t, codeRunner(t, "needle", Output{ExitCode: tt.code})).findInCode().Execute(context.Background(), findParams("needle"))
+			require.Error(t, err)
+			assert.Equal(t, tt.kind, domain.KindOf(err))
+		})
+	}
+}
+
+func TestFindInCodeOutputOverTheLimit(t *testing.T) {
+	over := &domain.ToolError{Kind: domain.KindFailed, Message: "The command's output was larger than the limit of 4194304 bytes, so it was stopped."}
+	r := newFakeRunner(t).
+		Answer(constantsArgv, Output{Stdout: fixture(t, "3.0", "config_list.json")}).
+		Fail(grepArgv("needle"), over)
+	_, err := testSet(t, r).findInCode().Execute(context.Background(), findParams("needle"))
+	require.Error(t, err)
+	assert.Equal(t, domain.KindFailed, domain.KindOf(err))
+	assert.Contains(t, err.Error(), "more specific text")
+
+	big := Output{Stdout: strings.Repeat("x", maxCodeOutput+1)}
+	_, err = testSet(t, codeRunner(t, "needle", big)).findInCode().Execute(context.Background(), findParams("needle"))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "more specific text")
+}
+
+func TestFindInCodeOtherRunnerErrorsPassThrough(t *testing.T) {
+	lost := &domain.ToolError{Kind: domain.KindConnectionLost, Message: "lost"}
+	r := newFakeRunner(t).
+		Answer(constantsArgv, Output{Stdout: fixture(t, "3.0", "config_list.json")}).
+		Fail(grepArgv("needle"), lost)
+	_, err := testSet(t, r).findInCode().Execute(context.Background(), findParams("needle"))
+	assert.Equal(t, domain.KindConnectionLost, domain.KindOf(err))
+}
+
+func TestFindInCodeUsesTheContentDirOfTheSite(t *testing.T) {
+	r := newFakeRunner(t).
+		Answer(constantsArgv, Output{Stdout: `[{"name":"WP_CONTENT_DIR","value":"/srv/acme/content/"}]`}).
+		Answer([]string{"grep", "-rnoF", "-e", "needle", "--", "/srv/acme/content/plugins", "/srv/acme/content/themes", "/srv/acme/content/mu-plugins"},
+			Output{Stdout: "/srv/acme/content/plugins/p/f.php:2:needle\n"})
+	res, err := testSet(t, r).findInCode().Execute(context.Background(), findParams("needle"))
+	require.NoError(t, err)
+	assert.Contains(t, res.Content, "plugins/p/f.php line 2")
+}

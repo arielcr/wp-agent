@@ -136,3 +136,46 @@ func blockedNames(b *domain.UpdateBlockFacts) []string {
 	}
 	return names
 }
+
+// TestIntegrationInvestigationToolsAgainstDemo runs the tools that only the
+// model calls against the demo, whose containers use BusyBox grep. It only
+// reads from the demo, which other tests share.
+func TestIntegrationInvestigationToolsAgainstDemo(t *testing.T) {
+	r := dockerexec.New(demoContainer, nil)
+	if err := r.Open(t.Context()); err != nil {
+		testenv.Unavailable(t, "the demo container is not running (%v): run `make demo-up`", err)
+	}
+	t.Cleanup(func() { _ = r.Close() })
+
+	set := tools.New(tools.Env{Runner: r, WP: wpcli.Builder{Path: "/var/www/html"}})
+	byName := map[string]agent.Tool{}
+	for _, tool := range set.Investigation() {
+		byName[tool.Name()] = tool
+	}
+	run := func(name, params string) agent.Result {
+		t.Helper()
+		res, err := byName[name].Execute(context.Background(), []byte(params))
+		require.NoError(t, err, name)
+		t.Logf("%s %s: %s\n%s", name, params, res.Summary, res.Content)
+		return res
+	}
+
+	opts := run("list_autoloaded_options", `{"prefix":"acme_cache_","limit":3}`)
+	assert.Contains(t, opts.Content, "autoloaded options starting with the prefix")
+	assert.Contains(t, opts.Content, "- acme_cache_")
+	assert.Contains(t, opts.Content, "more options not listed because of the limit.")
+	assert.NotContains(t, opts.Content, "acme-cache-entry", "values are never shown")
+	assert.Empty(t, opts.Facts)
+
+	none := run("find_in_code", `{"text":"acme_cache_"}`)
+	assert.Equal(t, "no matches in installed code", none.Summary, "the design's example: nothing uses acme_cache_")
+
+	found := run("find_in_code", `{"text":"Fictional form builder"}`)
+	assert.Equal(t, "1 match", found.Summary)
+	assert.Contains(t, found.Content, "- plugins/acme-forms: plugins/acme-forms/acme-forms.php line 4")
+	assert.NotContains(t, found.Content, "wp-agent demo", "the matched line is never shown")
+	assert.NotContains(t, found.Content, "/var/www/html")
+
+	hostile := run("find_in_code", `{"text":"--include=*"}`)
+	assert.Equal(t, "no matches in installed code", hostile.Summary)
+}

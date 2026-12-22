@@ -125,7 +125,9 @@ func Provides(tool string, params json.RawMessage) []domain.FactKind {
 }
 
 // Investigation returns the tools the model uses to dig deeper.
-func (s *Set) Investigation() []agent.Tool { return nil }
+func (s *Set) Investigation() []agent.Tool {
+	return []agent.Tool{s.listAutoloadedOptions(), s.findInCode()}
+}
 
 // cliInfoData is the part of "wp cli info" the audit uses.
 type cliInfoData struct {
