@@ -163,14 +163,31 @@ func (s *Set) cliInfo(ctx context.Context) (cliInfoData, error) {
 // minCLIContextVersion is the first WP-CLI that takes --context.
 const minCLIContextVersion = "2.6"
 
+// unknownContextError says why --strict-read-only loads no WordPress when the
+// WP-CLI version can't be read: without --context=cli, WP-CLI 3.0 would log in
+// an administrator.
+func unknownContextError() error {
+	return &domain.ToolError{
+		Kind: domain.KindDenied,
+		Message: "The WP-CLI version can't be read, so wp-agent can't tell whether it supports --context=cli, " +
+			"and --strict-read-only doesn't load WordPress without it.",
+	}
+}
+
 // wp returns the builder for the WP-CLI commands that load WordPress. They
 // run in WP-CLI's cli context when WP-CLI takes --context, which "wp cli
-// info" tells. Only "cli info", "core version" and "config list" run before
-// WordPress loads, so they can use s.env.WP.
+// info" tells. A version that can't be read gets no flag, except under
+// --strict-read-only, which then fails instead. Only "cli info", "core
+// version" and "config list" run before WordPress loads, so they can use
+// s.env.WP.
 func (s *Set) wp(ctx context.Context) (wpcli.Builder, error) {
 	info, err := s.cliInfo(ctx)
 	if err != nil {
 		return wpcli.Builder{}, withStep("read the WP-CLI information", err)
+	}
+	// AtLeast is false for a version it can't read, and true for 0 or more.
+	if s.env.StrictReadOnly && !wpcli.AtLeast(info.WPCLIVersion, "0") {
+		return wpcli.Builder{}, unknownContextError()
 	}
 	b := s.env.WP
 	b.CLIContext = wpcli.AtLeast(info.WPCLIVersion, minCLIContextVersion)

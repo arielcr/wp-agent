@@ -286,7 +286,8 @@ func TestBadJSONFailsEveryCaller(t *testing.T) {
 
 // anyWPRunner answers every WP-CLI command with the 3.0 fixtures, chosen by
 // subcommand, and "wp cli info" with the WP-CLI version under test, or with
-// an error when the version is empty. It records the commands.
+// an error when the version is empty. Other programs find nothing: wc finds
+// no log and grep no match. It records the commands.
 type anyWPRunner struct {
 	t       *testing.T
 	version string
@@ -295,6 +296,9 @@ type anyWPRunner struct {
 
 func (r *anyWPRunner) Run(_ context.Context, c Command) (Output, error) {
 	r.calls = append(r.calls, c.Argv)
+	if c.Argv[0] != "wp" {
+		return Output{ExitCode: 1, Stderr: "No such file or directory\n"}, nil
+	}
 	sub := subcommand(c.Argv)
 	if sub == "cli info" {
 		if r.version == "" {
@@ -328,17 +332,59 @@ func (r *anyWPRunner) Run(_ context.Context, c Command) (Output, error) {
 	return Output{ExitCode: 1}, nil
 }
 
-// beforeWordPress are the WP-CLI commands that run before WordPress loads, so
-// that no context applies to them.
-func beforeWordPress(argv []string) bool {
-	sub := subcommand(argv)
-	return sub == "cli info" || sub == "core version" || strings.HasPrefix(sub, "config list")
+// anyProber answers every request with an empty page.
+type anyProber struct{}
+
+func (anyProber) Get(_ context.Context, path string) (Response, error) {
+	return Response{URL: "https://example.com" + path, Status: 200, Header: http.Header{}}, nil
 }
 
-// wpCLITools are the tools whose commands are WP-CLI's, with their parameters.
-var wpCLITools = map[string]json.RawMessage{
-	"site_info": nil, "check_core_updates": nil, "list_plugins": nil, "list_themes": nil,
-	"db_overview": nil, "list_cron_events": nil, "list_autoloaded_options": json.RawMessage(`{"prefix":"acme_"}`),
+// loadsWordPress reports whether a command is a WP-CLI command that loads
+// WordPress. Only "cli info", "core version" and "config list" run before it
+// loads.
+func loadsWordPress(argv []string) bool {
+	if argv[0] != "wp" {
+		return false
+	}
+	sub := subcommand(argv)
+	return sub != "cli info" && sub != "core version" && !strings.HasPrefix(sub, "config list")
+}
+
+// toolParams are the parameters of the tools that need some. Every other tool
+// runs without any, so a new tool that needs some fails the tests below until
+// it is added here.
+var toolParams = map[string]json.RawMessage{"find_in_code": json.RawMessage(`{"text":"acme_"}`)}
+
+// toolRun is what one tool did, alone in a new Set.
+type toolRun struct {
+	res agent.Result
+	err error
+	// loaded are its WP-CLI commands that loaded WordPress.
+	loaded [][]string
+}
+
+// runEveryTool runs each tool of the Set, the investigation tools included,
+// alone in a new Set, so that no tool uses what another one cached.
+func runEveryTool(t *testing.T, version string, strict bool) map[string]toolRun {
+	t.Helper()
+	newSet := func(r Runner) *Set {
+		return New(Env{Runner: r, Prober: anyProber{}, WP: acme, StrictReadOnly: strict})
+	}
+	all := func(s *Set) []agent.Tool { return slices.Concat(s.Baseline(), s.Investigation()) }
+	runs := map[string]toolRun{}
+	for i, tool := range all(newSet(nil)) {
+		r := &anyWPRunner{t: t, version: version}
+		res, err := all(newSet(r))[i].Execute(context.Background(), toolParams[tool.Name()])
+		run := toolRun{res: res, err: err}
+		for _, argv := range r.calls {
+			if loadsWordPress(argv) {
+				run.loaded = append(run.loaded, argv)
+			}
+		}
+		runs[tool.Name()] = run
+	}
+	require.Len(t, runs, len(all(newSet(nil))), "tool names are unique")
+	return runs
 }
 
 // TestCommandsThatLoadWordPressRunInTheCLIContext checks that WordPress always
@@ -346,46 +392,66 @@ var wpCLITools = map[string]json.RawMessage{
 // and theme commands as the first administrator: that writes a login session
 // to wp_usermeta, which two commands at once can leave behind, and it loads
 // wp-admin, whose hooks refresh stale update data even under
-// --strict-read-only. WP-CLI before 2.6 has only the cli context, and would
-// read the flag as a filter of its lists, so it gets no flag, and neither
-// does a version that can't be read.
+// --strict-read-only. WP-CLI before 2.6 has only the cli context and doesn't
+// take the flag, so it gets none. Neither does a version that can't be read,
+// except under --strict-read-only, where no command that loads WordPress runs
+// at all, and every tool that would run one says why.
 func TestCommandsThatLoadWordPressRunInTheCLIContext(t *testing.T) {
+	const (
+		flag    = "flag"
+		noFlag  = "no flag"
+		refused = "refused"
+	)
 	tests := []struct {
 		version string
-		want    bool
-	}{{"3.0.1", true}, {"3.1.0-alpha-1a2b3c4", true}, {"2.6.0", true}, {"2.5.0", false}, {"not-a-version", false}}
+		strict  bool
+		want    string
+	}{
+		{"3.0.1", false, flag},
+		{"3.0.1", true, flag},
+		{"3.1.0-alpha-1a2b3c4", false, flag},
+		{"3.1.0-alpha-1a2b3c4", true, flag},
+		{"2.6.0", false, flag},
+		{"2.6.0", true, flag},
+		{"2.5.0", false, noFlag},
+		{"2.5.0", true, noFlag},
+		{"not-a-version", false, noFlag},
+		{"not-a-version", true, refused},
+	}
 	for _, tt := range tests {
-		for _, strict := range []bool{false, true} {
-			t.Run(fmt.Sprintf("WP-CLI %s, strict %t", tt.version, strict), func(t *testing.T) {
-				r := &anyWPRunner{t: t, version: tt.version}
-				set := New(Env{Runner: r, WP: acme, StrictReadOnly: strict})
-				ran := 0
-				for _, tool := range slices.Concat(set.Baseline(), set.Investigation()) {
-					params, ok := wpCLITools[tool.Name()]
-					if !ok {
-						continue
-					}
-					_, err := tool.Execute(context.Background(), params)
-					require.NoError(t, err, tool.Name())
-					ran++
-				}
-				require.Len(t, wpCLITools, ran)
+		t.Run(fmt.Sprintf("WP-CLI %s, strict %t", tt.version, tt.strict), func(t *testing.T) {
+			runs := runEveryTool(t, tt.version, tt.strict)
 
-				loaded := 0
-				for _, argv := range r.calls {
-					if beforeWordPress(argv) {
+			if tt.want == refused {
+				known := runEveryTool(t, "3.0.1", true)
+				for name, run := range runs {
+					assert.Empty(t, run.loaded, name)
+					if len(known[name].loaded) == 0 {
+						assert.NoError(t, run.err, "%s loads no WordPress, so it runs", name)
 						continue
 					}
-					loaded++
-					if tt.want {
-						assert.Contains(t, argv, "--context=cli", subcommand(argv))
-					} else {
-						assert.NotContains(t, argv, "--context=cli", subcommand(argv))
+					reasons := []string{fmt.Sprint(run.err)}
+					for _, m := range run.res.Facts.Missing {
+						if m.Failed {
+							reasons = append(reasons, m.Reason)
+						}
 					}
+					assert.Contains(t, strings.Join(reasons, "\n"),
+						"can't tell whether it supports --context=cli, and --strict-read-only doesn't load WordPress without it",
+						"%s says why it failed", name)
 				}
-				assert.Positive(t, loaded)
-			})
-		}
+				return
+			}
+			loaded := 0
+			for name, run := range runs {
+				require.NoError(t, run.err, name)
+				for _, argv := range run.loaded {
+					loaded++
+					assert.Equal(t, tt.want == flag, slices.Contains(argv, "--context=cli"), "%s: %q", name, argv)
+				}
+			}
+			assert.Positive(t, loaded)
+		})
 	}
 }
 
@@ -393,24 +459,20 @@ func TestCommandsThatLoadWordPressRunInTheCLIContext(t *testing.T) {
 // WordPress fails, rather than guess whether WP-CLI takes --context, when
 // "wp cli info" fails.
 func TestNoWordPressCommandWithoutTheWPCLIVersion(t *testing.T) {
-	for name, params := range wpCLITools {
-		t.Run(name, func(t *testing.T) {
-			r := &anyWPRunner{t: t}
-			set := New(Env{Runner: r, WP: acme})
-			for _, tool := range slices.Concat(set.Baseline(), set.Investigation()) {
-				if tool.Name() != name {
+	for _, strict := range []bool{false, true} {
+		t.Run(fmt.Sprintf("strict %t", strict), func(t *testing.T) {
+			known := runEveryTool(t, "3.0.1", strict)
+			for name, run := range runEveryTool(t, "", strict) {
+				assert.Empty(t, run.loaded, name)
+				if len(known[name].loaded) == 0 {
 					continue
 				}
-				res, err := tool.Execute(context.Background(), params)
-				if err == nil {
-					require.NotEmpty(t, res.Facts.Missing, "the tool says what it couldn't read")
-					for _, m := range res.Facts.Missing {
-						assert.True(t, m.Failed, m.Kind)
+				if run.err == nil {
+					require.NotEmpty(t, run.res.Facts.Missing, "%s says what it couldn't read", name)
+					for _, m := range run.res.Facts.Missing {
+						assert.True(t, m.Failed, "%s: %s", name, m.Kind)
 					}
 				}
-			}
-			for _, argv := range r.calls {
-				assert.True(t, beforeWordPress(argv), "%q ran without the WP-CLI version", argv)
 			}
 		})
 	}
