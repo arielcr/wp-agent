@@ -268,6 +268,7 @@ Only the rules' findings count. A failed or incomplete investigation never chang
 - **The model's text can contain mistakes.** It can mistype a name, such as a function or an option it searched for, or take an inference further than its evidence goes. That is why everything the model writes is labeled as the model's, and why it never affects a finding's severity or the exit code: only the rules decide those.
 - **Only `claude-sonnet-5-5` has been run.** It made the sample above. Every real run so far was an audit or a question about the demo site. `--model` and `model.name` accept other model IDs, but those are untested. Whatever the model, the adapter always asks for server-side fallbacks and checks the tool schemas against Claude 5.5's limits for strict tool use.
 - **On a multisite network, only the main site is audited.** The report says so.
+- **Some commercial plugin updates can be missed.** WP-CLI loads WordPress as a command-line run with no user logged in, so a plugin whose updater runs only in wp-admin, or only for a logged-in administrator, reports no update.
 
 ## Roadmap
 

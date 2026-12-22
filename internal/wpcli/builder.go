@@ -14,7 +14,8 @@ type Builder struct {
 	// logs that user in, which writes a session to the database, and loads
 	// wp-admin, whose hooks refresh update data. A wp-cli.yml can choose that
 	// context for every command. Only WP-CLI 2.6 and later know the flag:
-	// older versions would take it for a filter of their lists.
+	// with older versions, commands such as "db size" fail with "unknown
+	// --context parameter".
 	CLIContext bool
 }
 
