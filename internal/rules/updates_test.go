@@ -141,14 +141,14 @@ func TestBlockedUpdate(t *testing.T) {
 		assert.Empty(t, run(t, "blocked-update", blocks(nil, nil)))
 	})
 	t.Run("php requirement", func(t *testing.T) {
-		got := run(t, "blocked-update", blocks([]domain.UpdateBlock{{Kind: "plugin", Name: "acme-forms", RequiresPHP: "99.0"}}, nil))
+		got := run(t, "blocked-update", blocks([]domain.UpdateBlock{{Kind: "plugin", Name: "acme-forms", RequiresPHP: "8.4"}}, nil))
 		require.Len(t, got, 1)
 		assert.Equal(t, "blocked-update/acme-forms", got[0].ID)
 		assert.Equal(t, "blocked-update", got[0].RuleID)
 		assert.Equal(t, domain.SeverityWarning, got[0].Severity)
 		assert.Equal(t, "Update for plugin acme-forms is blocked", got[0].Title)
-		assert.Contains(t, got[0].Detail, "needs PHP 99.0")
-		assert.Equal(t, "Ask the host for PHP 99.0 or later, then update the plugin. "+
+		assert.Contains(t, got[0].Detail, "needs PHP 8.4")
+		assert.Equal(t, "Ask the host for PHP 8.4 or later, then update the plugin. "+
 			"Until then it stays on its current version and misses the fixes.", got[0].Recommendation)
 	})
 	t.Run("wordpress requirement", func(t *testing.T) {
@@ -173,8 +173,8 @@ func TestBlockedUpdate(t *testing.T) {
 
 func TestBlockedUpdateIDsOfAPluginAndATheme(t *testing.T) {
 	got := run(t, "blocked-update", domain.Facts{
-		PluginBlocks: &domain.UpdateBlockFacts{Items: []domain.UpdateBlock{{Kind: "plugin", Name: "acme", RequiresPHP: "99.0"}}},
-		ThemeBlocks:  &domain.UpdateBlockFacts{Items: []domain.UpdateBlock{{Kind: "theme", Name: "acme", RequiresPHP: "99.0"}}},
+		PluginBlocks: &domain.UpdateBlockFacts{Items: []domain.UpdateBlock{{Kind: "plugin", Name: "acme", RequiresPHP: "8.4"}}},
+		ThemeBlocks:  &domain.UpdateBlockFacts{Items: []domain.UpdateBlock{{Kind: "theme", Name: "acme", RequiresPHP: "8.4"}}},
 	})
 	var ids []string
 	for _, f := range got {

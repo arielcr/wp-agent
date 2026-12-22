@@ -213,7 +213,7 @@ func TestE2EAuditDemo(t *testing.T) {
 
 		all := strings.Join(overDocker.findings, "\n")
 		for _, rule := range []string{
-			"autoload-size", "cache-overlap", "public-error-log",
+			"autoload-size", "blocked-update", "cache-overlap", "public-error-log",
 			"recent-fatal-errors", "leftover-tables", "orphaned-cron",
 		} {
 			assert.Contains(t, all, rule+": ")

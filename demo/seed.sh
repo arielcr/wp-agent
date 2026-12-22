@@ -1,11 +1,28 @@
 #!/usr/bin/env bash
 # Installs the demo WordPress site and plants the problems wp-agent looks for.
+# Each is something that happens on real sites, with real files behind it:
+#
+# - acme-forms lost includes/fields.php in a partial update. The form on the
+#   Contact page calls a function from that file, so that page dies with a
+#   fatal error. Every other page works.
+# - acme-gallery reads a setting that its older versions never saved, so the
+#   Gallery page logs a warning on every view.
+# - The site used acme-theme until four days ago, then switched to ipsum.
+#   acme-theme is still installed, and its PHP deprecation stops on that day.
+# - WP_DEBUG and WP_DEBUG_LOG are on and WP_DEBUG_DISPLAY is off, so those
+#   errors go to wp-content/debug.log, which the web server hands to anyone.
+# - acme-forms' own updater offers a release that needs PHP 8.4, and the site
+#   runs PHP 8.3, so the update is blocked.
+# - Two page-cache plugins are active, akismet is old and inactive, and
+#   removed plugins left options, a table and a cron event behind.
+#
+# The fictional plugins and theme are in demo/wp-content.
 # Safe to run twice: the second run changes nothing but the error log's dates.
 set -euo pipefail
 
 cli=wp-agent-demo-cli
+demo=$(cd "$(dirname "$0")" && pwd)
 wp() { docker exec -i "$cli" wp --path=/var/www/html "$@"; }
-sh_in_cli() { docker exec -i "$cli" sh -s; }
 
 echo "Waiting for WordPress files..."
 for _ in $(seq 1 60); do
@@ -16,14 +33,16 @@ docker exec "$cli" test -f /var/www/html/wp-config.php || { echo "WordPress file
 
 # A static wp-config.php, like a real site has. The image's own version reads
 # the container's environment, which SSH sessions don't get. WP-Cron and
-# automatic updates are off so nothing changes between runs.
+# automatic updates are off so nothing changes between runs. Errors are logged
+# to wp-content/debug.log and not shown, a common setting left on after
+# debugging.
 if ! docker exec "$cli" grep -q 'wp-agent-demo static configuration' /var/www/html/wp-config.php; then
   echo "Writing wp-config.php..."
   wp config create --force --skip-check \
     --dbhost=db --dbname=wordpress --dbuser=wp_demo --dbpass=demo-only-password --extra-php <<'PHP'
 // wp-agent-demo static configuration.
-define( 'WP_DEBUG', false );
-define( 'WP_DEBUG_LOG', false );
+define( 'WP_DEBUG', true );
+define( 'WP_DEBUG_LOG', true );
 define( 'WP_DEBUG_DISPLAY', false );
 define( 'MULTISITE', false );
 define( 'WP_CONTENT_DIR', '/var/www/html/wp-content' );
@@ -64,52 +83,44 @@ if [ "$(wp plugin get akismet --field=version)" != "5.0" ]; then
   wp plugin install akismet --version=5.0 --force
 fi
 
-# A fictional plugin with a blocked update. The must-use plugin below adds an
-# update that needs a PHP version no server meets, so WP-CLI reports it as
-# `unavailable`. This is staged: it stands in for a real plugin whose latest
-# release has outgrown the host's PHP.
-docker exec -i "$cli" sh -s <<'SH'
-set -eu
-cd /var/www/html/wp-content
-mkdir -p plugins/acme-forms mu-plugins
-cat > plugins/acme-forms/acme-forms.php <<'PHP'
-<?php
-/**
- * Plugin Name: Acme Forms
- * Description: Fictional form builder used by the wp-agent demo.
- * Version: 1.4.0
- * Requires PHP: 7.4
- */
-PHP
-cat > mu-plugins/acme-demo-blocked-update.php <<'PHP'
-<?php
-/**
- * Plugin Name: Acme Demo Blocked Update
- * Description: Staged for the wp-agent demo. Adds an update for acme-forms
- *              that requires PHP 99.0, so the update is listed but can never
- *              be installed. Not part of a real site.
- */
-add_filter( 'site_transient_update_plugins', function ( $transient ) {
-	if ( ! is_object( $transient ) ) {
-		$transient = new stdClass();
-	}
-	if ( ! isset( $transient->response ) || ! is_array( $transient->response ) ) {
-		$transient->response = array();
-	}
-	$transient->response['acme-forms/acme-forms.php'] = (object) array(
-		'id'           => 'example.com/plugins/acme-forms',
-		'slug'         => 'acme-forms',
-		'plugin'       => 'acme-forms/acme-forms.php',
-		'new_version'  => '2.0.0',
-		'url'          => 'https://example.com/plugins/acme-forms',
-		'package'      => 'https://example.com/downloads/acme-forms-2.0.0.zip',
-		'requires_php' => '99.0',
-	);
-	return $transient;
-} );
-PHP
-SH
-wp plugin activate acme-forms >/dev/null
+# The fictional plugins and theme, copied file by file as the web server's
+# user. acme-forms/includes/fields.php is missing on purpose.
+while IFS= read -r file; do
+  docker exec -i "$cli" sh -c 'mkdir -p "$(dirname "$1")" && cat > "$1"' sh \
+    "/var/www/html/wp-content/${file#"$demo/wp-content/"}" <"$file"
+done < <(find "$demo/wp-content" -type f \( -name '*.php' -o -name '*.css' \) | sort)
+# Activating acme-forms schedules its daily update check.
+wp plugin activate acme-forms acme-gallery >/dev/null
+
+# The contact form, and acme-gallery's settings as its 2.x versions saved
+# them, without the width that 3.x reads.
+wp option update acme_forms_forms --format=json >/dev/null <<'JSON'
+{"1":{"id":1,"title":"Contact us","submit":"Send","fields":[{"type":"text","name":"name","label":"Name","required":true},{"type":"email","name":"email","label":"Email","required":true},{"type":"textarea","name":"message","label":"Message","required":true}]}}
+JSON
+wp option update acme_gallery_settings --format=json >/dev/null <<'JSON'
+{"lightbox":true,"captions":true}
+JSON
+# The store's answer at acme-forms' last update check, which WP-Cron (off
+# here) would refresh.
+wp option update acme_forms_update_info --format=json --autoload=no >/dev/null <<'JSON'
+{"version":"2.0.0","requires":"6.5","requires_php":"8.4","tested":"7.2","package":"https://updates.example.com/acme-forms/acme-forms-2.0.0.zip"}
+JSON
+
+# page <slug> <title> <content> prints the ID of a published page, which it
+# creates if there is none.
+page() {
+  local id
+  id=$(wp post list --post_type=page --name="$1" --field=ID)
+  if [ -z "$id" ]; then
+    id=$(wp post create --post_type=page --post_status=publish --post_name="$1" \
+      --post_title="$2" --post_content="$3" --porcelain)
+  fi
+  echo "$id"
+}
+contact=$(page contact Contact '<!-- wp:paragraph --><p>Questions about an order? Write to us.</p><!-- /wp:paragraph -->
+<!-- wp:shortcode -->[acme_form id="1"]<!-- /wp:shortcode -->')
+gallery=$(page gallery Gallery '<!-- wp:paragraph --><p>Some of our recent work.</p><!-- /wp:paragraph -->
+<!-- wp:shortcode -->[acme_gallery columns="3"]<!-- /wp:shortcode -->')
 
 # Leftovers of a well-known plugin that isn't installed.
 wp db query "CREATE TABLE IF NOT EXISTS wp_woocommerce_sessions (
@@ -139,37 +150,64 @@ for i in $(seq -w 1 5); do
 done
 SH
 
-# The error log: warnings over the last week and one fatal error two days ago.
-# Dates are relative to now. Fictional acme files, PHP's usual format.
+# The error log. WordPress writes every entry: each request below runs the code
+# behind them, and what it logged is kept. The entries are then dated back as a
+# week of visits would have left them: the Gallery page twice a day, with
+# acme-theme's deprecation until the switch to ipsum four days ago, and the
+# Contact page once, two days ago.
+echo "Writing the error log..."
+log=/var/www/html/wp-content/debug.log
+# logged <name> <page ID> <status> <entries> requests a page, checks its status
+# and how many entries it logged, and keeps them in the container's
+# /tmp/seed-<name>.log.
+logged() {
+  local code count
+  docker exec "$cli" sh -c ": > $log"
+  code=$(curl -s -o /dev/null -w '%{http_code}' "http://localhost:8080/?page_id=$2")
+  docker exec "$cli" cp "$log" "/tmp/seed-$1.log"
+  count=$(docker exec "$cli" grep -c '^\[' "/tmp/seed-$1.log" || true)
+  if [ "$code" != "$3" ] || [ "$count" != "$4" ]; then
+    echo "page $2 answered $code with $count log entries, not $3 with $4:" >&2
+    docker exec "$cli" cat "/tmp/seed-$1.log" >&2
+    exit 1
+  fi
+}
+wp theme activate acme-theme >/dev/null
+logged old-theme "$gallery" 200 2
+wp theme activate ipsum >/dev/null
+logged gallery "$gallery" 200 1
+logged contact "$contact" 500 1
+
 docker exec -i "$cli" sh -s <<'SH'
 set -eu
 log=/var/www/html/wp-content/debug.log
 now=$(date +%s)
-stamp() { date -u -d "@$(( now - $1 ))" '+%d-%b-%Y %H:%M:%S'; }
+# at <name> <seconds ago> prints the entries of one request, dated then.
+at() {
+  stamp=$(date -u -d "@$(( now - $2 ))" '+%d-%b-%Y %H:%M:%S')
+  sed "s/^\[[0-9][0-9]-[A-Za-z]*-[0-9]* [0-9:]* UTC\]/[$stamp UTC]/" "/tmp/seed-$1.log"
+}
 {
-  for day in 7 6 5 4 3 1; do
-    for hour in 3 15; do
-      s=$(( day * 86400 + hour * 3600 ))
-      echo "[$(stamp "$s") UTC] PHP Warning:  Undefined array key \"width\" in /var/www/html/wp-content/plugins/acme-gallery/includes/render.php on line 88"
-      echo "[$(stamp $(( s - 40 ))) UTC] PHP Deprecated:  strpos(): Passing null to parameter #1 (\$haystack) of type string is deprecated in /var/www/html/wp-content/themes/acme-theme/functions.php on line 214"
-    done
+  for day in 7 6 5 4; do
+    for hour in 15 3; do at old-theme $(( day * 86400 + hour * 3600 )); done
   done
-  s=$(( 2 * 86400 + 5400 ))
-  echo "[$(stamp "$s") UTC] PHP Fatal error:  Uncaught Error: Call to undefined function acme_forms_render_field() in /var/www/html/wp-content/plugins/acme-forms/includes/render.php:42"
-  echo "Stack trace:"
-  echo "#0 /var/www/html/wp-content/plugins/acme-forms/includes/shortcode.php(17): acme_forms_render()"
-  echo "#1 /var/www/html/wp-includes/shortcodes.php(434): acme_forms_shortcode(Array, '', 'acme_form')"
-  echo "#2 /var/www/html/wp-includes/class-wp-hook.php(324): do_shortcode_tag(Array)"
-  echo "#3 {main}"
-  echo "  thrown in /var/www/html/wp-content/plugins/acme-forms/includes/render.php on line 42"
-  echo "[$(stamp 3600) UTC] PHP Warning:  Undefined array key \"width\" in /var/www/html/wp-content/plugins/acme-gallery/includes/render.php on line 88"
+  for hour in 15 3; do at gallery $(( 3 * 86400 + hour * 3600 )); done
+  at contact $(( 2 * 86400 + 5400 ))
+  for hour in 15 3; do at gallery $(( 86400 + hour * 3600 )); done
+  at gallery 3600
 } > "$log"
+rm -f /tmp/seed-*.log
 SH
 
 echo "Checking the result..."
+written=$(docker exec "$cli" md5sum "$log")
 wp plugin list --fields=name,status,update --format=csv
-http=$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8080/)
-log=$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8080/wp-content/debug.log)
-echo "home page: $http, debug.log: $log"
-[ "$http" = 200 ] && [ "$log" = 200 ] || { echo "demo site is not serving as expected" >&2; exit 1; }
+wp theme list --fields=name,status --format=csv
+home=$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8080/)
+public=$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8080/wp-content/debug.log)
+echo "home page: $home, debug.log: $public"
+[ "$home" = 200 ] && [ "$public" = 200 ] || { echo "demo site is not serving as expected" >&2; exit 1; }
+# Audits must find the log as it was written. Only the Contact and Gallery
+# pages log anything.
+[ "$(docker exec "$cli" md5sum "$log")" = "$written" ] || { echo "the site logged errors while it was checked" >&2; exit 1; }
 echo "Demo site ready at http://localhost:8080"

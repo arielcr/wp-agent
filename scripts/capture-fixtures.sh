@@ -3,19 +3,21 @@
 # fixtures, once per WP-CLI version: the image's own and checksum-verified
 # phars. Output is saved exactly as printed, except that the kernel string in
 # "wp cli info" is blanked: it describes the machine that ran the capture.
-# Safe to run again: the demo site is left as it was found.
+# Safe to run again: the demo site is left as it was found. The demo logs PHP
+# errors to wp-content/debug.log, and the fatal error below is one, so the log
+# is saved first and put back, date included.
 #
 # Some files change between runs by nature: cron_event_list.json holds times
-# relative to now, and error_fatal.txt holds PHP's log timestamp. After the demo
-# is recreated from fresh volumes, db_size.json, option_list.json and
-# option_list_transients.json change too: table and option sizes differ, and so
-# do the transients that plugins have set so far.
+# relative to now. After the demo is recreated from fresh volumes, db_size.json,
+# option_list.json and option_list_transients.json change too: table and option
+# sizes differ, and so do the transients that plugins have set so far.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
 out="$root/internal/tools/testdata"
 cli="wp-agent-demo-cli"
 site=/var/www/html
+log="$site/wp-content/debug.log"
 phar_versions=(2.12.0 2.10.0)
 
 docker exec "$cli" test -f "$site/wp-config.php" || { echo "demo site not running: make demo-up" >&2; exit 1; }
@@ -23,10 +25,12 @@ docker exec "$cli" test -f "$site/wp-config.php" || { echo "demo site not runnin
 tmp="$(mktemp -d)"
 cleanup() {
   # Each step is independent: one failing must not stop the others.
+  docker exec "$cli" sh -c "[ ! -f /tmp/debug.log.saved ] || { cp -p /tmp/debug.log.saved $log && rm /tmp/debug.log.saved; }" >/dev/null 2>&1 || true
   docker exec -u 0 "$cli" sh -c "rm -f /tmp/wp-cli-*.phar /tmp/acme-fatal-demo.php" >/dev/null 2>&1 || true
   rm -rf "$tmp" || true
 }
 trap cleanup EXIT
+docker exec "$cli" sh -c "[ ! -f $log ] || cp -p $log /tmp/debug.log.saved"
 
 # Downloads a phar, verifies its checksum, and copies it into the container.
 fetch_phar() {

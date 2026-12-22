@@ -4,7 +4,10 @@ package tools_test
 
 import (
 	"context"
+	"fmt"
 	"net/url"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -57,14 +60,17 @@ func TestIntegrationBaselineAgainstDemo(t *testing.T) {
 	site := results["site_info"].Facts.Site
 	require.NotNil(t, site)
 	assert.NotEmpty(t, site.WPVersion)
-	assert.NotEmpty(t, site.Theme)
+	assert.Equal(t, "ipsum", site.Theme)
+	assert.True(t, site.Debug && site.DebugLog, "WordPress writes the seeded log")
+	assert.False(t, site.DebugDisplay, "and shows no errors on pages")
 
 	require.NotNil(t, results["check_core_updates"].Facts.CoreUpdates)
 
 	plugins := results["list_plugins"].Facts
 	require.NotNil(t, plugins.Plugins)
 	require.NotNil(t, plugins.PluginBlocks, "the demo's WP-CLI can tell blocked updates")
-	assert.Equal(t, []string{"acme-forms"}, blockedNames(plugins.PluginBlocks))
+	assert.Equal(t, []domain.UpdateBlock{{Kind: "plugin", Name: "acme-forms", RequiresPHP: "8.4"}}, plugins.PluginBlocks.Items,
+		"WordPress meets the update's other requirement")
 	byName := map[string]domain.Extension{}
 	active := 0
 	for _, p := range plugins.Plugins.Items {
@@ -81,6 +87,8 @@ func TestIntegrationBaselineAgainstDemo(t *testing.T) {
 
 	themes := results["list_themes"].Facts
 	require.NotNil(t, themes.Themes)
+	assert.Contains(t, themes.Themes.Items, domain.Extension{Name: "acme-theme", Status: "inactive", Version: "2.3.1"},
+		"the theme the site used before ipsum")
 	assert.NotNil(t, themes.ThemeBlocks)
 	assert.Nil(t, themes.CodeLoad)
 
@@ -129,12 +137,68 @@ func TestIntegrationBaselineAgainstDemo(t *testing.T) {
 	assert.Contains(t, fatal[0].Message, "acme_forms_render_field")
 }
 
-func blockedNames(b *domain.UpdateBlockFacts) []string {
-	var names []string
-	for _, item := range b.Items {
-		names = append(names, item.Name)
+// TestIntegrationDemoLogMatchesItsCode checks that every entry the seed puts
+// in the demo's error log names code that is on the site, at the line the
+// entry states, so an investigation can follow it. It only reads from the
+// demo, which other tests share.
+func TestIntegrationDemoLogMatchesItsCode(t *testing.T) {
+	r := dockerexec.New(demoContainer, nil)
+	if err := r.Open(t.Context()); err != nil {
+		testenv.Unavailable(t, "the demo container is not running (%v): run `make demo-up`", err)
 	}
-	return names
+	t.Cleanup(func() { _ = r.Close() })
+	siteURL, err := url.Parse(demoURL)
+	require.NoError(t, err)
+	set := tools.New(tools.Env{
+		Runner: r,
+		Prober: httpprobe.New(siteURL, nil, "wp-agent-integration-test"),
+		WP:     wpcli.Builder{Path: "/var/www/html"},
+	})
+	byName := map[string]agent.Tool{}
+	for _, tool := range slices.Concat(set.Baseline(), set.Investigation()) {
+		byName[tool.Name()] = tool
+	}
+
+	res, err := byName["read_error_log"].Execute(t.Context(), nil)
+	require.NoError(t, err)
+	require.NotNil(t, res.Facts.ErrorLog)
+	var messages []string
+	for _, g := range res.Facts.ErrorLog.Groups {
+		messages = append(messages, g.Level+": "+g.Message)
+	}
+	tests := []struct {
+		entry string // what the log says
+		text  string // what find_in_code looks for
+		code  string // where find_in_code must find it
+	}{
+		{
+			entry: "fatal: PHP Fatal error:  Uncaught Error: Call to undefined function acme_forms_render_field() in " +
+				"/var/www/html/wp-content/plugins/acme-forms/includes/render.php:42",
+			text: "acme_forms_render_field(",
+			code: "plugins/acme-forms/includes/render.php line 42",
+		},
+		{
+			entry: `warning: PHP Warning:  Undefined array key "width" in ` +
+				"/var/www/html/wp-content/plugins/acme-gallery/includes/render.php on line 38",
+			text: "$settings['width']",
+			code: "plugins/acme-gallery/includes/render.php line 38",
+		},
+		{
+			entry: "deprecated: PHP Deprecated:  strpos(): Passing null to parameter #1 ($haystack) of type string is deprecated in " +
+				"/var/www/html/wp-content/themes/acme-theme/functions.php on line 37",
+			text: "strpos( $campaign",
+			code: "themes/acme-theme/functions.php line 37",
+		},
+	}
+	require.Len(t, messages, len(tests), "the log holds the seeded entries only: %q", messages)
+	for _, tt := range tests {
+		t.Run(tt.text, func(t *testing.T) {
+			assert.Contains(t, strings.Join(messages, "\n"), tt.entry)
+			found, err := byName["find_in_code"].Execute(t.Context(), []byte(fmt.Sprintf(`{"text":%q}`, tt.text)))
+			require.NoError(t, err)
+			assert.Contains(t, found.Content, ": "+tt.code+"\n")
+		})
+	}
 }
 
 // TestIntegrationInvestigationToolsAgainstDemo runs the tools that only the
@@ -170,11 +234,15 @@ func TestIntegrationInvestigationToolsAgainstDemo(t *testing.T) {
 	none := run("find_in_code", `{"text":"acme_cache_"}`)
 	assert.Equal(t, "no matches in installed code", none.Summary, "the design's example: nothing uses acme_cache_")
 
-	found := run("find_in_code", `{"text":"Fictional form builder"}`)
+	// The seeded fatal error: the call is where the log says, and the function
+	// is defined nowhere, because the file that defines it is missing.
+	found := run("find_in_code", `{"text":"acme_forms_render_field"}`)
 	assert.Equal(t, "1 match", found.Summary)
-	assert.Contains(t, found.Content, "- plugins/acme-forms: plugins/acme-forms/acme-forms.php line 4")
-	assert.NotContains(t, found.Content, "wp-agent demo", "the matched line is never shown")
+	assert.Contains(t, found.Content, "- plugins/acme-forms: plugins/acme-forms/includes/render.php line 42")
+	assert.NotContains(t, found.Content, "$html", "the matched line is never shown")
 	assert.NotContains(t, found.Content, "/var/www/html")
+	definition := run("find_in_code", `{"text":"function acme_forms_render_field"}`)
+	assert.Equal(t, "no matches in installed code", definition.Summary)
 
 	hostile := run("find_in_code", `{"text":"--include=*"}`)
 	assert.Equal(t, "no matches in installed code", hostile.Summary)

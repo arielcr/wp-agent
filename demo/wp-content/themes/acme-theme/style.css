@@ -1,0 +1,27 @@
+/*
+Theme Name: Acme Theme
+Theme URI: https://example.com/themes/acme-theme/
+Author: Acme Plugins
+Author URI: https://example.com/
+Description: A classic theme for small business sites.
+Version: 2.3.1
+Requires at least: 5.9
+Requires PHP: 7.2
+License: GNU General Public License v2 or later
+License URI: https://www.gnu.org/licenses/gpl-2.0.html
+Text Domain: acme-theme
+*/
+
+body {
+	margin: 0;
+	font-family: system-ui, sans-serif;
+	line-height: 1.6;
+}
+
+.site-header,
+.site-main,
+.site-footer {
+	max-width: 60rem;
+	margin: 0 auto;
+	padding: 1rem;
+}
