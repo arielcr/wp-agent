@@ -241,6 +241,8 @@ func TestIntegrationInvestigationToolsAgainstDemo(t *testing.T) {
 	assert.Contains(t, found.Content, "- plugins/acme-forms: plugins/acme-forms/includes/render.php line 42")
 	assert.NotContains(t, found.Content, "$html", "the matched line is never shown")
 	assert.NotContains(t, found.Content, "/var/www/html")
+	assert.Contains(t, found.Content, "\nThe content directory has no mu-plugins directory.\n", "the demo has none, like a fresh install")
+	assert.NotContains(t, found.Content, "could not be read", "a directory that doesn't exist hides no code")
 	definition := run("find_in_code", `{"text":"function acme_forms_render_field"}`)
 	assert.Equal(t, "no matches in installed code", definition.Summary)
 

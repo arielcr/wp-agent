@@ -143,18 +143,18 @@ func (t *findInCode) Execute(ctx context.Context, raw json.RawMessage) (agent.Re
 		return agent.Result{}, err
 	}
 
-	notices, unreadable, err := readStderr(out, prefix)
+	notices, unreadable, noMUPlugins, err := readStderr(out, prefix)
 	if err != nil {
 		return agent.Result{}, err
 	}
 	switch out.ExitCode {
 	case 0, 2:
 	case 1:
-		return agent.Result{Content: noCodeMatches + ".\n", Summary: noCodeMatches}, nil
+		return findResult(nil, 0, unreadable, noMUPlugins, limit), nil
 	default:
 		return agent.Result{}, grepFailure(out)
 	}
-	if out.ExitCode == 2 && len(unreadable) == 0 {
+	if out.ExitCode == 2 && len(unreadable) == 0 && !noMUPlugins {
 		return agent.Result{}, grepFailure(out)
 	}
 	if int64(len(out.Stdout)) > maxCodeOutput {
@@ -166,16 +166,19 @@ func (t *findInCode) Execute(ctx context.Context, raw json.RawMessage) (agent.Re
 
 	matches, ignored := parseGrep(out.Stdout, prefix, p.Text)
 	matches = append(matches, binaryMatches(slices.Concat(notices, stdoutNotices(out.Stdout)), prefix)...)
-	return findResult(dedupe(matches), ignored, unreadable, limit), nil
+	return findResult(dedupe(matches), ignored, unreadable, noMUPlugins, limit), nil
 }
 
-// readStderr reads what grep printed on stderr. A path that is missing (a
-// site without mu-plugins) or can't be read leaves the matches of the others
-// valid, so such paths are returned by name, relative to the content
-// directory. Notices about binary files come back as paths: GNU grep 3.5 and
-// later prints them here, older versions on stdout, BusyBox not at all. They
-// are not errors. Any other line fails the tool when grep exited with 2.
-func readStderr(out Output, prefix string) (notices, unreadable []string, err error) {
+// readStderr reads what grep printed on stderr. A path that is missing or
+// can't be read leaves the matches of the others valid, so such paths are
+// returned by name, relative to the content directory. A missing mu-plugins
+// directory is not among them: most sites have none, so there was no code
+// there to miss, and noMUPlugins reports it. A missing plugins or themes
+// directory is, because it suggests that they were moved elsewhere. Notices
+// about binary files come back as paths: GNU grep 3.5 and later prints them
+// here, older versions on stdout, BusyBox not at all. They are not errors. Any
+// other line fails the tool when grep exited with 2.
+func readStderr(out Output, prefix string) (notices, unreadable []string, noMUPlugins bool, err error) {
 	for _, line := range strings.Split(out.Stderr, "\n") {
 		line = strings.TrimRight(line, "\r")
 		if strings.TrimSpace(line) == "" {
@@ -184,6 +187,10 @@ func readStderr(out Output, prefix string) (notices, unreadable []string, err er
 		body := strings.TrimPrefix(line, "grep: ")
 		if p, ok := strings.CutSuffix(body, ": binary file matches"); ok {
 			notices = append(notices, p)
+			continue
+		}
+		if p, ok := strings.CutSuffix(body, ": No such file or directory"); ok && strings.TrimPrefix(p, prefix) == "mu-plugins" {
+			noMUPlugins = true
 			continue
 		}
 		matched := false
@@ -195,10 +202,10 @@ func readStderr(out Output, prefix string) (notices, unreadable []string, err er
 			}
 		}
 		if !matched && out.ExitCode == 2 {
-			return nil, nil, grepFailure(out)
+			return nil, nil, false, grepFailure(out)
 		}
 	}
-	return notices, unreadable, nil
+	return notices, unreadable, noMUPlugins, nil
 }
 
 // grepFailure is the failed tool of a grep that did not search.
@@ -316,7 +323,7 @@ func matchCount(n int) string {
 }
 
 // findResult describes the matches. It never includes the matched line.
-func findResult(matches []codeMatch, ignored int, unreadable []string, limit int) agent.Result {
+func findResult(matches []codeMatch, ignored int, unreadable []string, noMUPlugins bool, limit int) agent.Result {
 	var b strings.Builder
 	var summary string
 	if len(matches) == 0 {
@@ -348,6 +355,9 @@ func findResult(matches []codeMatch, ignored int, unreadable []string, limit int
 			list += fmt.Sprintf(" and %d more", rest)
 		}
 		fmt.Fprintf(&b, "%s could not be read, so any code there was not searched: %s.\n", format.Count(len(unreadable), "path"), list)
+	}
+	if noMUPlugins {
+		b.WriteString("The content directory has no mu-plugins directory.\n")
 	}
 	if ignored > 0 {
 		fmt.Fprintf(&b, "%s of grep output did not fit the expected format and was ignored.\n", format.Count(ignored, "line"))

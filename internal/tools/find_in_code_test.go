@@ -188,13 +188,34 @@ func TestFindInCodeExitTwo(t *testing.T) {
 		wantAbsnt string
 	}{
 		{
-			"missing mu-plugins keeps the matches",
+			"a missing mu-plugins directory is a fact, not a gap",
 			Output{
 				ExitCode: 2, Stdout: match,
 				Stderr: "grep: " + contentDir + "/mu-plugins: No such file or directory\n",
 			},
 			"",
-			[]string{"1 match in 1 component", "1 path could not be read", "mu-plugins (missing)"},
+			[]string{"1 match in 1 component", "\nThe content directory has no mu-plugins directory.\n"},
+			"could not be read",
+		},
+		{
+			"no match and no mu-plugins directory",
+			Output{ExitCode: 2, Stderr: "grep: " + contentDir + "/mu-plugins: No such file or directory\n"},
+			"",
+			[]string{"no matches in installed code.\n", "\nThe content directory has no mu-plugins directory.\n"},
+			"could not be read",
+		},
+		{
+			"a missing plugins directory is a gap",
+			Output{ExitCode: 2, Stdout: contentDir + "/themes/t/a.php:3:needle\n", Stderr: "grep: " + contentDir + "/plugins: No such file or directory\n"},
+			"",
+			[]string{"1 match", "1 path could not be read, so any code there was not searched: plugins (missing)."},
+			"no mu-plugins directory",
+		},
+		{
+			"a missing themes directory is a gap",
+			Output{ExitCode: 2, Stdout: match, Stderr: "grep: " + contentDir + "/themes: No such file or directory\n"},
+			"",
+			[]string{"1 path could not be read, so any code there was not searched: themes (missing)."},
 			"",
 		},
 		{
@@ -202,8 +223,11 @@ func TestFindInCodeExitTwo(t *testing.T) {
 			Output{ExitCode: 2, Stdout: match, Stderr: "grep: " + contentDir + "/plugins/x/a.php: Permission denied\n" +
 				"grep: " + contentDir + "/plugins/x/b: Permission denied\ngrep: " + contentDir + "/mu-plugins: No such file or directory"},
 			"",
-			[]string{"1 match", "3 paths could not be read", "plugins/x/a.php (permission denied)", "plugins/x/b (permission denied)", "mu-plugins (missing)"},
-			"",
+			[]string{
+				"1 match", "2 paths could not be read", "plugins/x/a.php (permission denied)", "plugins/x/b (permission denied)",
+				"The content directory has no mu-plugins directory.",
+			},
+			"mu-plugins (missing)",
 		},
 		{
 			"only unreadable paths",
@@ -244,6 +268,9 @@ func TestFindInCodeExitTwo(t *testing.T) {
 			require.NoError(t, err)
 			for _, w := range tt.want {
 				assert.Contains(t, res.Content, w)
+			}
+			if tt.wantAbsnt != "" {
+				assert.NotContains(t, res.Content, tt.wantAbsnt)
 			}
 		})
 	}
@@ -321,7 +348,7 @@ func TestFindInCodeBinaryNotices(t *testing.T) {
 				ExitCode: 2, Stdout: match,
 				Stderr: missing + "grep: " + contentDir + "/plugins/acme-forms/x.mo: binary file matches\n",
 			},
-			[]string{"1 match in 1 component", "mu-plugins (missing)"},
+			[]string{"1 match in 1 component", "The content directory has no mu-plugins directory."},
 			[]string{"x.mo", "line unknown"},
 		},
 		{
@@ -339,7 +366,7 @@ func TestFindInCodeBinaryNotices(t *testing.T) {
 				ExitCode: 2, Stdout: match,
 				Stderr: missing + "grep: " + contentDir + "/themes/t/enc.php: binary file matches\n",
 			},
-			[]string{"2 matches in 2 components", "- themes/t: themes/t/enc.php line unknown (binary file)", "mu-plugins (missing)"},
+			[]string{"2 matches in 2 components", "- themes/t: themes/t/enc.php line unknown (binary file)", "The content directory has no mu-plugins directory."},
 			nil,
 		},
 		{
