@@ -460,7 +460,7 @@ Last milestone. It takes one plugin slug, which must be in the installed list an
   - Anthropic adapter: a local HTTP server.
   - SSH adapter: a stub `ssh` in unit tests, and a real SSH container behind an `integration` build tag.
 - **End to end:** CI runs `audit --no-llm` against the demo site.
-- **Demo site:** docker-compose with WordPress, a database and WP-CLI, plus a seed script that plants known problems (a fictional plugin's leftovers, overlapping cache plugins, a public log). The README output comes from it and anyone can reproduce it.
+- **Demo site:** docker-compose with WordPress, a database and WP-CLI, plus a seed script that plants problems that happen on real sites, each with real files behind it: a fictional plugin with a file missing, so the one page that renders its form dies with a fatal error; another plugin's warning and a former theme's deprecation, in the log that WordPress writes with `WP_DEBUG_LOG` on and that the web server serves; a commercial plugin's own updater offering a release that needs a newer PHP; overlapping cache plugins; and a removed plugin's leftovers. The log's entries come from requests to the pages where that code runs, dated back over a week. The README output comes from it and anyone can reproduce it.
 - **Tooling:** golangci-lint, Makefile, GitHub Actions for lint and tests.
 - **Docs:** README in English with demo output, a Mermaid architecture diagram, how the loop works, quick start, how to add a tool, how to add a rule, roadmap. MIT license.
 - **History:** conventional commits, one logical step each.

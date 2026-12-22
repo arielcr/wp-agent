@@ -16,6 +16,8 @@ wp-agent ask --site staging "Why is the site slow?"
 
 ## What the output looks like
 
+<!-- TODO(v0.1.0): replace this sample and the measured run in "Cost" with real runs of the current demo at effort high. The sample below predates the demo's consistent seeded problems: its log named code that wasn't installed, and the blocked update asked for PHP 99.0. -->
+
 This is real output from the demo site in this repository, a fictional site with planted problems (`acme` plugins, `example.com`-style data). It was produced with `claude-sonnet-5-5`. To keep the README short, the sample shows 4 of the 12 findings and cuts 8: whole findings only, nothing else was edited. Each cut is marked in the output, and the header still counts all twelve.
 
 Progress goes to standard error:
@@ -276,6 +278,7 @@ The design's roadmap line lists what comes after these: MCP server mode, Gemini 
 
 - **Windows is untested.** Windows OpenSSH has no connection sharing, so wp-agent opens one connection per command there. That path is covered only by tests that pretend to be Windows. It has never run on a real Windows machine.
 - **OpenSSH 7.x is untested.** wp-agent is written for OpenSSH 7.6 or later and has been tried only with newer versions. It doesn't check the version: it only adds a hint when ssh refuses an option.
+- **The model's text can contain mistakes.** It can mistype a name, such as a function or an option it searched for, or take an inference further than its evidence goes. That is why everything the model writes is labeled as the model's, and why it never affects a finding's severity or the exit code: only the rules decide those.
 - **Only `claude-sonnet-5-5` has been run.** It made the sample above: one real audit, of the demo site. `--model` and `model.name` accept other model IDs, but those are untested. Whatever the model, the adapter always asks for server-side fallbacks and checks the tool schemas against Claude 5.5's limits for strict tool use.
 
 ## Development

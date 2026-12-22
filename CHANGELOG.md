@@ -19,7 +19,7 @@ First public version.
 - The model and its effort in the config: `claude-sonnet-5-5` at effort `high` by default, because at `medium` it tended to submit its report after one round of tools.
 - Limits on iterations, tokens and time, in the config. Iterations and time also have flags.
 - Output sanitizing: secrets masked, control characters removed, sizes limited.
-- A Docker demo site with planted problems, which the README's sample output comes from.
+- A Docker demo site with planted problems that happen on real sites, each with real files behind it. The README's sample output comes from it.
 - GitHub Actions for lint, tests and an end-to-end audit of the demo.
 
 ### Not yet built
