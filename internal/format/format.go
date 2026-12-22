@@ -38,6 +38,10 @@ func Bytes(n int64) string {
 	return strings.TrimSuffix(fmt.Sprintf("%.1f", v), ".0") + " " + unit
 }
 
+// OneLine replaces every run of white space, line breaks included, with one
+// space, and trims the ends.
+func OneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
+
 // Clause returns s without the period that ends it, so that a sentence can go
 // on after it, as in "could not be read (%s), so".
 func Clause(s string) string { return strings.TrimSuffix(strings.TrimSpace(s), ".") }

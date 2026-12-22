@@ -25,6 +25,8 @@ const (
 	maxDetailChars   = 1000
 	maxEvidenceChars = 500
 	maxObservations  = 10
+	// maxFindingIDChars caps a finding_id that an error repeats back.
+	maxFindingIDChars = 200
 )
 
 // submission is the model's report.
@@ -43,9 +45,10 @@ type submission struct {
 type submitTool struct {
 	// ids are the IDs of the audit's findings, in the report's order.
 	ids []string
-	// accepted is the last report that passed the checks. partial is the
-	// valid part of the last one that didn't, kept in case no valid report
-	// follows before the run ends.
+	// accepted is the first report that passed the checks: it ends the run,
+	// and a later one in the same turn is refused. partial is the valid part
+	// of the last one that didn't pass, kept in case no valid report follows
+	// before the run ends.
 	accepted, partial *submission
 }
 
@@ -151,6 +154,11 @@ type observationParams struct {
 // Execute implements agent.Tool. It ignores ctx: the report must get through
 // even when an earlier call of the same turn used up the time for tools.
 func (t *submitTool) Execute(_ context.Context, raw json.RawMessage) (agent.Result, error) {
+	if t.accepted != nil {
+		return agent.Result{}, &domain.ToolError{
+			Kind: domain.KindFailed, Message: "A report was already submitted in this run, so this one was not used.",
+		}
+	}
 	p, err := tools.DecodeParams[submitParams](raw)
 	if err != nil {
 		return agent.Result{}, err
@@ -199,7 +207,7 @@ func (t *submitTool) check(p submitParams) (submission, []string) {
 		advice, adviceProblem := field("recommendation", e.Recommendation, maxAdviceChars, false)
 		switch {
 		case !slices.Contains(t.ids, e.FindingID):
-			problems = append(problems, at+fmt.Sprintf("unknown finding_id %q", e.FindingID))
+			problems = append(problems, at+fmt.Sprintf("unknown finding_id %q", sanitize.Cut(e.FindingID, maxFindingIDChars)))
 		case explained[e.FindingID]:
 			problems = append(problems, at+fmt.Sprintf("%q already has an explanation", e.FindingID))
 		case causeProblem != "":
@@ -246,18 +254,19 @@ func observation(o observationParams) (domain.Observation, string) {
 	return domain.Observation{Title: title, Detail: detail, Evidence: evidence}, ""
 }
 
-// field returns a text of the report trimmed and sanitized, or what is wrong
+// field returns a text of the report sanitized and trimmed, or what is wrong
 // with it. The model only reads sanitized text, but its report goes to the
-// user, so it is sanitized like everything else that does.
+// user, so it is sanitized like everything else that does. The checks come
+// last, so a text of invisible characters counts as empty.
 func field(name, value string, maxChars int, required bool) (string, string) {
-	value = strings.TrimSpace(value)
+	value = strings.TrimSpace(sanitize.Text(value))
 	switch n := utf8.RuneCountInString(value); {
 	case required && n == 0:
 		return "", name + " must not be empty"
 	case n > maxChars:
 		return "", fmt.Sprintf("%s has %d characters, over the limit of %d", name, n, maxChars)
 	}
-	return sanitize.Text(value), ""
+	return value, ""
 }
 
 // rejection is the error message of a report that was refused: everything that

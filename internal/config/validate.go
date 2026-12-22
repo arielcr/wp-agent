@@ -40,8 +40,8 @@ func (f file) validate() []string {
 	if !slices.Contains(efforts, f.Model.Effort) {
 		add("model.effort is %q, but it must be one of: %s", f.Model.Effort, strings.Join(efforts, ", "))
 	}
-	if *f.Limits.MaxIterations <= 0 {
-		add("limits.max_iterations must be greater than 0, not %d", *f.Limits.MaxIterations)
+	if *f.Limits.MaxIterations < 2 {
+		add("limits.max_iterations must be at least 2, so the model has a turn to submit its report, not %d", *f.Limits.MaxIterations)
 	}
 	if *f.Limits.MaxTokens <= 0 {
 		add("limits.max_tokens must be greater than 0, not %d", *f.Limits.MaxTokens)

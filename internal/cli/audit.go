@@ -33,6 +33,10 @@ type auditOptions struct {
 	verbose        bool
 }
 
+// minIterations is the fewest model turns --max-iterations allows: one to
+// investigate, and one to submit the report.
+const minIterations = 2
+
 // modelName is what --model accepts: a model ID, such as claude-opus-5-5.
 var modelName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]*$`)
 
@@ -58,8 +62,8 @@ Exit codes:
 			switch {
 			case changed("timeout") && opts.timeout <= 0:
 				return usageError(errors.New("--timeout must be greater than 0, such as 90s or 10m"))
-			case changed("max-iterations") && opts.maxIterations <= 0:
-				return usageError(errors.New("--max-iterations must be greater than 0, such as 20"))
+			case changed("max-iterations") && opts.maxIterations < minIterations:
+				return usageError(errors.New("--max-iterations must be at least 2, so the model has a turn to submit its report"))
 			case changed("model") && !modelName.MatchString(opts.model):
 				return usageError(errors.New("--model must name a model, such as claude-opus-5-5"))
 			}
@@ -71,7 +75,7 @@ Exit codes:
 	f.StringVar(&opts.config, "config", "", "configuration file (default ~/.config/wp-agent/config.yaml)")
 	f.BoolVar(&opts.noLLM, "no-llm", false, "only run the checks, without a model or an API key")
 	f.StringVar(&opts.model, "model", "", "Claude model that investigates, such as claude-opus-5-5 (default: model.name in the configuration)")
-	f.IntVar(&opts.maxIterations, "max-iterations", 0, "most model turns in the investigation (default: limits.max_iterations in the configuration)")
+	f.IntVar(&opts.maxIterations, "max-iterations", 0, "most model turns in the investigation, at least 2 (default: limits.max_iterations in the configuration)")
 	f.Var(&opts.failOn, "fail-on", "lowest severity that makes the exit code 1: info, warning, critical or none")
 	f.BoolVar(&opts.strictReadOnly, "strict-read-only", false, "don't refresh update data and don't load plugins or the theme")
 	f.DurationVar(&opts.timeout, "timeout", 0, "time limit, counted from when the connection is open, such as 90s or 10m (default: limits.timeout in the configuration)")
@@ -132,7 +136,6 @@ func runAudit(ctx context.Context, opts auditOptions, wire wireFunc, stdout, std
 
 	color := useColor(stderr)
 	progress := func(line string) { _, _ = fmt.Fprintln(stderr, line) }
-	investigating := false
 	report := audit.New(audit.Config{
 		Site:          domain.SiteRef{Name: site.Name, URL: site.URL},
 		Baseline:      set.Baseline(),
@@ -145,15 +148,12 @@ func runAudit(ctx context.Context, opts auditOptions, wire wireFunc, stdout, std
 		OnTool: func(e agent.ToolEvent) {
 			if e.Iteration == 0 {
 				progress(render.Check(e, color))
-				return
+			} else {
+				progress(render.Call(e, color))
 			}
-			if !investigating {
-				investigating = true
-				progress(render.Investigating(color))
-			}
-			progress(render.Call(e, color))
 		},
-		OnBaseline: func(r domain.Report) { progress(render.Baseline(r, color)) },
+		OnBaseline:    func(r domain.Report) { progress(render.Baseline(r, color)) },
+		OnInvestigate: func() { progress(render.Investigating(color)) },
 	}).Audit(ctx)
 	progress("")
 

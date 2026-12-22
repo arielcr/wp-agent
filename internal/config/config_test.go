@@ -183,6 +183,7 @@ func TestLoad_invalid(t *testing.T) {
 		{"http_auth bad name", site("    url: https://example.com\n" + ssh + "    http_auth:\n      username_env: U\n      password_env: 'a b'\n"), "password_env"},
 		{"effort", "model:\n  effort: extreme\n", "effort"},
 		{"iterations zero", "limits:\n  max_iterations: 0\n", "max_iterations"},
+		{"one iteration", "limits:\n  max_iterations: 1\n", "limits.max_iterations must be at least 2"},
 		{"iterations negative", "limits:\n  max_iterations: -1\n", "max_iterations"},
 		{"tokens zero", "limits:\n  max_tokens: 0\n", "max_tokens"},
 		{"timeout zero", "limits:\n  timeout: 0s\n", "timeout"},

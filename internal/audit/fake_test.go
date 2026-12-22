@@ -92,10 +92,15 @@ type scriptedModel struct {
 	requests  []agent.Request
 	// deadlines are the deadlines of the contexts of the calls.
 	deadlines []time.Time
+	// onNext, when set, runs at the start of every call.
+	onNext func()
 }
 
 func (m *scriptedModel) Next(ctx context.Context, req agent.Request) (agent.Response, error) {
 	m.t.Helper()
+	if m.onNext != nil {
+		m.onNext()
+	}
 	m.requests = append(m.requests, req)
 	deadline, _ := ctx.Deadline()
 	m.deadlines = append(m.deadlines, deadline)

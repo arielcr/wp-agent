@@ -62,11 +62,16 @@ func (a *Auditor) investigate(ctx context.Context, rec *recorder, base baselineR
 	}
 
 	a.log.Debug("investigation", "tools", len(wrapped), "timeout", timeout, "max_iterations", limits.MaxIterations, "max_tokens", limits.MaxTokens)
+	if a.cfg.OnInvestigate != nil {
+		a.cfg.OnInvestigate()
+	}
 	panics := len(rec.panics)
 	out := loop.Run(ctx, systemPrompt, firstMessage(a.cfg.Site, *r, base.checks, a.cfg.Notes))
 
 	sub, _ := submit.result()
-	r.Summary = cmp.Or(sub.Summary, sanitize.Text(strings.TrimSpace(out.Text)))
+	// The model's text stands in for a summary it didn't submit, with the
+	// same limit.
+	r.Summary = cmp.Or(sub.Summary, sanitize.Cut(strings.TrimSpace(sanitize.Text(out.Text)), maxSummaryChars))
 	r.Explanations = append(r.Explanations, sub.Explanations...)
 	r.Observations = append(r.Observations, sub.Observations...)
 	for _, name := range rec.panics[panics:] {

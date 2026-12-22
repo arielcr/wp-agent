@@ -30,9 +30,6 @@ func paint(color bool, st style, s string) string {
 	return "\x1b[" + string(st) + "m" + s + "\x1b[0m"
 }
 
-// oneLine replaces every run of white space with one space.
-func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
-
 // pad returns the spaces that fill s up to n columns, at least two so that
 // neighbors never touch.
 func pad(s string, n int) string {

@@ -128,12 +128,12 @@ func contains(list []any, name string) bool {
 
 func TestAuditModelFlags(t *testing.T) {
 	s := newStubSite(t)
-	api := newFakeClaude(t, toolUse(1, "list_plugins", `{}`))
+	api := newFakeClaude(t, toolUse(1, "list_plugins", `{}`), toolUse(2, "list_themes", `{}`))
 
-	code, stdout, stderr := runCLI(t.Context(), "audit", "--config", s.config, "--model", "claude-opus-5-5", "--max-iterations", "1")
+	code, stdout, stderr := runCLI(t.Context(), "audit", "--config", s.config, "--model", "claude-opus-5-5", "--max-iterations", "2")
 
 	assert.Equal(t, 1, code, stderr)
-	require.Equal(t, 1, api.count())
+	require.Equal(t, 2, api.count())
 	assert.Equal(t, "claude-opus-5-5", api.request(0).Model)
 	assert.Contains(t, stdout, "\n  Incomplete: iteration limit. The findings and the exit code don't depend on it.\n")
 }
@@ -180,6 +180,20 @@ func TestAuditTimeoutLeavesNoTimeForTheModel(t *testing.T) {
 	assert.Contains(t, stdout, "\n  Incomplete: timeout. The findings and the exit code don't depend on it.\n")
 	assert.NotContains(t, stderr, "Investigating")
 	s.requireClosed()
+}
+
+// TestAuditAnnouncesTheInvestigation checks that "Investigating" comes before
+// the first model call, so stderr says what is going on while the model
+// thinks, even when no tool is ever called.
+func TestAuditAnnouncesTheInvestigation(t *testing.T) {
+	s := newStubSite(t)
+	newFakeClaude(t, refusal(1))
+
+	code, stdout, stderr := runCLI(t.Context(), "audit", "--config", s.config)
+
+	assert.Equal(t, 1, code, stderr)
+	assert.Regexp(t, `\nBaseline   8 checks, \d+ findings\nInvestigating\n\n$`, stderr)
+	assert.Contains(t, stdout, "\n  Incomplete: model refused. ")
 }
 
 // TestAuditVerboseMasksModelParameters checks the log of --verbose, where the

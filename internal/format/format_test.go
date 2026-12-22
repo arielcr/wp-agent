@@ -59,3 +59,8 @@ func TestFirstAndLastLine(t *testing.T) {
 		assert.Equal(t, tc.last, LastLine(tc.in), "last of %q", tc.in)
 	}
 }
+
+func TestOneLine(t *testing.T) {
+	assert.Equal(t, "a b c", OneLine("  a\n\tb   c \n"))
+	assert.Equal(t, "", OneLine(" \n "))
+}

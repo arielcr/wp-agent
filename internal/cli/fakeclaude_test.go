@@ -121,3 +121,17 @@ data: {"type":"message_stop"}
 
 `, id, name, partial)
 }
+
+// refusal is the event stream of an answer that the model declined.
+func refusal(id int) string {
+	return fmt.Sprintf(`event: message_start
+data: {"type":"message_start","message":{"id":"msg_%d","type":"message","role":"assistant","model":"claude-sonnet-5-5","content":[],"stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":4000,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":1}}}
+
+event: message_delta
+data: {"type":"message_delta","delta":{"stop_reason":"refusal","stop_sequence":null},"usage":{"output_tokens":1}}
+
+event: message_stop
+data: {"type":"message_stop"}
+
+`, id)
+}

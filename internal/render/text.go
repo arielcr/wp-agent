@@ -128,7 +128,7 @@ var severityStyles = map[domain.Severity]style{
 func (p *printer) finding(f domain.Finding) {
 	label := strings.ToUpper(f.Severity.String())
 	left := p.paint(severityStyles[f.Severity], label) + pad(label, textColumn)
-	title := oneLine(f.Title)
+	title := format.OneLine(f.Title)
 	tag := "[rule: " + f.RuleID + "]"
 	gap := pad(title, tagColumn-textColumn)
 
@@ -147,14 +147,34 @@ func (p *printer) finding(f domain.Finding) {
 
 // explanation writes the model's explanation of the finding above it.
 func (p *printer) explanation(e domain.Explanation) {
-	p.paragraphs(textColumn, "Cause, per the model: "+e.Cause)
+	p.labeled(textColumn, "Cause, per the model: ", e.Cause)
 	if e.Recommendation != "" {
-		p.paragraphs(textColumn, "Advice, per the model: "+e.Recommendation)
+		p.labeled(textColumn, "Advice, per the model: ", e.Recommendation)
 	}
 }
 
+// labeled writes model text after its label at column indent. Every later
+// line, of any paragraph, hangs under the text after the label, so a line
+// break in the model's text can never start a line where the rules' text, a
+// severity or a heading does.
+func (p *printer) labeled(indent int, label, text string) {
+	var paras []string
+	for l := range strings.Lines(text) {
+		if l = strings.TrimSpace(l); l != "" {
+			paras = append(paras, l)
+		}
+	}
+	if len(paras) == 0 {
+		return
+	}
+	hang := indent + utf8.RuneCountInString(label)
+	p.block(strings.Repeat(" ", indent)+label, hang, paras[0])
+	p.paragraphs(hang, strings.Join(paras[1:], "\n"))
+}
+
 // paragraphs writes text at column indent. Its line breaks are kept, and the
-// lines of a "- " list are indented past the bullet.
+// lines of a "- " list are indented past the bullet. Empty lines are left out,
+// so the text can't open a section of its own.
 func (p *printer) paragraphs(indent int, text string) {
 	left := strings.Repeat(" ", indent)
 	for l := range strings.Lines(text) {
@@ -174,6 +194,8 @@ func (p *printer) investigation(r domain.Report) {
 	if inv.Status == "" || inv.Status == "skipped" {
 		return
 	}
+	// The model's text stays indented inside its sections, under headings
+	// that name the model.
 	if r.Summary != "" {
 		p.heading("Model summary (doesn't affect severity or exit code)")
 		p.paragraphs(2, r.Summary)
@@ -183,7 +205,7 @@ func (p *printer) investigation(r domain.Report) {
 		for _, o := range r.Observations {
 			p.block("  • ", 4, o.Title)
 			p.paragraphs(4, o.Detail)
-			p.paragraphs(4, "Evidence: "+o.Evidence)
+			p.labeled(4, "Evidence: ", o.Evidence)
 		}
 	}
 	p.heading("Investigation by the model")
@@ -191,7 +213,7 @@ func (p *printer) investigation(r domain.Report) {
 		p.block("  ", 2, "Complete. "+usage(inv))
 		return
 	}
-	p.block("  ", 2, "Incomplete: "+format.Clause(oneLine(inv.Reason))+". The findings and the exit code don't depend on it.")
+	p.block("  ", 2, "Incomplete: "+format.Clause(format.OneLine(inv.Reason))+". The findings and the exit code don't depend on it.")
 	if inv.Iterations > 0 {
 		p.block("  ", 2, usage(inv))
 	}

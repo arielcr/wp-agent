@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"regexp"
+	"strings"
 
 	"github.com/arielcr/wp-agent/internal/agent"
 	"github.com/arielcr/wp-agent/internal/domain"
@@ -75,7 +77,7 @@ func (t *recordedTool) Execute(ctx context.Context, params json.RawMessage) (age
 		facts.Missing[i] = m
 	}
 	t.rec.facts.Merge(facts)
-	res.Content = sanitize.Text(res.Content)
+	res.Content = removeNotice(sanitize.Text(res.Content))
 	res.Summary = sanitize.Text(res.Summary)
 	return res, nil
 }
@@ -118,7 +120,7 @@ func readsFacts(err error) bool {
 // address: the runners write that host from the configuration, and the user has
 // to check it.
 func cleanError(ctx context.Context, err error) error {
-	kind, msg := domain.KindOf(err), err.Error()
+	kind, msg := domain.KindOf(err), removeNotice(err.Error())
 	if end := ending(ctx); end != "" && stoppedByEnd(err) {
 		msg = "stopped: " + end
 	}
@@ -145,4 +147,20 @@ func ending(ctx context.Context) string {
 	default:
 		return "the audit was interrupted"
 	}
+}
+
+// lastStepNotice matches the loop's last-step notice, whatever the spacing or
+// case. Removing it from site text, such as a log line that quotes it, keeps
+// the loop's own notice the only one the model ever reads.
+var lastStepNotice = regexp.MustCompile(`(?i)` + strings.Join(func() []string {
+	words := strings.Fields(agent.LastStepNotice)
+	for i, w := range words {
+		words[i] = regexp.QuoteMeta(w)
+	}
+	return words
+}(), `\s+`))
+
+// removeNotice replaces every copy of the loop's last-step notice in text.
+func removeNotice(text string) string {
+	return lastStepNotice.ReplaceAllString(text, "[notice text removed]")
 }

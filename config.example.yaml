@@ -12,7 +12,7 @@ model:
 
 # Bounds for one run. Every value must be greater than 0.
 limits:
-  max_iterations: 20        # tool-use turns
+  max_iterations: 20        # model turns, at least 2
   max_tokens: 200000        # tokens the model may use
   timeout: 10m              # total time, such as 90s or 10m
 

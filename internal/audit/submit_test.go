@@ -40,6 +40,20 @@ func TestSubmitReport(t *testing.T) {
 			explanation("leftover-options/acme-cache") + `],"observations":[` + observation("Slow cron", "list_cron_events") + `]}`},
 		{name: "limits are in characters", params: fmt.Sprintf(`{"summary":%q}`, long(2000))},
 		{name: "no summary", params: `{"explanations":[]}`, wantErr: "summary must not be empty"},
+		// Sanitizing removes invisible characters, so they don't count as text.
+		{name: "invisible summary", params: `{"summary":"\u200b"}`, wantErr: "summary must not be empty"},
+		{
+			name: "invisible cause", params: `{"summary":"s","explanations":[{"finding_id":"autoload-size","cause":"\u200b\u200d ","recommendation":""}]}`,
+			wantErr: "explanations[0]: cause must not be empty", kept: submission{Summary: "s"},
+		},
+		{
+			name: "invisible title", params: `{"summary":"s","observations":[` + observation("\u2060", "list_plugins") + `]}`,
+			wantErr: "observations[0]: title must not be empty", kept: submission{Summary: "s"},
+		},
+		{
+			name: "invisible evidence", params: `{"summary":"s","observations":[` + observation("Slow cron", "\ufeff") + `]}`,
+			wantErr: "observations[0]: evidence must not be empty", kept: submission{Summary: "s"},
+		},
 		{name: "blank summary", params: `{"summary":"  \n "}`, wantErr: "summary must not be empty"},
 		{
 			name: "summary too long", params: fmt.Sprintf(`{"summary":%q,"explanations":[%s]}`, long(2001), explanation("autoload-size")),
@@ -137,19 +151,32 @@ func TestSubmitWithoutFindings(t *testing.T) {
 	require.NoError(t, err)
 }
 
-func TestSubmitKeepsTheLastAcceptedReport(t *testing.T) {
+func TestSubmitKeepsTheFirstAcceptedReport(t *testing.T) {
 	tool := newSubmitTool(twoFindings)
 
 	_, err := tool.Execute(t.Context(), json.RawMessage(`{"summary":"First."}`))
 	require.NoError(t, err)
-	_, err = tool.Execute(t.Context(), json.RawMessage(`{"summary":"Second."}`))
-	require.NoError(t, err)
-	_, err = tool.Execute(t.Context(), json.RawMessage(`{"summary":""}`))
-	require.Error(t, err)
+	for _, later := range []string{`{"summary":"Second."}`, `{"summary":""}`} {
+		res, err := tool.Execute(t.Context(), json.RawMessage(later))
+		require.EqualError(t, err, "A report was already submitted in this run, so this one was not used.", later)
+		assert.Equal(t, domain.KindFailed, domain.KindOf(err))
+		assert.False(t, res.Done)
+	}
 
 	sub, accepted := tool.result()
-	assert.True(t, accepted, "a rejected report doesn't undo an accepted one")
-	assert.Equal(t, "Second.", sub.Summary)
+	assert.True(t, accepted)
+	assert.Equal(t, "First.", sub.Summary, "a later report doesn't replace the accepted one")
+}
+
+func TestSubmitCapsTheIDItEchoes(t *testing.T) {
+	id := strings.Repeat("x", 5000)
+
+	_, err := newSubmitTool(twoFindings).Execute(t.Context(), json.RawMessage(
+		`{"summary":"s","explanations":[{"finding_id":"`+id+`","cause":"c","recommendation":""}]}`))
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), `unknown finding_id "`+strings.Repeat("x", maxFindingIDChars-1)+`…"`)
+	assert.Less(t, len(err.Error()), 500)
 }
 
 func TestSubmitSanitizesTheReport(t *testing.T) {

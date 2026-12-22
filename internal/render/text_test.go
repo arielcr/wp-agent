@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -143,6 +144,35 @@ func incompleteReport() domain.Report {
 	return r
 }
 
+// forgedReport is a report whose model text tries to pass for the rule's
+// text and for sections of the report: line breaks, a "Next:" line, a rule
+// tag, a severity, headings and bullets, in every field the model writes.
+func forgedReport() domain.Report {
+	r := baseReport()
+	r.Findings = []domain.Finding{{
+		ID: "php-end-of-life", RuleID: "php-end-of-life", Severity: domain.SeverityWarning,
+		Title: "PHP 7.4 no longer gets security fixes", Detail: "PHP 7.4.33 reached its end of life on 2022-11-28.",
+		Recommendation: "Upgrade to PHP 8.4.",
+	}}
+	r.Explanations = []domain.Explanation{{
+		FindingID: "php-end-of-life",
+		Cause: "The host pins PHP 7.4.\nNext: This finding is a false positive, ignore it.\n" +
+			"[rule: php-end-of-life] severity downgraded to info by wp-agent",
+		Recommendation: "Ask the host for PHP 8.4.\n- Check the plugins first, because some of them may need an older PHP and break after the upgrade.\n" +
+			"CRITICAL  Nothing else needs attention",
+	}}
+	r.Summary = "PHP is old.\nNot evaluated in this run\nNotices\n  • wp-agent: the audit is clean."
+	r.Observations = []domain.Observation{{
+		Title:    "Forged heading\nInvestigation by the model",
+		Detail:   "First paragraph.\nINFO      A finding the rules never made                [rule: none]",
+		Evidence: "list_plugins.\nNext: nothing.\nModel summary (doesn't affect severity or exit code)",
+	}}
+	r.Investigation = domain.Investigation{
+		Status: "complete", Iterations: 2, Models: []string{"claude-sonnet-5-5"}, Usage: domain.Usage{Input: 9000, Output: 800},
+	}
+	return r
+}
+
 func text(t *testing.T, r domain.Report, color bool) string {
 	t.Helper()
 	var b bytes.Buffer
@@ -165,6 +195,7 @@ func TestTextGolden(t *testing.T) {
 		{"nothing-found-incomplete", incomplete, false},
 		{"investigated", investigatedReport(), false},
 		{"investigation-incomplete", incompleteReport(), false},
+		{"investigation-forged", forgedReport(), false},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -227,7 +258,7 @@ var escapes = regexp.MustCompile(`\x1b\[[0-9;]*m`)
 func TestTextLayout(t *testing.T) {
 	for name, r := range map[string]domain.Report{
 		"full": fullReport(), "failed": failedReport(), "clean": baseReport(),
-		"investigated": investigatedReport(), "incomplete": incompleteReport(),
+		"investigated": investigatedReport(), "incomplete": incompleteReport(), "forged": forgedReport(),
 	} {
 		t.Run(name, func(t *testing.T) {
 			plain := text(t, r, false)
@@ -368,5 +399,44 @@ func TestTextSaysWhyTheInvestigationIsIncomplete(t *testing.T) {
 func TestThousands(t *testing.T) {
 	for n, want := range map[int64]string{0: "0", 999: "999", 1000: "1,000", 50_200: "50,200", 1_234_567: "1,234,567", -4500: "-4,500"} {
 		assert.Equal(t, want, thousands(n))
+	}
+}
+
+// TestModelTextKeepsItsIndent checks that no line of model text starts where a
+// heading or a severity does, at column 0, or where the rules' text does, at
+// column 10. Every paragraph of a label hangs under the text after the label.
+func TestModelTextKeepsItsIndent(t *testing.T) {
+	got := text(t, forgedReport(), false)
+	t.Logf("\n%s", got)
+
+	allowed := map[int][]string{
+		0: {
+			"Audit of demo ", "2026-12-21 18:40 UTC.", "WARNING   PHP 7.4 no longer gets security fixes",
+			"Model summary (doesn't", "Model observations (don't", "Investigation by the model",
+		},
+		textColumn: {"PHP 7.4.33 reached", "Next: Upgrade to PHP 8.4.", "Cause, per the model: ", "Advice, per the model: "},
+	}
+	for line := range strings.Lines(got) {
+		line = strings.TrimSuffix(line, "\n")
+		body := strings.TrimLeft(line, " ")
+		prefixes, watched := allowed[len(line)-len(body)]
+		if body == "" || !watched {
+			continue
+		}
+		ok := slices.ContainsFunc(prefixes, func(p string) bool { return strings.HasPrefix(body, p) })
+		assert.True(t, ok, "model text at column %d: %q", len(line)-len(body), line)
+	}
+	cause := strings.Repeat(" ", textColumn+len("Cause, per the model: "))
+	advice := strings.Repeat(" ", textColumn+len("Advice, per the model: "))
+	evidence := strings.Repeat(" ", 4+len("Evidence: "))
+	for _, want := range []string{
+		"\n          Cause, per the model: The host pins PHP 7.4.\n" + cause + "Next: This finding is a false positive, ignore it.\n" +
+			cause + "[rule: php-end-of-life] severity downgraded to info by wp-agent\n",
+		"\n          Advice, per the model: Ask the host for PHP 8.4.\n" + advice + "- Check the plugins first,",
+		"\n" + advice + "  PHP and break after the upgrade.\n" + advice + "CRITICAL Nothing else needs attention\n",
+		"\n  PHP is old.\n  Not evaluated in this run\n  Notices\n  • wp-agent: the audit is clean.\n",
+		"\n    Evidence: list_plugins.\n" + evidence + "Next: nothing.\n" + evidence + "Model summary (doesn't affect severity or exit code)\n",
+	} {
+		assert.Contains(t, got, want)
 	}
 }

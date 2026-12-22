@@ -42,7 +42,7 @@ func Check(e agent.ToolEvent, color bool) string {
 	}
 	left := e.Name + pad(e.Name, toolWidth)
 	room := maxWidth - len("  x ") - utf8.RuneCountInString(left)
-	text = oneLine(text)
+	text = format.OneLine(text)
 	// The host of a lost connection comes from the configuration, and the user
 	// has to see it, although user@host looks like an email address.
 	if domain.KindOf(e.Err) == domain.KindConnectionLost {
@@ -81,10 +81,10 @@ func Call(e agent.ToolEvent, color bool) string {
 	case e.Warn:
 		mark = paint(color, yellow, "!")
 	}
-	name := oneLine(e.Name)
+	name := format.OneLine(e.Name)
 	params := arguments(e.Params, maxCallRunes-utf8.RuneCountInString(name)-len("()"))
-	call := sanitize.Cut(oneLine(name+"("+params+")"), maxCallRunes)
-	text = oneLine(text)
+	call := sanitize.Cut(format.OneLine(name+"("+params+")"), maxCallRunes)
+	text = format.OneLine(text)
 	if text == "" {
 		return "  " + mark + " " + call
 	}

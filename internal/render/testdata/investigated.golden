@@ -16,7 +16,7 @@ WARNING   Autoloaded options are 2.5 MB                        [rule: autoload-s
           kB that Site Health warns about.
           Next: Find which plugin owns the largest options.
           Cause, per the model: 1.9 MB of it is acme_cache_* options, and no installed code uses
-          that prefix. A removed cache plugin likely left them behind.
+                                that prefix. A removed cache plugin likely left them behind.
           Advice, per the model: Back up the database, then delete the acme_cache_ options.
 
 WARNING   The error log can be read over HTTP                  [rule: public-error-log]

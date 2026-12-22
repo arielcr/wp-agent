@@ -44,6 +44,10 @@ type Config struct {
 	// OnBaseline is called once, when the baseline is done and its findings
 	// are final, before the investigation starts. It may be nil.
 	OnBaseline func(domain.Report)
+	// OnInvestigate is called once when the investigation starts, before the
+	// first model call. It isn't called when the investigation doesn't start.
+	// It may be nil.
+	OnInvestigate func()
 	// Now is the clock of the report. Nil means time.Now.
 	Now func() time.Time
 }
