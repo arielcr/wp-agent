@@ -121,14 +121,18 @@ func modelErrorReason(ctx context.Context, err error) string {
 }
 
 // endingStop returns the reason a model stop ends the run, or an empty string
-// when the stop is an ordinary one.
-func endingStop(s StopReason) string {
-	switch s {
+// when the stop is an ordinary one. An unusable answer names the provider's
+// own stop reason, when there is one.
+func endingStop(resp Response) string {
+	switch resp.Stop {
 	case StopRefusal:
 		return reasonRefused
 	case StopMaxTokens:
 		return reasonOutputLimit
 	case StopInvalid:
+		if resp.StopDetail != "" {
+			return reasonInvalid + " (stop reason " + resp.StopDetail + ")"
+		}
 		return reasonInvalid
 	default:
 		return ""

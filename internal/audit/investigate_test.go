@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 	"unicode/utf8"
 
@@ -298,6 +299,14 @@ func TestInvestigationIncomplete(t *testing.T) {
 			// It was asked once to submit and answered with nothing.
 			reason: "no report submitted", summary: "PHP is old.",
 		},
+		{
+			name: "no report, and text again",
+			model: func(t *testing.T) *scriptedModel {
+				return script(t, says("PHP 7.4 is past its end of life, and the host pins it."), says("I can't call the tool."))
+			},
+			// The answer, not the reply to the finish prompt.
+			reason: "no report submitted", summary: "PHP 7.4 is past its end of life, and the host pins it.",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -328,7 +337,7 @@ func TestInvestigationIsSkipped(t *testing.T) {
 		cancel   bool
 		reason   string
 	}{
-		{"less than a minute left", oldPHPBaseline, agent.Limits{Timeout: 50 * time.Second}, false, "timeout"},
+		{"less than a minute left", oldPHPBaseline, agent.Limits{Timeout: 50 * time.Second}, false, "less than 1 minute was left after the checks (timeout)"},
 		{"the connection was lost", lost, agent.Limits{}, false, "connection lost"},
 		{"interrupted", oldPHPBaseline, agent.Limits{}, true, "interrupted"},
 	}
@@ -369,7 +378,12 @@ func TestInvestigationTime(t *testing.T) {
 	assert.InDelta(t, 9*time.Minute, left, float64(time.Second), "what is left of the one deadline")
 
 	_, reason = investigationTime(soon)
-	assert.Equal(t, "timeout", reason)
+	assert.Equal(t, "less than 1 minute was left after the checks (timeout)", reason)
+
+	ended, cancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
+	defer cancel()
+	_, reason = investigationTime(ended)
+	assert.Equal(t, "timeout", reason, "the checks themselves ran out of time")
 
 	left, reason = investigationTime(t.Context())
 	assert.Empty(t, reason)
@@ -525,4 +539,35 @@ func TestModelNamesAreSanitized(t *testing.T) {
 	assert.Equal(t, []string{"claude-test [email]", "claude-test"}, got.Investigation.Models[:2])
 	assert.Equal(t, maxModelChars, utf8.RuneCountInString(got.Investigation.Models[2]))
 	assert.True(t, strings.HasSuffix(got.Investigation.Models[2], "…"))
+}
+
+// TestReportSurvivesTheDeadlineInItsTurn runs a turn whose first call is slow
+// enough to use up the audit's time: the site tool after it is stopped at once,
+// and the report after that still reaches the report.
+func TestReportSurvivesTheDeadlineInItsTurn(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+		defer cancel()
+		slow := &fakeTool{name: "list_autoloaded_options", result: agent.Result{Content: "acme_cache_01"}, hook: func(context.Context) { time.Sleep(6 * time.Minute) }}
+		// A site tool fails as a runner does once its context has ended.
+		site := &fakeTool{name: "find_in_code"}
+		site.hook = func(ctx context.Context) { site.err = fmt.Errorf("running ssh: %w", ctx.Err()) }
+		model := script(t, calls("list_autoloaded_options", `{}`, "find_in_code", `{"text":"acme_cache_"}`, "submit_report", validReport))
+		var errs []string
+		cfg := Config{
+			Baseline: asTools(oldPHPBaseline()), Investigation: []agent.Tool{slow, site}, Rules: rules.All(clock), Model: model, Now: clock,
+			OnTool: func(e agent.ToolEvent) {
+				if e.Err != nil {
+					errs = append(errs, e.Name+": "+e.Err.Error())
+				}
+			},
+		}
+
+		got := New(cfg).Audit(ctx)
+
+		assert.Equal(t, "complete", got.Investigation.Status, got.Investigation.Reason)
+		assert.Equal(t, "PHP is old.", got.Summary)
+		require.Len(t, got.Explanations, 1)
+		assert.Equal(t, []string{"find_in_code: stopped: the audit ran out of time"}, errs)
+	})
 }

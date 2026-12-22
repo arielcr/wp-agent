@@ -1,10 +1,12 @@
 package agent
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -252,4 +254,19 @@ func TestRunGivesTheModelACopyOfItsRequest(t *testing.T) {
 	assert.Equal(t, []string{"audit", "audit", "audit"}, firstTexts, "the loop's history is not edited")
 	assert.Equal(t, []string{"a", "a", "a"}, firstTools, "the loop's tool specs are not edited")
 	assert.Equal(t, 3, out.Iterations)
+}
+
+// TestModelTurnLog checks what --verbose shows of each model turn: every kind
+// of token, so the log explains the cost.
+func TestModelTurnLog(t *testing.T) {
+	var buf bytes.Buffer
+	log := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	model := &scriptedModel{t: t, responses: []Response{
+		withUsage(textResponse("end"), domain.Usage{Input: 11, Output: 22, CacheRead: 33, CacheWrite: 44}),
+	}}
+	model.responses[0].Model = "claude-test"
+
+	newLoopWith(t, Config{Model: model, Logger: log}).Run(context.Background(), "sys", "audit")
+
+	assert.Contains(t, buf.String(), `msg="model turn" iteration=1 model=claude-test input_tokens=11 output_tokens=22 cache_read=33 cache_write=44`)
 }

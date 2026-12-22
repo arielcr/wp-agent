@@ -251,7 +251,8 @@ func TestAuditTimeoutLeavesNoTimeForTheModel(t *testing.T) {
 
 	assert.Equal(t, 1, code, stderr)
 	assert.Zero(t, api.count(), "the model was never called")
-	assert.Contains(t, stdout, "\n  Incomplete: timeout. The findings and the exit code don't depend on it.\n")
+	assert.Contains(t, stdout, "\n  Incomplete: less than 1 minute was left after the checks (timeout). "+
+		"The findings and the exit code\n  don't depend on it.\n")
 	assert.NotContains(t, stderr, "Investigating")
 	s.requireClosed()
 }

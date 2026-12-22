@@ -298,8 +298,34 @@ func TestRunAsksOnceToFinish(t *testing.T) {
 	last := msgs[len(msgs)-1]
 	assert.Equal(t, Message{Role: RoleUser, Text: "Please submit."}, last)
 	assert.False(t, out.Done)
-	assert.Equal(t, "second", out.Text)
+	assert.Equal(t, "first", out.Text, "the answer, not the reply to the prompt")
 	assert.Empty(t, out.Reason)
+}
+
+// TestRunKeepsTheAnswerFromBeforeTheFinishPrompt checks which text becomes the
+// run's: the model's answer, written before it was asked to submit, and its
+// reply to the prompt only when there was no answer.
+func TestRunKeepsTheAnswerFromBeforeTheFinishPrompt(t *testing.T) {
+	tests := []struct {
+		name          string
+		answer, reply string
+		want          string
+	}{
+		{"answer and reply", "PHP 7.4 is past its end of life, and the host pins it.", "PHP is old.", "PHP 7.4 is past its end of life, and the host pins it."},
+		{"no answer", "", "PHP is old.", "PHP is old."},
+		{"no reply", "PHP is old.", "", "PHP is old."},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			model := &scriptedModel{t: t, responses: []Response{textResponse(tt.answer), textResponse(tt.reply)}}
+			l := newLoopWith(t, Config{Model: model, FinishPrompt: "Please submit."})
+
+			out := l.Run(context.Background(), "sys", "audit")
+
+			require.Len(t, model.requests, 2)
+			assert.Equal(t, tt.want, out.Text)
+		})
+	}
 }
 
 func TestRunWithoutFinishPromptEndsOnText(t *testing.T) {
@@ -339,7 +365,7 @@ func TestRunFinishPromptRespectsLimits(t *testing.T) {
 		out := l.Run(context.Background(), "sys", "audit")
 
 		assert.Len(t, model.requests, 2)
-		assert.Equal(t, "second", out.Text)
+		assert.Equal(t, "first", out.Text)
 		assert.Equal(t, "iteration limit", out.Reason)
 	})
 	t.Run("the finish prompt is the last call by token budget", func(t *testing.T) {
@@ -540,13 +566,18 @@ func TestToolTimeoutDoesNotEndRun(t *testing.T) {
 
 func TestEndingStopsEndRun(t *testing.T) {
 	tests := []struct {
-		name string
-		stop StopReason
-		want string
+		name   string
+		stop   StopReason
+		detail string
+		want   string
 	}{
 		{name: "refusal", stop: StopRefusal, want: "model refused"},
 		{name: "max tokens", stop: StopMaxTokens, want: "output limit"},
 		{name: "unusable answer", stop: StopInvalid, want: "unusable model answer"},
+		{
+			name: "unusable answer with the provider's stop reason", stop: StopInvalid, detail: "schema_enforcement_failed",
+			want: "unusable model answer (stop reason schema_enforcement_failed)",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -554,6 +585,7 @@ func TestEndingStopsEndRun(t *testing.T) {
 			resp := callResponse(call("1", "t"))
 			resp.Message.Text = "partial"
 			resp.Stop = tt.stop
+			resp.StopDetail = tt.detail
 			resp.Usage = domain.Usage{Input: 3, Output: 4}
 			model := &scriptedModel{t: t, responses: []Response{resp}}
 
@@ -604,13 +636,15 @@ func TestCancelEndsRun(t *testing.T) {
 	t.Run("cancelled between calls of a turn", func(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		first := &fakeTool{name: "first", hook: func(context.Context) { cancel() }}
-		second := &fakeTool{name: "second"}
+		var secondCtxErr error
+		second := &fakeTool{name: "second", hook: func(ctx context.Context) { secondCtxErr = ctx.Err() }}
 		model := &scriptedModel{t: t, responses: []Response{callResponse(call("1", "first"), call("2", "second"))}}
 
 		out := newLoop(t, model, first, second).Run(ctx, "sys", "audit")
 
 		assert.Equal(t, "interrupted", out.Reason)
-		assert.Empty(t, second.params)
+		assert.Len(t, second.params, 1, "the rest of the turn still runs")
+		assert.ErrorIs(t, secondCtxErr, context.Canceled, "with the ended context, so a site tool fails fast")
 	})
 	t.Run("cancelled before starting", func(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
@@ -733,6 +767,34 @@ func TestToolsLeaveRoomForTheLastTurn(t *testing.T) {
 			assert.Equal(t, []time.Duration{90 * time.Second, 100 * time.Second}, deadlines)
 			assert.Equal(t, "timeout", out.Reason)
 		})
+	})
+}
+
+// TestReportInTheTurnThatRanOutOfTime checks that a deadline that passes during
+// a slow call doesn't lose the report later in the same turn. The rest of the
+// turn runs with the ended context: a tool that honors it fails at once, and
+// submit_report, which ignores it, still ends the run.
+func TestReportInTheTurnThatRanOutOfTime(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		slow := &fakeTool{name: "slow", result: Result{Content: "done late"}, hook: func(context.Context) { time.Sleep(2 * time.Minute) }}
+		site := &fakeTool{name: "site", err: &domain.ToolError{Kind: domain.KindTimeout, Message: "stopped: the audit ran out of time"}}
+		var siteCtxErr error
+		site.hook = func(ctx context.Context) { siteCtxErr = ctx.Err() }
+		submit := &fakeTool{name: "submit_report", result: Result{Done: true}}
+		model := &scriptedModel{t: t, responses: []Response{callResponse(call("1", "slow"), call("2", "site"), call("3", "submit_report"))}}
+		var events []ToolEvent
+		l := newLoopWith(t, Config{Model: model, Tools: []Tool{slow, site, submit}, OnTool: func(e ToolEvent) { events = append(events, e) }})
+
+		out := l.Run(ctx, "sys", "audit")
+
+		assert.True(t, out.Done, "the report counts")
+		assert.Empty(t, out.Reason)
+		assert.Len(t, submit.params, 1)
+		assert.Len(t, site.params, 1)
+		assert.ErrorIs(t, siteCtxErr, context.DeadlineExceeded)
+		assert.Len(t, events, 3, "every call of the turn got a result")
 	})
 }
 

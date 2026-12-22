@@ -12,6 +12,8 @@ import (
 
 	"github.com/arielcr/wp-agent/internal/agent"
 	"github.com/arielcr/wp-agent/internal/domain"
+	"github.com/arielcr/wp-agent/internal/format"
+	"github.com/arielcr/wp-agent/internal/sanitize"
 )
 
 // turn is an assistant turn as it goes back to the API, kept in
@@ -212,10 +214,19 @@ func response(msg sdk.BetaMessage) agent.Response {
 	}
 	out.Text = text.String()
 	out.Provider = turn{content: content}
+	resp := agent.Response{Message: out, Stop: stop, Usage: usage(msg.Usage), Model: msg.Model}
+	if stop == agent.StopInvalid {
+		// It comes from the API, or from a proxy in front of it.
+		resp.StopDetail = sanitize.Cut(format.OneLine(sanitize.Text(string(msg.StopReason))), maxStopDetailChars)
+	}
 	// Accumulate names the model of the last fallback block, the one that
 	// answered.
-	return agent.Response{Message: out, Stop: stop, Usage: usage(msg.Usage), Model: msg.Model}
+	return resp
 }
+
+// maxStopDetailChars caps the stop reason that the reason of an unusable answer
+// quotes. The API's own are a few words long.
+const maxStopDetailChars = 64
 
 // stopReason maps the API's stop reason.
 func stopReason(r sdk.BetaStopReason) agent.StopReason {

@@ -131,7 +131,10 @@ const (
 type Response struct {
 	Message Message
 	Stop    StopReason
-	Usage   domain.Usage
+	// StopDetail is the provider's own stop reason when Stop is StopInvalid,
+	// sanitized and short, for the reason the run gives.
+	StopDetail string
+	Usage      domain.Usage
 	// Model is the name of the model that answered.
 	Model string
 }
@@ -183,10 +186,11 @@ type Config struct {
 type Outcome struct {
 	// Done is true when a tool ended the run.
 	Done bool
-	// Text is the latest non-empty text the model gave when it ended its turn
-	// without a tool call. It is kept even when the follow-up call fails or
-	// comes back empty. When Done is true, the tool's submission wins and Text
-	// is only a fallback.
+	// Text is the text the model gave when it ended its turn without a tool
+	// call: its answer from before the finish prompt, or its reply to the
+	// prompt when that answer was empty. It is kept even when the follow-up
+	// call fails. When Done is true, the tool's submission wins and Text is
+	// only a fallback.
 	Text string
 	// Reason explains why the run did not finish normally.
 	Reason     string

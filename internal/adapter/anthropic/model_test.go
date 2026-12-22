@@ -764,11 +764,31 @@ data: {"type":"message_stop"}
 			got, err := api.model(Config{}).Next(context.Background(), agent.Request{Messages: []agent.Message{userText("Hi")}})
 			require.NoError(t, err)
 			assert.Equal(t, agent.StopInvalid, got.Stop)
+			assert.Equal(t, reason, got.StopDetail, "the run's reason names it")
 			assert.Empty(t, got.Message.Calls, "its calls must not run")
 			assert.Equal(t, domain.Usage{Input: 90, Output: 9}, got.Usage)
 			assert.Equal(t, "claude-sonnet-5-5", got.Model)
 		})
 	}
+}
+
+// TestUnhandledStopReasonIsSanitized checks the stop reason that the run's
+// reason quotes: it comes from the API, or from a proxy in front of it.
+func TestUnhandledStopReasonIsSanitized(t *testing.T) {
+	raw := `odd\u001b[31m\njane@example.com ` + strings.Repeat("x", 200)
+	api := newFakeAPI(t, events(cutToolTurn+`event: message_delta
+data: {"type":"message_delta","delta":{"stop_reason":"`+raw+`","stop_sequence":null},"usage":{"output_tokens":9}}
+
+event: message_stop
+data: {"type":"message_stop"}
+
+`))
+	got, err := api.model(Config{}).Next(context.Background(), agent.Request{Messages: []agent.Message{userText("Hi")}})
+	require.NoError(t, err)
+
+	assert.Equal(t, agent.StopInvalid, got.Stop)
+	assert.True(t, strings.HasPrefix(got.StopDetail, "odd [email] xxx"), got.StopDetail)
+	assert.LessOrEqual(t, len([]rune(got.StopDetail)), 64)
 }
 
 func TestAPIErrors(t *testing.T) {

@@ -140,11 +140,12 @@ func (l *Loop) Run(ctx context.Context, system, first string) Outcome {
 		}
 		r.record(resp)
 		l.log.Debug("model turn", "iteration", r.out.Iterations, "model", resp.Model,
-			"input_tokens", resp.Usage.Input, "output_tokens", resp.Usage.Output)
+			"input_tokens", resp.Usage.Input, "output_tokens", resp.Usage.Output,
+			"cache_read", resp.Usage.CacheRead, "cache_write", resp.Usage.CacheWrite)
 		r.history = append(r.history, resp.Message)
 
 		// A refused or truncated turn may hold partial calls: never run them.
-		if reason := endingStop(resp.Stop); reason != "" {
+		if reason := endingStop(resp); reason != "" {
 			r.out.Reason = reason
 			return r.out
 		}
@@ -163,8 +164,10 @@ func (l *Loop) Run(ctx context.Context, system, first string) Outcome {
 // endTurn handles a model turn without tool calls. It reports whether the run
 // ended. When it did not, the model has been asked once to finish.
 func (l *Loop) endTurn(r *run, text string) bool {
-	// Keep the answer in case the follow-up fails or comes back empty.
-	if text != "" {
+	// Keep the answer in case the follow-up fails or comes back empty. A reply
+	// to the finish prompt is usually a weaker copy of it, so it counts only
+	// when there was no answer.
+	if text != "" && (!r.finishSent || r.out.Text == "") {
 		r.out.Text = text
 	}
 	if r.final {
@@ -200,7 +203,7 @@ func (l *Loop) toolTurn(ctx context.Context, r *run, calls []ToolCall) bool {
 		toolCtx, cancel = context.WithDeadline(ctx, r.toolDeadline)
 		defer cancel()
 	}
-	turn := l.runCalls(ctx, toolCtx, r.out.Iterations, calls)
+	turn := l.runCalls(toolCtx, r.out.Iterations, calls)
 	switch {
 	case turn.done:
 		r.out.Done = true
@@ -241,14 +244,13 @@ type turnResult struct {
 	connLost bool
 }
 
-// runCalls executes calls one at a time, in order, with toolCtx. It stops early
-// only when the run's own ctx is done.
-func (l *Loop) runCalls(ctx, toolCtx context.Context, iteration int, calls []ToolCall) turnResult {
+// runCalls executes every call, one at a time, in order, with toolCtx, so each
+// gets a result. When the run's time is up or it is interrupted partway, the
+// rest still run with the ended context: a tool that honors it fails at once,
+// and submit_report, which ignores it, can still end the run with its report.
+func (l *Loop) runCalls(toolCtx context.Context, iteration int, calls []ToolCall) turnResult {
 	turn := turnResult{results: make([]ToolResult, 0, len(calls))}
 	for _, call := range calls {
-		if ctx.Err() != nil {
-			break
-		}
 		c := l.runCall(toolCtx, iteration, call)
 		turn.results = append(turn.results, c.result)
 		turn.done = turn.done || c.done

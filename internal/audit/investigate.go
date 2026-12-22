@@ -24,9 +24,11 @@ const minInvestigation = time.Minute
 const maxModelChars = 100
 
 // Reasons an investigation doesn't start, in the loop's words for the same
-// ends, and the reason of one that ends without a report.
+// ends, and the reason of one that ends without a report. reasonNoTime goes
+// with minInvestigation.
 const (
 	reasonTimeout     = "timeout"
+	reasonNoTime      = "less than 1 minute was left after the checks (timeout)"
 	reasonInterrupted = "interrupted"
 	reasonConnLost    = "connection lost"
 	reasonNoReport    = "no report submitted"
@@ -136,7 +138,7 @@ func investigationTime(ctx context.Context) (time.Duration, string) {
 	}
 	left := time.Until(deadline)
 	if left < minInvestigation {
-		return 0, reasonTimeout
+		return 0, reasonNoTime
 	}
 	return left, ""
 }
