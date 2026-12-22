@@ -54,7 +54,7 @@ internal/adapter/httpprobe/prober.go
 internal/adapter/terminal/confirmer.go
 internal/config/                     config.go load.go validate.go
 internal/render/                     text.go progress.go style.go json.go
-internal/cli/                        root.go audit.go ask.go init.go wire.go exit.go logger.go
+internal/cli/                        root.go session.go audit.go ask.go init.go wire.go exit.go logger.go
 internal/testenv/                    shared by tests: the demo, and no Claude credentials
 demo/                                docker-compose.yml seed.sh sshd/
 ```
@@ -630,7 +630,7 @@ func exitCode(r domain.Report, failOn domain.Severity) int // failOn 0 means non
 
 ### Task 22: Configuration precedence and project files
 
-**Files:** Modify `internal/config/{load,validate}.go`, `internal/cli/root.go`. Create `internal/config/precedence_test.go`.
+**Files:** Modify `internal/config/{load,validate}.go`, `internal/cli/{root,session}.go`. Create `internal/config/precedence_test.go`.
 
 **Interfaces:** Changes `Load` to `Load(opts Options) (Config, error)`, with `Options{Explicit, WorkDir string; Env func(string) string}`.
 
@@ -639,7 +639,7 @@ func exitCode(r domain.Report, failOn domain.Severity) int // failOn 0 means non
 
 ### Task 23: JSON output and non-interactive mode
 
-**Files:** Create `internal/render/json.go`, `docs/json-output.md`. Modify `internal/cli/{audit,ask,root}.go`. Tests with golden files.
+**Files:** Create `internal/render/json.go`, `docs/json-output.md`. Modify `internal/cli/{session,audit,ask,root}.go`. Tests with golden files.
 
 - [ ] **Step 1: Failing tests.** The golden JSON has `schema_version: 1`, every report field and severities as text. Empty lists are `[]`, never `null`. With `--output json`, stdout holds only JSON, even on failure (then an `error` object). `--non-interactive`, or stdin that isn't a terminal, never prompts.
 - [ ] **Step 2:** Run, fails. **Step 3:** Implement. **Step 4:** Passes. Commit `feat(cli): add JSON output and non-interactive mode`.

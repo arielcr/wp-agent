@@ -3,7 +3,6 @@ package cli
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"log/slog"
 	"os"
@@ -95,82 +94,41 @@ type wireFunc func(site config.Site, strictReadOnly bool) (connection, *tools.Se
 
 // runAudit audits one site. Every error it returns is an *exitError.
 func runAudit(ctx context.Context, opts auditOptions, wire wireFunc, stdout, stderr io.Writer) error {
-	cfg, err := config.Load(opts.config)
+	s, err := newSession(ctx, opts.sessionOptions(), wire, stderr)
 	if err != nil {
-		return usageError(err)
+		return err
 	}
-	site, err := cfg.Site(opts.site)
-	if err != nil {
-		return usageError(err)
-	}
-	// The model and its notes are checked before anything connects.
-	var model agent.Model
-	var notes string
-	if !opts.noLLM {
-		if notes, err = site.ReadNotes(); err != nil {
-			return usageError(err)
-		}
-		if opts.model != "" {
-			cfg.Model.Name = opts.model
-		}
-		if model, err = newModel(cfg.Model, "To audit without a model, add --no-llm"); err != nil {
-			return usageError(err)
-		}
-	}
-	conn, set, err := wire(site, opts.strictReadOnly)
-	if err != nil {
-		return usageError(err)
-	}
-	limits := agent.Limits(cfg.Limits)
-	if opts.timeout > 0 {
-		limits.Timeout = opts.timeout
-	}
-	if opts.maxIterations > 0 {
-		limits.MaxIterations = opts.maxIterations
-	}
-	log := newLogger(stderr, opts.verbose)
+	defer s.close()
 
-	// Close works on a connection that never opened, and doesn't need ctx.
-	defer func() {
-		if err := conn.Close(); err != nil {
-			printError(stderr, err)
+	cfg := s.auditConfig()
+	cfg.OnTool = func(e agent.ToolEvent) {
+		if e.Iteration == 0 {
+			s.progress(render.Check(e, s.color))
+		} else {
+			s.progress(render.Call(e, s.color))
 		}
-	}()
-	log.Debug("connecting", "site", site.Name, "transport", site.Transport)
-	if err := open(ctx, conn, log); err != nil {
-		return incompleteError(err)
 	}
+	cfg.OnBaseline = func(r domain.Report) { s.progress(render.Baseline(r, s.color)) }
+	cfg.OnInvestigate = func() { s.progress(render.Investigating(s.color)) }
+	report := audit.New(cfg).Audit(ctx)
+	s.progress("")
 
-	color := useColor(stderr)
-	progress := func(line string) { _, _ = fmt.Fprintln(stderr, line) }
-	report := audit.New(audit.Config{
-		Site:          domain.SiteRef{Name: site.Name, URL: site.URL},
-		Baseline:      set.Baseline(),
-		Investigation: set.Investigation(),
-		Rules:         frozenRules(time.Now),
-		Model:         model,
-		Notes:         notes,
-		Limits:        limits,
-		Logger:        log,
-		OnTool: func(e agent.ToolEvent) {
-			if e.Iteration == 0 {
-				progress(render.Check(e, color))
-			} else {
-				progress(render.Call(e, color))
-			}
-		},
-		OnBaseline:    func(r domain.Report) { progress(render.Baseline(r, color)) },
-		OnInvestigate: func() { progress(render.Investigating(color)) },
-	}).Audit(ctx)
-	progress("")
-
-	if err := render.Text(stdout, report, useColor(stdout)); err != nil {
-		return incompleteError(err)
+	if err := writeReport(stdout, report); err != nil {
+		return err
 	}
 	if code := exitCode(report, domain.Severity(opts.failOn)); code != exitOK {
 		return &exitError{code: code}
 	}
 	return nil
+}
+
+// sessionOptions returns what the setup of an audit needs.
+func (o auditOptions) sessionOptions() sessionOptions {
+	return sessionOptions{
+		config: o.config, site: o.site, timeout: o.timeout, model: o.model, maxIterations: o.maxIterations,
+		strictReadOnly: o.strictReadOnly, verbose: o.verbose,
+		useModel: !o.noLLM, credentialsHint: "To audit without a model, add --no-llm",
+	}
 }
 
 // open opens the connection and logs what it found out about the host.

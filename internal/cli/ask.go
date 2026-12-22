@@ -13,7 +13,6 @@ import (
 
 	"github.com/arielcr/wp-agent/internal/agent"
 	"github.com/arielcr/wp-agent/internal/audit"
-	"github.com/arielcr/wp-agent/internal/config"
 	"github.com/arielcr/wp-agent/internal/domain"
 	"github.com/arielcr/wp-agent/internal/render"
 	"github.com/arielcr/wp-agent/internal/rules"
@@ -92,72 +91,33 @@ func runAsk(ctx context.Context, opts askOptions, question string, wire wireFunc
 	if n := utf8.RuneCountInString(question); n > maxQuestionChars {
 		return usageError(fmt.Errorf("the question has %d characters, over the limit of %d: shorten it", n, maxQuestionChars))
 	}
-	cfg, err := config.Load(opts.config)
+	s, err := newSession(ctx, opts.sessionOptions(), wire, stderr)
 	if err != nil {
-		return usageError(err)
+		return err
 	}
-	site, err := cfg.Site(opts.site)
-	if err != nil {
-		return usageError(err)
-	}
-	// The model and its notes are checked before anything connects.
-	notes, err := site.ReadNotes()
-	if err != nil {
-		return usageError(err)
-	}
-	if opts.model != "" {
-		cfg.Model.Name = opts.model
-	}
-	model, err := newModel(cfg.Model, "")
-	if err != nil {
-		return usageError(err)
-	}
-	conn, set, err := wire(site, opts.strictReadOnly)
-	if err != nil {
-		return usageError(err)
-	}
-	limits := agent.Limits(cfg.Limits)
-	if opts.timeout > 0 {
-		limits.Timeout = opts.timeout
-	}
-	if opts.maxIterations > 0 {
-		limits.MaxIterations = opts.maxIterations
-	}
-	log := newLogger(stderr, opts.verbose)
+	defer s.close()
 
-	// Close works on a connection that never opened, and doesn't need ctx.
-	defer func() {
-		if err := conn.Close(); err != nil {
-			printError(stderr, err)
-		}
-	}()
-	log.Debug("connecting", "site", site.Name, "transport", site.Transport)
-	if err := open(ctx, conn, log); err != nil {
-		return incompleteError(err)
-	}
-
-	color := useColor(stderr)
-	progress := func(line string) { _, _ = fmt.Fprintln(stderr, line) }
-	asker := audit.New(audit.Config{
-		Site:          domain.SiteRef{Name: site.Name, URL: site.URL},
-		Baseline:      set.Baseline(),
-		Investigation: set.Investigation(),
-		Rules:         frozenRules(time.Now),
-		Model:         model,
-		Notes:         notes,
-		Limits:        limits,
-		Logger:        log,
-		OnTool:        func(e agent.ToolEvent) { progress(render.Call(e, color)) },
-	})
-	progress(render.Investigating(color))
+	cfg := s.auditConfig()
+	cfg.OnTool = func(e agent.ToolEvent) { s.progress(render.Call(e, s.color)) }
+	asker := audit.New(cfg)
+	s.progress(render.Investigating(s.color))
 	report := asker.Ask(ctx, question)
-	progress("")
+	s.progress("")
 
-	if err := render.Text(stdout, report, useColor(stdout)); err != nil {
-		return incompleteError(err)
+	if err := writeReport(stdout, report); err != nil {
+		return err
 	}
 	if code := askExitCode(report); code != exitOK {
 		return &exitError{code: code}
 	}
 	return nil
+}
+
+// sessionOptions returns what the setup of a question needs. It always has a
+// model.
+func (o askOptions) sessionOptions() sessionOptions {
+	return sessionOptions{
+		config: o.config, site: o.site, timeout: o.timeout, model: o.model, maxIterations: o.maxIterations,
+		strictReadOnly: o.strictReadOnly, verbose: o.verbose, useModel: true,
+	}
 }
