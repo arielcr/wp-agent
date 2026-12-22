@@ -281,8 +281,8 @@ type Rule struct {
 |---|---|---|---|
 | `site_info` | yes | none | `core version`, `cli info`, `config list` for named constants, active theme |
 | `check_core_updates` | yes | none | `core check-update` |
-| `list_plugins` | yes | none | `plugin list` |
-| `list_themes` | yes | none | `theme list` |
+| `list_plugins` | yes | none | `plugin list`, and `core version` when a blocked update names a WordPress version |
+| `list_themes` | yes | none | `theme list`, and `core version` when a blocked update names a WordPress version |
 | `db_overview` | yes | none | `db size --tables --all-tables-with-prefix`, `option list` and `option list --transients` (names, sizes and autoload flags) |
 | `list_cron_events` | yes | none | `cron event list` |
 | `read_error_log` | yes | `contains`, `limit` | log discovery, then the end of the file |
@@ -303,7 +303,7 @@ A narrowing parameter changes only what the model reads, never the facts. Otherw
   - `blocked-update` is not evaluated, with the reason "WP-CLI version too old". This doesn't affect the exit code;
   - `plugin-updates` and `theme-updates` say that some updates may not be installable;
   - output differences are handled, such as empty output instead of an empty list when core is up to date.
-- A blocked update names only the requirements the site doesn't meet. WP-CLI prints the requirements of the update, or of the installed version when the update has none, whether the site meets them or not. They are compared with the PHP version WP-CLI runs with and with `wp core version`, which is read only when a block names a WordPress version, and only once per run. A version that can't be read keeps the requirement as printed.
+- A blocked update names only the requirements the site doesn't meet. WP-CLI prints the requirements of the update, or of the installed version when the update has none, whether the site meets them or not. It blocks a plugin update from WordPress's update list for its PHP version only, and themes, and plugin updates that the update check held back, for the WordPress version too. The requirements are compared with the PHP version WP-CLI runs with and with `wp core version`, which is read only when a block names a WordPress version, and only once per run. As in WP-CLI's comparison, a WordPress pre-release such as 7.3-RC1 doesn't meet 7.3. A version that can't be read keeps the requirement as printed.
 - Calls use `--skip-plugins --skip-themes`, so an audit runs as little site code as possible. The exception is `list_plugins` and `list_themes`, because commercial plugins only report updates when loaded. If `list_plugins` hits a PHP fatal error, it retries with both flags and records a code load failure, which is itself a finding. Timeouts and kills are tool failures, not findings.
 - `wp` is found through the remote `PATH`. Non-interactive SSH sessions often have a reduced one, so `wp_path` can give an absolute path.
 - `--allow-root` is never passed, because it would run site code as root. The error tells the user to connect as the site's owner.
@@ -332,6 +332,7 @@ A narrowing parameter changes only what the model reads, never the facts. Otherw
 - 3 to 200 characters, no line breaks, at most 50 results, 20-second timeout.
 - Returns the plugin or theme, file and line number, but not the line's content, since code can hold hardcoded keys. **(call)**
 - At most 20 searches per run, because each answer says whether a text exists and enough calls could rebuild a secret one character at a time. Symlinked directories inside plugins and themes are not followed, and a binary `.php` file that contains the text is reported without a line number.
+- A path that can't be read, or a missing `plugins` or `themes` directory, which suggests they were moved, is named as not searched. A missing `mu-plugins` directory, which most sites don't have, is stated as such: no code there was missed. It doesn't mean the site has no must-use plugins, since their directory can be moved.
 
 ## 6. Rules
 
