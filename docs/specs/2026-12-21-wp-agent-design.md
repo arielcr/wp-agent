@@ -64,15 +64,24 @@ Investigating
   → list_autoloaded_options(limit=10)
   → find_in_code("acme_cache_")      no matches in installed code
 
-WARNING  Autoloaded options are 2.4 MB                [rule: autoload-size]
-         Cause: 1.9 MB is acme_cache_*, and no installed code uses it.
-         Likely left behind by a removed plugin.
+WARNING   Autoloaded options are 2.4 MB               [rule: autoload-size]
+          Next: Find which plugin owns the largest options and clean them up.
+          Cause, per the model: 1.9 MB is acme_cache_*, and no installed code
+                                uses it. Likely left behind by a removed plugin.
+          Advice, per the model: Back up the database, then delete those options.
+
+Model summary (doesn't affect severity or exit code)
+  Most of the autoloaded data belongs to a cache plugin that is gone.
 
 Model observations (don't affect severity or exit code)
-  • The log errors stop on the date of the last plugin update.
+  • The log errors stop on the date of the last plugin update
+    Evidence: read_error_log: the last entry is from the day of the update.
+
+Investigation by the model
+  Complete. claude-sonnet-5-5 took 3 turns and 9,800 tokens, plus 7,500 read from the cache.
 ```
 
-This is the agreed format, and the README uses it. Progress goes to stderr and the report to stdout.
+This is the agreed format, and the README uses it. Progress goes to stderr and the report to stdout. Everything the model wrote is labeled as the model's: text under a finding starts with "Cause, per the model:" or "Advice, per the model:", and every later line is indented under the label. The summary, the observations and the investigation's status and usage have sections of their own, after the rules' findings. A report without an investigation, such as one from `--no-llm`, has none of it.
 
 `audit --no-llm` stops after step 3. It needs no API key, so it suits cron, CI and anyone trying the repo. Without that flag, missing model credentials are a configuration error reported before connecting, with a hint about `--no-llm`. **(call)**
 
@@ -423,7 +432,7 @@ Last milestone. It takes one plugin slug, which must be in the installed list an
 5. Release automation: GoReleaser binaries and a Homebrew tap.
 6. `update_plugin` and the approval modes.
 
-Roadmap, not in this design: MCP server mode, Gemini and OpenAI adapters, multisite networks, file integrity checks.
+Roadmap, not in this design: MCP server mode, Gemini and OpenAI adapters, multisite networks, file integrity checks, moving the default model to `claude-sonnet-5-6` (same price; v0.1.0 stays on `claude-sonnet-5-5`). The move follows Anthropic's migration guide: on 5.6 strict tool schemas accept different keywords and have different complexity limits, and the checks in `internal/adapter/anthropic/schema.go` follow 5.5's, so `schema_enforcement_failed` can occur. Thinking can't be disabled, which wp-agent never does. Edits to earlier turns return errors, and the history is already append-only and tested.
 
 ## 11. Left to the builder
 
