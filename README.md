@@ -16,7 +16,7 @@ wp-agent ask --site staging "Why is the site slow?"
 
 ## What the output looks like
 
-This is real output from the demo site in this repository, a fictional site with planted problems (`acme` plugins, `example.com`-style data). It was produced with `claude-sonnet-5-5`. To keep the README short, seven of the twelve findings were cut: whole findings only, nothing else was edited. The header still counts all twelve.
+This is real output from the demo site in this repository, a fictional site with planted problems (`acme` plugins, `example.com`-style data). It was produced with `claude-sonnet-5-5`. To keep the README short, the sample shows 4 of the 12 findings and cuts 8: whole findings only, nothing else was edited. Each cut is marked in the output, and the header still counts all twelve.
 
 Progress goes to standard error:
 
@@ -35,7 +35,6 @@ Investigating
   → find_in_code("acme_cache_")      no matches in installed code
   → list_autoloaded_options(limit=5)  144 options, 2.5 MB
   → submit_report(summary="The site has a fatal error in a…", …)  4 explanations, 1 observation
-
 ```
 
 The report goes to standard output:
@@ -59,6 +58,8 @@ CRITICAL  Fatal error last seen 2 days ago                     [rule: recent-fat
                                 and the 2.0.0 update is blocked. This is an inference.
           Advice, per the model: Reinstall a complete copy of acme-forms, or replace the plugin.
                                  Deactivate it until then.
+
+[2 more findings omitted]
 
 WARNING   The error log can be read over HTTP                  [rule: public-error-log]
           Anyone can fetch the error log at http://localhost:8080/wp-content/debug.log (the file
@@ -93,6 +94,8 @@ WARNING   2 page-cache plugins are active                      [rule: cache-over
                                 advanced-cache.php drop-in exists, and both plugins want to own it.
           Advice, per the model: Keep one of the two plugins and deactivate the other. Then clear
                                  the cache.
+
+[6 more findings omitted]
 
 Model summary (doesn't affect severity or exit code)
   The site has a fatal error in acme-forms, a public debug log, 2.5 MB of autoloaded options and two
@@ -135,7 +138,7 @@ go build -o bin/wp-agent ./cmd/wp-agent
 bin/wp-agent audit --no-llm --site demo --config config.example.yaml
 ```
 
-`make demo-up` starts WordPress, MariaDB and WP-CLI, then plants the problems. The first run takes a minute or two. The images are pinned, so you should see the same kinds of findings as in the sample above. The demo listens on `127.0.0.1:8080` only.
+`make demo-up` starts WordPress, MariaDB and WP-CLI, then plants the problems. The first run takes a minute or two. The images and the cache plugins are pinned, so you should see the same kinds of findings as in the sample above. The akismet update (5.7.2) comes from wordpress.org at run time, so that line can differ. The demo listens on `127.0.0.1:8080` only.
 
 The audit exits with code 1, because the demo has a critical finding. That is expected: see [Exit codes](#exit-codes). Add `--fail-on none` to get 0. Other things to try:
 
