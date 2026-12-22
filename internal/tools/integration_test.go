@@ -163,9 +163,14 @@ func TestIntegrationDemoLogMatchesItsCode(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, res.Facts.ErrorLog)
 	var messages []string
+	counts := map[string]int{}
 	for _, g := range res.Facts.ErrorLog.Groups {
 		messages = append(messages, g.Level+": "+g.Message)
+		counts[g.Level] = g.Count
 	}
+	// The theme's deprecation is on every page it rendered, so it comes with
+	// most gallery warnings and on other pages too, until the theme switch.
+	assert.Equal(t, map[string]int{"fatal": 1, "warning": 13, "deprecated": 12}, counts)
 	tests := []struct {
 		entry string // what the log says
 		text  string // what find_in_code looks for
@@ -198,6 +203,26 @@ func TestIntegrationDemoLogMatchesItsCode(t *testing.T) {
 			require.NoError(t, err)
 			assert.Contains(t, found.Content, ": "+tt.code+"\n")
 		})
+	}
+}
+
+// TestIntegrationDemoAnswersLikePlainPermalinks checks that the demo's pages
+// are reached only by ID, as on a real site with plain permalinks: a pretty
+// path is not found, rather than the home page. It requests no page that
+// logs an error.
+func TestIntegrationDemoAnswersLikePlainPermalinks(t *testing.T) {
+	siteURL, err := url.Parse(demoURL)
+	require.NoError(t, err)
+	p := httpprobe.New(siteURL, nil, "wp-agent-integration-test")
+	home, err := p.Get(t.Context(), "/")
+	if err != nil {
+		testenv.Unavailable(t, "the demo site is not running (%v): run `make demo-up`", err)
+	}
+	assert.Equal(t, 200, home.Status)
+	for _, path := range []string{"/contact/", "/gallery/", "/sample-page/"} {
+		res, err := p.Get(t.Context(), path)
+		require.NoError(t, err)
+		assert.Equal(t, 404, res.Status, path)
 	}
 }
 

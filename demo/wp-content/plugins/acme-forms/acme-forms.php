@@ -8,7 +8,7 @@
  * Requires PHP:      7.4
  * Author:            Acme Plugins
  * Author URI:        https://example.com/
- * License:           GPL-2.0-or-later
+ * License:           MIT
  * Text Domain:       acme-forms
  *
  * @package Acme_Forms

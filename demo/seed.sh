@@ -35,12 +35,19 @@ docker exec "$cli" test -f /var/www/html/wp-config.php || { echo "WordPress file
 # the container's environment, which SSH sessions don't get. WP-Cron and
 # automatic updates are off so nothing changes between runs. Errors are logged
 # to wp-content/debug.log and not shown, a common setting left on after
-# debugging.
-if ! docker exec "$cli" grep -q 'wp-agent-demo static configuration' /var/www/html/wp-config.php; then
+# debugging. The version in the marker changes when the seeded problems do: a
+# demo seeded by an older version has to be created again.
+config=/var/www/html/wp-config.php
+if docker exec "$cli" grep -q 'wp-agent-demo static configuration, version 2\.' "$config"; then
+  :
+elif docker exec "$cli" grep -q 'wp-agent-demo static configuration' "$config"; then
+  echo "This demo was seeded by an older demo/seed.sh. Create it again: make demo-down && make demo-up" >&2
+  exit 1
+else
   echo "Writing wp-config.php..."
   wp config create --force --skip-check \
     --dbhost=db --dbname=wordpress --dbuser=wp_demo --dbpass=demo-only-password --extra-php <<'PHP'
-// wp-agent-demo static configuration.
+// wp-agent-demo static configuration, version 2.
 define( 'WP_DEBUG', true );
 define( 'WP_DEBUG_LOG', true );
 define( 'WP_DEBUG_DISPLAY', false );
@@ -60,10 +67,19 @@ done
 
 if ! wp core is-installed 2>/dev/null; then
   echo "Installing WordPress..."
-  wp core install --url=http://localhost:8080 --title="Acme Demo" \
+  wp core install --url=http://localhost:8080 --title="Acme Woodworks" \
     --admin_user=admin --admin_password=demo-admin-password \
     --admin_email=admin@example.com --skip-email
 fi
+
+# Permalinks are plain, so WordPress has no rewrite rules, and saving them
+# leaves .htaccess with an empty WordPress block. The image's own .htaccess
+# sends every unknown path to WordPress, which then serves the home page, so
+# /contact/ would answer 200 instead of the 404 of a real site.
+docker exec -i "$cli" sh -c 'umask 022 && cat > /var/www/html/.htaccess' <<'HTACCESS'
+# BEGIN WordPress
+# END WordPress
+HTACCESS
 
 echo "Planting the problems..."
 
@@ -84,9 +100,10 @@ if [ "$(wp plugin get akismet --field=version)" != "5.0" ]; then
 fi
 
 # The fictional plugins and theme, copied file by file as the web server's
-# user. acme-forms/includes/fields.php is missing on purpose.
+# user, with the modes of a WP-CLI install: docker exec runs with umask 0000.
+# acme-forms/includes/fields.php is missing on purpose.
 while IFS= read -r file; do
-  docker exec -i "$cli" sh -c 'mkdir -p "$(dirname "$1")" && cat > "$1"' sh \
+  docker exec -i "$cli" sh -c 'umask 022 && mkdir -p "$(dirname "$1")" && cat > "$1" && chmod 644 "$1"' sh \
     "/var/www/html/wp-content/${file#"$demo/wp-content/"}" <"$file"
 done < <(find "$demo/wp-content" -type f \( -name '*.php' -o -name '*.css' \) | sort)
 # Activating acme-forms schedules its daily update check.
@@ -152,9 +169,10 @@ SH
 
 # The error log. WordPress writes every entry: each request below runs the code
 # behind them, and what it logged is kept. The entries are then dated back as a
-# week of visits would have left them: the Gallery page twice a day, with
-# acme-theme's deprecation until the switch to ipsum four days ago, and the
-# Contact page once, two days ago.
+# week of visits would have left them: the Gallery page twice a day and the
+# Contact page once, two days ago. acme-theme's deprecation is on every page it
+# rendered, the Gallery page and others, until the switch to ipsum four days
+# ago.
 echo "Writing the error log..."
 log=/var/www/html/wp-content/debug.log
 # logged <name> <page ID> <status> <entries> requests a page, checks its status
@@ -162,7 +180,7 @@ log=/var/www/html/wp-content/debug.log
 # /tmp/seed-<name>.log.
 logged() {
   local code count
-  docker exec "$cli" sh -c ": > $log"
+  docker exec "$cli" sh -c "umask 022 && : > $log"
   code=$(curl -s -o /dev/null -w '%{http_code}' "http://localhost:8080/?page_id=$2")
   docker exec "$cli" cp "$log" "/tmp/seed-$1.log"
   count=$(docker exec "$cli" grep -c '^\[' "/tmp/seed-$1.log" || true)
@@ -172,8 +190,10 @@ logged() {
     exit 1
   fi
 }
+sample=$(wp post list --post_type=page --name=sample-page --field=ID)
 wp theme activate acme-theme >/dev/null
 logged old-theme "$gallery" 200 2
+logged old-theme-page "$sample" 200 1
 wp theme activate ipsum >/dev/null
 logged gallery "$gallery" 200 1
 logged contact "$contact" 500 1
@@ -189,7 +209,9 @@ at() {
 }
 {
   for day in 7 6 5 4; do
-    for hour in 15 3; do at old-theme $(( day * 86400 + hour * 3600 )); done
+    at old-theme $(( day * 86400 + 15 * 3600 ))
+    at old-theme-page $(( day * 86400 + 9 * 3600 ))
+    at old-theme $(( day * 86400 + 3 * 3600 ))
   done
   for hour in 15 3; do at gallery $(( 3 * 86400 + hour * 3600 )); done
   at contact $(( 2 * 86400 + 5400 ))
