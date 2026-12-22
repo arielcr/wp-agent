@@ -55,6 +55,8 @@ make demo-up demo-ssh-up
 make integration
 ```
 
+The packages run at the same time against the one demo, so every test only reads from it. The end-to-end audit test holds the audit to that: every table but `wp_options`, where WordPress caches update data, keeps its rows, its next ID and its checksum. So even a row that is added and deleted again fails it, on a fresh demo or one audited a hundred times.
+
 Without the demo, these tests skip with a hint. CI sets `WP_AGENT_REQUIRE_DEMO=1`, which turns every such skip into a failure, so a job whose demo never came up can't pass. Set it yourself to be sure your run tested everything:
 
 ```sh

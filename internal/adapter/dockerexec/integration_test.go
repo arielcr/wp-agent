@@ -44,7 +44,9 @@ func openDemo(t *testing.T) *dockerexec.Runner {
 func TestIntegrationPluginList(t *testing.T) {
 	r := openDemo(t)
 
-	out, err := r.Run(t.Context(), command("wp", "plugin", "list", "--format=json"))
+	// In its default context, WP-CLI 3.0 logs in an administrator for plugin
+	// commands, which writes to the database that the end-to-end test checks.
+	out, err := r.Run(t.Context(), command("wp", "--context=cli", "plugin", "list", "--format=json"))
 
 	require.NoError(t, err)
 	require.Zero(t, out.ExitCode, out.Stderr)

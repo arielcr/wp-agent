@@ -156,9 +156,12 @@ func findings(report string) []string {
 	return out
 }
 
-// rowCounts counts the rows of every table of the demo but the options table,
-// where WordPress caches its update data.
-func rowCounts(t *testing.T) string {
+// tableState describes every table of the demo but the options table, where
+// WordPress caches its update data: its rows, the next ID it gives, and a
+// checksum of its content. The next ID shows a row that was added and deleted
+// again, which a count misses: WordPress does that when a user logs in and
+// out, and a second process at the same time can leave the row behind.
+func tableState(t *testing.T) string {
 	t.Helper()
 	wp := func(args ...string) string {
 		args = append([]string{"exec", demoCLI, "wp", "--path=/var/www/html"}, args...)
@@ -166,14 +169,17 @@ func rowCounts(t *testing.T) string {
 		require.NoError(t, err)
 		return string(out)
 	}
-	var counts []string
+	var rows, tables []string
 	for _, table := range strings.Fields(wp("db", "tables", "--all-tables")) {
 		if table != "wp_options" {
-			counts = append(counts, "SELECT '"+table+"', COUNT(*) FROM `"+table+"`")
+			rows = append(rows, "SELECT '"+table+"', COUNT(*), (SELECT AUTO_INCREMENT FROM information_schema.TABLES "+
+				"WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = '"+table+"') FROM `"+table+"`")
+			tables = append(tables, "`"+table+"`")
 		}
 	}
-	require.Greater(t, len(counts), 10, "the demo has WordPress's tables")
-	return wp("db", "query", strings.Join(counts, " UNION ALL "), "--skip-column-names")
+	require.Greater(t, len(rows), 10, "the demo has WordPress's tables")
+	return "table, rows, next ID:\n" + wp("db", "query", strings.Join(rows, " UNION ALL "), "--skip-column-names") +
+		"checksums:\n" + wp("db", "query", "CHECKSUM TABLE "+strings.Join(tables, ", "), "--skip-column-names")
 }
 
 // fatalStamp is the date of the seeded fatal error in the demo's log.
@@ -204,7 +210,7 @@ func TestE2EAuditDemo(t *testing.T) {
 	requireRecentSeed(t)
 	config := filepath.Join(t.TempDir(), "config.yaml")
 	require.NoError(t, os.WriteFile(config, []byte(demoConfig), 0o600))
-	before := rowCounts(t)
+	before := tableState(t)
 	var overDocker demoAudit
 
 	t.Run("docker", func(t *testing.T) {
@@ -231,7 +237,7 @@ func TestE2EAuditDemo(t *testing.T) {
 		// The banner would be log entries and error text if it got through.
 		assert.Equal(t, overDocker, auditDemo(t, config, "ssh-banner"), "a login banner changes nothing")
 	})
-	assert.Equal(t, before, rowCounts(t), "an audit adds and removes no rows")
+	assert.Equal(t, before, tableState(t), "an audit writes no row, not even one that it deletes again")
 }
 
 // demoReport explains the demo's autoload-size finding.
