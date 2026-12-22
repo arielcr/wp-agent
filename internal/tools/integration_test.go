@@ -29,14 +29,16 @@ const (
 )
 
 // TestIntegrationBaselineAgainstDemo runs the WP-CLI baseline tools against the
-// demo site and checks the problems the seed script plants. It only reads from
-// the demo, which other tests share.
+// demo site and checks the problems the seed script plants. It reads from the
+// demo, which other tests share, and refreshes its update data, as an audit
+// does.
 func TestIntegrationBaselineAgainstDemo(t *testing.T) {
 	r := dockerexec.New(demoContainer, nil)
 	if err := r.Open(t.Context()); err != nil {
 		testenv.Unavailable(t, "the demo container is not running (%v): run `make demo-up`", err)
 	}
 	t.Cleanup(func() { _ = r.Close() })
+	testenv.ChangesDemo(t)
 
 	siteURL, err := url.Parse(demoURL)
 	require.NoError(t, err)

@@ -44,9 +44,11 @@ func openDemo(t *testing.T) *dockerexec.Runner {
 func TestIntegrationPluginList(t *testing.T) {
 	r := openDemo(t)
 
+	// Read only, as the end-to-end test that runs at the same time requires.
 	// In its default context, WP-CLI 3.0 logs in an administrator for plugin
-	// commands, which writes to the database that the end-to-end test checks.
-	out, err := r.Run(t.Context(), command("wp", "--context=cli", "plugin", "list", "--format=json"))
+	// commands, and the update check refreshes update data.
+	out, err := r.Run(t.Context(), command("wp", "--context=cli", "--skip-plugins", "--skip-themes",
+		"plugin", "list", "--skip-update-check", "--format=json"))
 
 	require.NoError(t, err)
 	require.Zero(t, out.ExitCode, out.Stderr)

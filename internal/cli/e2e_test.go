@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -91,7 +92,7 @@ type demoAudit struct {
 
 // auditDemo audits a site of demoConfig, checks what every run must hold and
 // returns the findings and checks. Nothing of the connection may be left.
-func auditDemo(t *testing.T, config, site string) demoAudit {
+func auditDemo(t *testing.T, config, site string, flags ...string) demoAudit {
 	t.Helper()
 	// Short, because the path of the control socket is limited.
 	tmp, err := os.MkdirTemp("/tmp", "wpa-e2e-")
@@ -100,7 +101,8 @@ func auditDemo(t *testing.T, config, site string) demoAudit {
 	t.Setenv("TMPDIR", tmp)
 
 	start := time.Now()
-	code, stdout, stderr := runCLI(t.Context(), "audit", "--no-llm", "--verbose", "--config", config, "--site", site)
+	args := append([]string{"audit", "--no-llm", "--verbose", "--config", config, "--site", site}, flags...)
+	code, stdout, stderr := runCLI(t.Context(), args...)
 	t.Logf("%s took %s\n%s\n%s", site, time.Since(start).Round(time.Millisecond), stderr, stdout)
 
 	assert.Equal(t, 1, code, "the seeded fatal error is critical")
@@ -156,30 +158,38 @@ func findings(report string) []string {
 	return out
 }
 
-// tableState describes every table of the demo but the options table, where
-// WordPress caches its update data: its rows, the next ID it gives, and a
-// checksum of its content. The next ID shows a row that was added and deleted
-// again, which a count misses: WordPress does that when a user logs in and
-// out, and a second process at the same time can leave the row behind.
-func tableState(t *testing.T) string {
+// demoWP runs WP-CLI in the demo, as wp-agent does: in the cli context and
+// without plugins or the theme, so that no site code runs.
+func demoWP(t *testing.T, args ...string) string {
 	t.Helper()
-	wp := func(args ...string) string {
-		args = append([]string{"exec", demoCLI, "wp", "--path=/var/www/html"}, args...)
-		out, err := exec.CommandContext(t.Context(), "docker", args...).Output() //nolint:gosec // A fixed program and the test's own arguments.
-		require.NoError(t, err)
-		return string(out)
-	}
+	args = append([]string{"exec", demoCLI, "wp", "--path=/var/www/html", "--context=cli", "--skip-plugins", "--skip-themes"}, args...)
+	out, err := exec.CommandContext(t.Context(), "docker", args...).Output() //nolint:gosec // A fixed program and the test's own arguments.
+	require.NoError(t, err)
+	return string(out)
+}
+
+// tableState describes every table of the demo but the ones left out: its
+// rows, the next ID it gives, and a checksum of its content. The next ID shows
+// a row that was added and deleted again, which a count misses: WordPress does
+// that when a user logs in and out, and a second process at the same time can
+// leave the row behind.
+func tableState(t *testing.T, except ...string) string {
+	t.Helper()
+	// MariaDB, which the demo pins, reads the next ID from the table. MySQL 8
+	// caches it in information_schema for up to a day.
+	require.Contains(t, demoWP(t, "db", "query", "SELECT VERSION()", "--skip-column-names"), "MariaDB",
+		"the next IDs below are live only on MariaDB")
 	var rows, tables []string
-	for _, table := range strings.Fields(wp("db", "tables", "--all-tables")) {
-		if table != "wp_options" {
+	for _, table := range strings.Fields(demoWP(t, "db", "tables", "--all-tables")) {
+		if !slices.Contains(except, table) {
 			rows = append(rows, "SELECT '"+table+"', COUNT(*), (SELECT AUTO_INCREMENT FROM information_schema.TABLES "+
 				"WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = '"+table+"') FROM `"+table+"`")
 			tables = append(tables, "`"+table+"`")
 		}
 	}
 	require.Greater(t, len(rows), 10, "the demo has WordPress's tables")
-	return "table, rows, next ID:\n" + wp("db", "query", strings.Join(rows, " UNION ALL "), "--skip-column-names") +
-		"checksums:\n" + wp("db", "query", "CHECKSUM TABLE "+strings.Join(tables, ", "), "--skip-column-names")
+	return "table, rows, next ID:\n" + demoWP(t, "db", "query", strings.Join(rows, " UNION ALL "), "--skip-column-names") +
+		"checksums:\n" + demoWP(t, "db", "query", "CHECKSUM TABLE "+strings.Join(tables, ", "), "--skip-column-names")
 }
 
 // fatalStamp is the date of the seeded fatal error in the demo's log.
@@ -210,7 +220,9 @@ func TestE2EAuditDemo(t *testing.T) {
 	requireRecentSeed(t)
 	config := filepath.Join(t.TempDir(), "config.yaml")
 	require.NoError(t, os.WriteFile(config, []byte(demoConfig), 0o600))
-	before := tableState(t)
+	// The options table is where WordPress caches update data, which a
+	// normal audit refreshes.
+	before := tableState(t, "wp_options")
 	var overDocker demoAudit
 
 	t.Run("docker", func(t *testing.T) {
@@ -237,7 +249,22 @@ func TestE2EAuditDemo(t *testing.T) {
 		// The banner would be log entries and error text if it got through.
 		assert.Equal(t, overDocker, auditDemo(t, config, "ssh-banner"), "a login banner changes nothing")
 	})
-	assert.Equal(t, before, tableState(t), "an audit writes no row, not even one that it deletes again")
+	t.Run("strict read-only, with stale update data", func(t *testing.T) {
+		// Tests in other packages refresh the update data.
+		testenv.HoldDemoStill(t)
+		// Without update data, WordPress refreshes it whenever wp-admin loads,
+		// as it does for data older than 12 hours. WP-CLI loads wp-admin when
+		// it runs a command as an administrator.
+		for _, name := range []string{"update_core", "update_plugins", "update_themes"} {
+			demoWP(t, "transient", "delete", name, "--network")
+		}
+		still := tableState(t)
+
+		auditDemo(t, config, "docker", "--strict-read-only")
+
+		assert.Equal(t, still, tableState(t), "a strict audit writes nothing, the options table included")
+	})
+	assert.Equal(t, before, tableState(t, "wp_options"), "an audit writes no row, not even one that it deletes again")
 }
 
 // demoReport explains the demo's autoload-size finding.
