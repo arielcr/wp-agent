@@ -40,6 +40,26 @@ func TestFatalError(t *testing.T) {
 			wantOK: true,
 		},
 		{
+			name: "WP-CLI 3.0 puts the error after its critical error message",
+			in: "Error: There has been a critical error on this website.\n\n" +
+				"Uncaught Error: boom in /x.php:4\nStack trace:\n#0 {main}\n  thrown\n\n" +
+				"This error may have been caused by the plugin acme-forms.\nTo skip this plugin, run the command again with:\n  --skip-plugins=acme-forms\n",
+			want:   "Uncaught Error: boom in /x.php:4",
+			wantOK: true,
+		},
+		{
+			name:   "critical error message with WordPress's own text after it",
+			in:     "Error: There has been a critical error on this website.Learn more about troubleshooting WordPress.\nnext output\n",
+			want:   "There has been a critical error on this website.",
+			wantOK: true,
+		},
+		{
+			name:   "critical error message followed by a hint only",
+			in:     "Error: There has been a critical error on this website.\n\nThis error may have been caused by a theme or plugin.\n",
+			want:   "There has been a critical error on this website.",
+			wantOK: true,
+		},
+		{
 			name:   "marker without text uses the next line",
 			in:     "PHP Fatal error:\n\n  Uncaught Error: boom in /x.php:4\nStack trace:\n",
 			want:   "Uncaught Error: boom in /x.php:4",
