@@ -11,11 +11,11 @@ import (
 	"github.com/arielcr/wp-agent/internal/domain"
 )
 
-// decodeParams decodes a tool's parameters into T. Unknown fields, wrong types
-// and trailing data are invalid_params errors with a message the model can act
-// on. Missing or null parameters decode as an empty object, so a tool with
-// only optional parameters can be called without any.
-func decodeParams[T any](raw json.RawMessage) (T, error) {
+// DecodeParams decodes a tool's parameters into T. Unknown fields at any
+// depth, wrong types and trailing data are invalid_params errors with a message
+// the model can act on. Missing or null parameters decode as an empty object,
+// so a tool with only optional parameters can be called without any.
+func DecodeParams[T any](raw json.RawMessage) (T, error) {
 	var p T
 	if len(bytes.TrimSpace(raw)) == 0 || string(bytes.TrimSpace(raw)) == "null" {
 		raw = json.RawMessage("{}")
@@ -51,13 +51,13 @@ func describeDecodeError(err error) string {
 }
 
 // emptySchema returns the schema of a tool that takes no parameters. Together
-// with decodeParams[struct{}] it makes any parameter an invalid_params error.
+// with DecodeParams[struct{}] it makes any parameter an invalid_params error.
 func emptySchema() json.RawMessage {
 	return json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`)
 }
 
 // noParams checks that a tool without parameters got none.
 func noParams(raw json.RawMessage) error {
-	_, err := decodeParams[struct{}](raw)
+	_, err := DecodeParams[struct{}](raw)
 	return err
 }

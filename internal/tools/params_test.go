@@ -32,7 +32,7 @@ func TestDecodeParams(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := decodeParams[params](json.RawMessage(tt.raw))
+			got, err := DecodeParams[params](json.RawMessage(tt.raw))
 			if tt.wantErr != "" {
 				require.Error(t, err)
 				assert.Equal(t, domain.KindInvalidParams, domain.KindOf(err))

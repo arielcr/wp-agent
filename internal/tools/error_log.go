@@ -82,7 +82,7 @@ func (*readErrorLog) Permission() domain.Permission { return domain.PermissionRe
 // but can't be read is one, unless another log can be read. A lost connection
 // or a cancelled context always comes back as an error.
 func (t *readErrorLog) Execute(ctx context.Context, raw json.RawMessage) (agent.Result, error) {
-	p, err := decodeParams[errorLogParams](raw)
+	p, err := DecodeParams[errorLogParams](raw)
 	if err != nil {
 		return agent.Result{}, err
 	}

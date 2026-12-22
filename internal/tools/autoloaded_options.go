@@ -65,7 +65,7 @@ func (*listAutoloadedOptions) Permission() domain.Permission { return domain.Per
 // Execute implements agent.Tool. The option list is the one db_overview reads,
 // kept by the Set, so a call after it runs no command.
 func (t *listAutoloadedOptions) Execute(ctx context.Context, raw json.RawMessage) (agent.Result, error) {
-	p, err := decodeParams[autoloadedOptionsParams](raw)
+	p, err := DecodeParams[autoloadedOptionsParams](raw)
 	if err != nil {
 		return agent.Result{}, err
 	}

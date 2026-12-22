@@ -89,7 +89,7 @@ type codeMatch struct {
 
 // Execute implements agent.Tool.
 func (t *findInCode) Execute(ctx context.Context, raw json.RawMessage) (agent.Result, error) {
-	p, err := decodeParams[findInCodeParams](raw)
+	p, err := DecodeParams[findInCodeParams](raw)
 	if err != nil {
 		return agent.Result{}, err
 	}

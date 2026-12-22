@@ -50,7 +50,7 @@ func (p httpCheckParams) home() bool { return p.Path == "" || p.Path == "/" }
 // requestsHome reports whether parameters of http_check ask for the home page.
 // Parameters that are not valid ask for nothing.
 func requestsHome(raw json.RawMessage) bool {
-	p, err := decodeParams[httpCheckParams](raw)
+	p, err := DecodeParams[httpCheckParams](raw)
 	return err == nil && p.home()
 }
 
@@ -81,7 +81,7 @@ func (*httpCheck) Permission() domain.Permission { return domain.PermissionReadO
 
 // Execute implements agent.Tool.
 func (t *httpCheck) Execute(ctx context.Context, raw json.RawMessage) (agent.Result, error) {
-	p, err := decodeParams[httpCheckParams](raw)
+	p, err := DecodeParams[httpCheckParams](raw)
 	if err != nil {
 		return agent.Result{}, err
 	}
