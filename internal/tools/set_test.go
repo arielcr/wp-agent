@@ -223,7 +223,8 @@ func baselineRunner(t *testing.T, version string, noLog bool) *fakeRunner {
 	const logPath = "/var/www/html/wp-content/debug.log"
 	r := siteRunner(t, version).
 		Answer(coreCheckArgv, Output{Stdout: fixture(t, version, "core_check_update.json")})
-	for _, argv := range [][]string{pluginListArgv, pluginListStrictArgv} {
+	list, _, strict := pluginLists(version)
+	for _, argv := range [][]string{list, strict} {
 		r.Answer(argv, Output{Stdout: fixture(t, version, "plugin_list.json")})
 	}
 	for _, argv := range [][]string{themeListArgv, themeListStrictArgv} {

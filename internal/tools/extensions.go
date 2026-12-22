@@ -22,6 +22,21 @@ const (
 	// minBlockedUpdateVersion is the first WP-CLI that can tell a blocked
 	// update from an installable one.
 	minBlockedUpdateVersion = "2.12"
+	// minReasonVersion is the first WP-CLI whose plugin list says why each
+	// update is unavailable. 2.12 has the field too, but it names a WordPress
+	// version for every update that the update check holds back, and it can
+	// carry the reason of one row over to the next. Themes are left out: 3.0
+	// marks a theme unavailable only for a PHP or WordPress requirement, which
+	// requires and requires_php already show.
+	minReasonVersion = "3.0"
+	// pluginFields are the columns of the plugin list on WP-CLI 3.x: those that
+	// extensionRow reads. Naming them replaces the default columns, so
+	// requires and requires_php are named too.
+	pluginFields = "--fields=name,status,update,version,update_version,requires,requires_php,update_unavailable_reason"
+	// noPackageReason starts WP-CLI 3.x's reason for an update that the update
+	// check offers without a download package: "Update file not provided.
+	// Contact author for more details".
+	noPackageReason = "Update file not provided"
 	// maxListBytes caps the lines of a plugin or theme list in a tool's content.
 	maxListBytes = 8000
 
@@ -55,15 +70,17 @@ func (l *looseString) UnmarshalJSON(b []byte) error {
 
 // extensionRow is a row of "wp plugin list" or "wp theme list" with WP-CLI's
 // default columns. WP-CLI 2.12 and later add requires and requires_php by
-// themselves when an update is blocked.
+// themselves when an update is blocked. On WP-CLI 3.x, the plugin list names
+// its columns (pluginFields), to add the reason an update is unavailable.
 type extensionRow struct {
-	Name          string      `json:"name"`
-	Status        string      `json:"status"`
-	Version       looseString `json:"version"`
-	Update        looseString `json:"update"`
-	UpdateVersion looseString `json:"update_version"`
-	Requires      looseString `json:"requires"`
-	RequiresPHP   looseString `json:"requires_php"`
+	Name              string      `json:"name"`
+	Status            string      `json:"status"`
+	Version           looseString `json:"version"`
+	Update            looseString `json:"update"`
+	UpdateVersion     looseString `json:"update_version"`
+	Requires          looseString `json:"requires"`
+	RequiresPHP       looseString `json:"requires_php"`
+	UnavailableReason looseString `json:"update_unavailable_reason"`
 }
 
 // listedExtension is one row, ready for facts and content.
@@ -87,7 +104,10 @@ type extensionList struct {
 	noun  string
 	items []listedExtension
 	// old is true when WP-CLI is too old to tell blocked updates apart.
-	old     bool
+	old bool
+	// reasons is true when the rows say why an update is unavailable: a
+	// plugin list on WP-CLI 3.x.
+	reasons bool
 	notices []string
 	// crash is the PHP error that stopped the first attempt, if site code
 	// crashed. The list was then read without site code.
@@ -121,6 +141,10 @@ func (s *Set) readExtensions(ctx context.Context, noun string) (extensionList, e
 	if s.env.StrictReadOnly {
 		sub = append(sub, "--skip-update-check")
 	}
+	reasons := noun == "plugin" && wpcli.AtLeast(info.WPCLIVersion, minReasonVersion)
+	if reasons {
+		sub = append(sub, pluginFields)
+	}
 	out, err := s.run(ctx, Command{Argv: wp.Args(loadCode, sub...), Timeout: updateCheckTimeout})
 	var crash string
 	var fatal *siteFatalError
@@ -137,9 +161,10 @@ func (s *Set) readExtensions(ctx context.Context, noun string) (extensionList, e
 	}
 
 	l := extensionList{
-		noun:  noun,
-		old:   !wpcli.AtLeast(info.WPCLIVersion, minBlockedUpdateVersion),
-		crash: crash,
+		noun:    noun,
+		old:     !wpcli.AtLeast(info.WPCLIVersion, minBlockedUpdateVersion),
+		reasons: reasons,
+		crash:   crash,
 	}
 	for _, r := range rows {
 		l.items = append(l.items, l.classify(r))
@@ -225,7 +250,10 @@ func (l extensionList) classify(r extensionRow) listedExtension {
 	case r.Update == "unavailable" && !l.old:
 		// Not installable here, so the facts don't count it as an update.
 		e.newVersion = string(r.UpdateVersion)
-		e.block = &domain.UpdateBlock{Kind: l.noun, Name: r.Name, RequiresPHP: string(r.RequiresPHP), RequiresWP: string(r.Requires)}
+		e.block = &domain.UpdateBlock{
+			Kind: l.noun, Name: r.Name, RequiresPHP: string(r.RequiresPHP), RequiresWP: string(r.Requires),
+			NoPackage: l.reasons && strings.HasPrefix(string(r.UnavailableReason), noPackageReason),
+		}
 	case r.Update != "" && r.Update != "none":
 		e.otherUpdate = string(r.Update)
 	}
@@ -399,6 +427,9 @@ func (e listedExtension) line() string {
 			s += e.newVersion + " "
 		}
 		s += "blocked: " + needs(*e.block, e.met)
+		if e.block.NoPackage {
+			s += `; no update file is provided (WP-CLI: "` + noPackageReason + `")`
+		}
 	case e.otherUpdate != "":
 		s += fmt.Sprintf(": update status %q", e.otherUpdate)
 	}

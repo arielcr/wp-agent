@@ -13,23 +13,44 @@ import (
 	"github.com/arielcr/wp-agent/internal/domain"
 )
 
+// pluginColumns are the columns that list_plugins asks WP-CLI 3.x for: those
+// it reads, and the reason an update is unavailable.
+const pluginColumns = "--fields=name,status,update,version,update_version,requires,requires_php,update_unavailable_reason"
+
 var (
-	pluginListArgv        = acmeCLI.Args(true, "plugin", "list")
-	pluginListNoCodeArgv  = acmeCLI.Args(false, "plugin", "list")
-	pluginListStrictArgv  = acmeCLI.Args(false, "plugin", "list", "--skip-update-check")
+	// The plugin lists of WP-CLI 3.x.
+	pluginListArgv       = acmeCLI.Args(true, "plugin", "list", pluginColumns)
+	pluginListNoCodeArgv = acmeCLI.Args(false, "plugin", "list", pluginColumns)
+	pluginListStrictArgv = acmeCLI.Args(false, "plugin", "list", "--skip-update-check", pluginColumns)
+	// The plugin lists before WP-CLI 3.0, which reports the reason wrongly or
+	// not at all.
+	pluginList2Argv       = acmeCLI.Args(true, "plugin", "list")
+	pluginList2NoCodeArgv = acmeCLI.Args(false, "plugin", "list")
+	pluginList2StrictArgv = acmeCLI.Args(false, "plugin", "list", "--skip-update-check")
+
 	themeListArgv         = acmeCLI.Args(true, "theme", "list")
 	themeListNoCodeArgv   = acmeCLI.Args(false, "theme", "list")
 	themeListStrictArgv   = acmeCLI.Args(false, "theme", "list", "--skip-update-check")
 	oldWPCLINoticePattern = "WP-CLI 2.10.0 can't detect blocked updates"
 )
 
+// pluginLists returns the plugin lists of list_plugins for the fixtures of a
+// WP-CLI version: with site code, without it, and under --strict-read-only.
+func pluginLists(v string) (withCode, noCode, strict []string) {
+	if v == "3.0" {
+		return pluginListArgv, pluginListNoCodeArgv, pluginListStrictArgv
+	}
+	return pluginList2Argv, pluginList2NoCodeArgv, pluginList2StrictArgv
+}
+
 // pluginRunner answers list_plugins with the fixtures of a WP-CLI version. The
 // WordPress version is there for the requirements of a blocked update.
 func pluginRunner(t *testing.T, v string) *fakeRunner {
 	t.Helper()
+	list, _, _ := pluginLists(v)
 	return newFakeRunner(t).
 		Answer(cliInfoArgv, Output{Stdout: fixture(t, v, "cli_info.json")}).
-		Answer(pluginListArgv, Output{Stdout: fixture(t, v, "plugin_list.json")}).
+		Answer(list, Output{Stdout: fixture(t, v, "plugin_list.json")}).
 		Answer(coreVersionArgv, Output{Stdout: fixture(t, v, "core_version.txt")})
 }
 
@@ -37,11 +58,12 @@ func TestListPlugins(t *testing.T) {
 	for _, v := range []string{"3.0", "2.12"} {
 		t.Run(v, func(t *testing.T) {
 			r := pluginRunner(t, v)
+			list, _, _ := pluginLists(v)
 
 			res, err := testSet(t, r).listPlugins().Execute(context.Background(), nil)
 
 			require.NoError(t, err)
-			assert.Equal(t, [][]string{cliInfoArgv, pluginListArgv, coreVersionArgv}, argvs(r),
+			assert.Equal(t, [][]string{cliInfoArgv, list, coreVersionArgv}, argvs(r),
 				"the blocked update names a WordPress version")
 			assert.Equal(t, 60*time.Second, r.Calls[1].Timeout)
 			assert.NotContains(t, r.Calls[1].Argv, "--skip-plugins", "site code is loaded")
@@ -223,7 +245,8 @@ func TestListPluginsWPCLIVersionBoundary(t *testing.T) {
 			info := fmt.Sprintf(`{"wp_cli_version":%q,"php_version":"8.3.1"}`, tt.version)
 			// A version that can't be read gets no --context.
 			r := pluginRunner(t, "3.0").Answer(cliInfoArgv, Output{Stdout: info}).
-				Answer(acme.Args(true, "plugin", "list"), Output{Stdout: fixture(t, "3.0", "plugin_list.json")})
+				Answer(pluginList2Argv, Output{Stdout: fixture(t, "2.12", "plugin_list.json")}).
+				Answer(acme.Args(true, "plugin", "list"), Output{Stdout: fixture(t, "2.12", "plugin_list.json")})
 			res, err := testSet(t, r).listPlugins().Execute(context.Background(), nil)
 			require.NoError(t, err)
 			assert.Equal(t, tt.old, res.Facts.Plugins.MayBeBlocked)
@@ -242,18 +265,19 @@ func TestListPluginsFailsWhenCLIInfoFails(t *testing.T) {
 func TestListPluginsFatal(t *testing.T) {
 	for _, v := range wpVersions {
 		t.Run(v, func(t *testing.T) {
+			list, noCode, _ := pluginLists(v)
 			r := pluginRunner(t, v).
-				Answer(pluginListArgv, errorFixture(t, v, "error_fatal.txt")).
-				Answer(pluginListNoCodeArgv, Output{Stdout: fixture(t, v, "plugin_list.json")})
+				Answer(list, errorFixture(t, v, "error_fatal.txt")).
+				Answer(noCode, Output{Stdout: fixture(t, v, "plugin_list.json")})
 
 			res, err := testSet(t, r).listPlugins().Execute(context.Background(), nil)
 
 			require.NoError(t, err)
 			if v == "2.10" {
-				assert.Equal(t, [][]string{cliInfoArgv, pluginListArgv, pluginListNoCodeArgv}, argvs(r),
+				assert.Equal(t, [][]string{cliInfoArgv, list, noCode}, argvs(r),
 					"WP-CLI 2.10 reports no blocked update, so no requirement to check")
 			} else {
-				assert.Equal(t, [][]string{cliInfoArgv, pluginListArgv, pluginListNoCodeArgv, coreVersionArgv}, argvs(r),
+				assert.Equal(t, [][]string{cliInfoArgv, list, noCode, coreVersionArgv}, argvs(r),
 					"the blocked update names a WordPress version")
 			}
 			assert.Equal(t, 60*time.Second, r.Calls[2].Timeout)
@@ -468,7 +492,7 @@ func TestListPluginsUnknownWPCLIVersion(t *testing.T) {
 	info := `{"wp_cli_version":"not-a-version","php_version":"8.3.1"}`
 	// A version that can't be read gets no --context.
 	r := pluginRunner(t, "3.0").Answer(cliInfoArgv, Output{Stdout: info}).
-		Answer(acme.Args(true, "plugin", "list"), Output{Stdout: fixture(t, "3.0", "plugin_list.json")})
+		Answer(acme.Args(true, "plugin", "list"), Output{Stdout: fixture(t, "2.12", "plugin_list.json")})
 
 	res, err := testSet(t, r).listPlugins().Execute(context.Background(), nil)
 
@@ -501,7 +525,8 @@ func TestListPluginsPremiumUpdateHeldBack(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.version, func(t *testing.T) {
-			r := pluginRunner(t, tt.version).Answer(pluginListArgv, Output{Stdout: tt.list}).
+			list, _, _ := pluginLists(tt.version)
+			r := pluginRunner(t, tt.version).Answer(list, Output{Stdout: tt.list}).
 				Answer(coreVersionArgv, Output{Stdout: "7.2\n"})
 
 			res, err := testSet(t, r).listPlugins().Execute(context.Background(), nil)
@@ -516,4 +541,115 @@ func TestListPluginsPremiumUpdateHeldBack(t *testing.T) {
 			assert.Contains(t, res.Content, "- acme-pro 2.1.0 (active): update 2.2.0 blocked: the site meets the requirements WP-CLI printed (PHP 7.4 and WordPress 6.0)")
 		})
 	}
+}
+
+// TestListPluginsAsksWPCLI3WhyAnUpdateIsUnavailable checks which WP-CLI
+// versions are asked for update_unavailable_reason. 3.0 reports it per row.
+// 2.12 has the field, but names a WordPress version for every held-back
+// update and can carry a reason over from the row before, and 2.10 has no
+// such field: their lists keep the default columns.
+func TestListPluginsAsksWPCLI3WhyAnUpdateIsUnavailable(t *testing.T) {
+	tests := []struct {
+		version string
+		want    []string
+	}{
+		{"3.0.0", pluginListArgv},
+		{"3.0.1", pluginListArgv},
+		{"3.1.0-alpha-1a2b3c4", pluginListArgv},
+		{"2.12.0", pluginList2Argv},
+		{"2.10.0", pluginList2Argv},
+	}
+	for _, tt := range tests {
+		t.Run(tt.version, func(t *testing.T) {
+			info := fmt.Sprintf(`{"wp_cli_version":%q,"php_version":"8.3.38"}`, tt.version)
+			r := newFakeRunner(t).Answer(cliInfoArgv, Output{Stdout: info}).
+				Answer(tt.want, Output{Stdout: `[{"name":"acme-ok","status":"active","update":"none","version":"1.0","update_version":""}]`})
+
+			_, err := testSet(t, r).listPlugins().Execute(context.Background(), nil)
+
+			require.NoError(t, err)
+			assert.Equal(t, [][]string{cliInfoArgv, tt.want}, argvs(r))
+		})
+	}
+}
+
+// TestListPluginsReadsWPCLI3sReason checks each reason that WP-CLI 3.0 gives
+// for an unavailable plugin update (Plugin_Command::get_item_list): an
+// update's PHP requirement, and for an update that the update check holds
+// back, the WordPress requirement, no download package, or neither. The
+// fixtures' WP-CLI runs PHP 8.3.38, and WordPress is 7.2.
+func TestListPluginsReadsWPCLI3sReason(t *testing.T) {
+	const noPackage = "Update file not provided. Contact author for more details"
+	row := func(requires, requiresPHP, reason string) string {
+		return fmt.Sprintf(`[{"name":"acme-pro","status":"active","update":"unavailable","version":"2.1.0","update_version":"2.2.0",`+
+			`"requires":%q,"requires_php":%q,"update_unavailable_reason":%q}]`, requires, requiresPHP, reason)
+	}
+	tests := []struct {
+		name     string
+		list     string
+		want     domain.UpdateBlock
+		wantLine string
+	}{
+		{
+			"PHP requirement", row("6.0", "8.4", "This update requires PHP version 8.4, but the version installed is 8.3.38."),
+			domain.UpdateBlock{Kind: "plugin", Name: "acme-pro", RequiresPHP: "8.4"},
+			"- acme-pro 2.1.0 (active): update 2.2.0 blocked: needs PHP 8.4",
+		},
+		{
+			"WordPress requirement", row("7.3", "7.4", "This update requires WordPress version 7.3, but the version installed is 7.2."),
+			domain.UpdateBlock{Kind: "plugin", Name: "acme-pro", RequiresWP: "7.3"},
+			"- acme-pro 2.1.0 (active): update 2.2.0 blocked: needs WordPress 7.3",
+		},
+		{
+			"no download package", row("6.0", "7.4", noPackage),
+			domain.UpdateBlock{Kind: "plugin", Name: "acme-pro", NoPackage: true},
+			"- acme-pro 2.1.0 (active): update 2.2.0 blocked: the site meets the requirements WP-CLI printed (PHP 7.4 and WordPress 6.0); " +
+				`no update file is provided (WP-CLI: "Update file not provided")`,
+		},
+		{
+			// WP-CLI checks a held-back update's WordPress requirement, but
+			// not its PHP one, before the package.
+			"no download package and a PHP requirement", row("6.0", "8.4", noPackage),
+			domain.UpdateBlock{Kind: "plugin", Name: "acme-pro", RequiresPHP: "8.4", NoPackage: true},
+			`- acme-pro 2.1.0 (active): update 2.2.0 blocked: needs PHP 8.4; no update file is provided (WP-CLI: "Update file not provided")`,
+		},
+		{
+			"held back with a package", row("6.0", "7.4", "Update not available"),
+			domain.UpdateBlock{Kind: "plugin", Name: "acme-pro"},
+			"- acme-pro 2.1.0 (active): update 2.2.0 blocked: the site meets the requirements WP-CLI printed (PHP 7.4 and WordPress 6.0)",
+		},
+		{
+			"no reason", row("6.0", "7.4", ""),
+			domain.UpdateBlock{Kind: "plugin", Name: "acme-pro"},
+			"- acme-pro 2.1.0 (active): update 2.2.0 blocked: the site meets the requirements WP-CLI printed (PHP 7.4 and WordPress 6.0)",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := pluginRunner(t, "3.0").Answer(pluginListArgv, Output{Stdout: tt.list}).
+				Answer(coreVersionArgv, Output{Stdout: "7.2\n"})
+
+			res, err := testSet(t, r).listPlugins().Execute(context.Background(), nil)
+
+			require.NoError(t, err)
+			assert.Equal(t, []domain.UpdateBlock{tt.want}, res.Facts.PluginBlocks.Items)
+			assert.Equal(t, tt.wantLine, strings.Split(res.Content, "\n")[1])
+		})
+	}
+}
+
+// TestListPluginsIgnoresTheReasonBeforeWPCLI3 checks that a reason in the list
+// of an older WP-CLI, such as a 2.12 reason carried over from the row before,
+// changes nothing.
+func TestListPluginsIgnoresTheReasonBeforeWPCLI3(t *testing.T) {
+	list := `[{"name":"acme-pro","status":"active","update":"unavailable","version":"2.1.0","update_version":"2.2.0",` +
+		`"requires":"6.0","requires_php":"7.4","update_unavailable_reason":"Update file not provided. Contact author for more details"}]`
+	r := pluginRunner(t, "2.12").Answer(pluginList2Argv, Output{Stdout: list}).
+		Answer(coreVersionArgv, Output{Stdout: "7.2\n"})
+
+	res, err := testSet(t, r).listPlugins().Execute(context.Background(), nil)
+
+	require.NoError(t, err)
+	assert.Equal(t, []domain.UpdateBlock{{Kind: "plugin", Name: "acme-pro"}}, res.Facts.PluginBlocks.Items)
+	assert.NotContains(t, res.Content, "Update file not provided")
 }

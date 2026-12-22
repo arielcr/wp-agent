@@ -246,7 +246,7 @@ func fullFacts() domain.Facts {
 			MayBeBlocked: true,
 		},
 		PluginBlocks: &domain.UpdateBlockFacts{
-			Items: []domain.UpdateBlock{{Kind: "plugin", Name: "acme-seo", RequiresPHP: "8.1", RequiresWP: "6.6"}},
+			Items: []domain.UpdateBlock{{Kind: "plugin", Name: "acme-seo", RequiresPHP: "8.1", RequiresWP: "6.6", NoPackage: true}},
 		},
 		CodeLoad: &domain.CodeLoadFacts{FatalError: "boom"},
 		Themes: &domain.ThemeFacts{
@@ -254,7 +254,7 @@ func fullFacts() domain.Facts {
 			MayBeBlocked: true,
 		},
 		ThemeBlocks: &domain.UpdateBlockFacts{
-			Items: []domain.UpdateBlock{{Kind: "theme", Name: "acme-theme", RequiresPHP: "8.1", RequiresWP: "6.6"}},
+			Items: []domain.UpdateBlock{{Kind: "theme", Name: "acme-theme", RequiresPHP: "8.1", RequiresWP: "6.6", NoPackage: true}},
 		},
 		Tables: &domain.TableFacts{Items: []domain.Table{{Name: "wp_posts", Suffix: "posts", Bytes: 10}}},
 		Options: &domain.OptionFacts{

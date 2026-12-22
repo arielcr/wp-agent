@@ -232,6 +232,10 @@ type UpdateBlock struct {
 	Name        string
 	RequiresPHP string
 	RequiresWP  string
+	// NoPackage is true when WP-CLI reports that the update comes with no file
+	// to install it from ("Update file not provided"), which only WP-CLI 3.x
+	// says, and only for plugins.
+	NoPackage bool
 }
 
 // UpdateBlockFacts lists blocked updates. Plugins and themes each have their

@@ -147,6 +147,14 @@ func extensionUpdates(ruleID, noun string, items []domain.Extension, mayBeBlocke
 		fmt.Sprintf("Back up the site, then update the %ss and check the site afterwards. Updates often carry security fixes.", noun))}
 }
 
+// What the blocked-update findings say about an update with no download file,
+// which WP-CLI 3.x reports for plugins only.
+const (
+	noPackageQuote = `"Update file not provided"`
+	licenseCause   = "a premium plugin whose license isn't active on this site or doesn't cover the update"
+	staysOld       = " Until then it stays on its current version and misses the fixes."
+)
+
 func blockedUpdates(f domain.Facts) []domain.Finding {
 	blocks := slices.Concat(f.PluginBlocks.Items, f.ThemeBlocks.Items)
 	slices.SortFunc(blocks, func(a, b domain.UpdateBlock) int {
@@ -164,12 +172,23 @@ func blockedUpdates(f domain.Facts) []domain.Finding {
 			needs = append(needs, "WordPress "+b.RequiresWP)
 			steps = append(steps, "update WordPress to "+b.RequiresWP+" or later")
 		}
-		detail, rec := unexplainedBlock(b)
-		if len(needs) > 0 {
+		var detail, rec string
+		switch {
+		case len(needs) > 0:
 			detail = fmt.Sprintf("The %s %s has an update that needs %s, which this site doesn't meet.", b.Kind, b.Name, strings.Join(needs, " and "))
+			if b.NoPackage {
+				detail += " WP-CLI also reports that the update comes with no file to install it from (" + noPackageQuote + "), which usually means " +
+					licenseCause + "."
+				steps = append(steps, "activate the plugin's license for this site")
+			}
 			first := strings.Join(steps, " and ")
-			rec = strings.ToUpper(first[:1]) + first[1:] + ", then update the " + b.Kind +
-				". Until then it stays on its current version and misses the fixes."
+			rec = strings.ToUpper(first[:1]) + first[1:] + ", then update the " + b.Kind + "." + staysOld
+		case b.NoPackage:
+			detail = fmt.Sprintf("The %s %s has an update, but WP-CLI reports that it comes with no file to install it from (%s). "+
+				"This usually means %s.", b.Kind, b.Name, noPackageQuote, licenseCause)
+			rec = "Activate the plugin's license for this site, or download the update from the vendor's site and install it." + staysOld
+		default:
+			detail, rec = unexplainedBlock(b)
 		}
 		id := b.Name
 		if b.Kind == "theme" {
@@ -183,22 +202,23 @@ func blockedUpdates(f domain.Facts) []domain.Finding {
 
 // unexplainedBlock words a block that names no unmet requirement: WP-CLI marked
 // the update unavailable and the site meets every requirement it printed.
-// WP-CLI's list doesn't give the reason, so the text says what its source
-// shows. A plugin is marked unavailable when the update check holds its update
-// back: because of the WordPress version, which the requirements would show, or
-// because it is a premium plugin whose license doesn't cover the update. A
-// theme is marked unavailable only for a PHP or WordPress requirement.
+// WP-CLI's list gives no reason before 3.0, and on 3.x none that names a cause
+// unless the update has no download file (NoPackage), so the text says what its
+// source shows. A plugin is marked unavailable when the update check holds its
+// update back: because of the WordPress version, which the requirements would
+// show, or because it is a premium plugin whose license doesn't cover the
+// update. A theme is marked unavailable only for a PHP or WordPress
+// requirement.
 func unexplainedBlock(b domain.UpdateBlock) (detail, rec string) {
-	const stays = " Until then it stays on its current version and misses the fixes."
 	if b.Kind == "theme" {
 		return fmt.Sprintf("The theme %s has an update that WP-CLI marks unavailable. WP-CLI does that for a theme "+
 				"only when the update needs a newer PHP or WordPress than the site runs, but the site meets "+
 				"every requirement WP-CLI printed, so this check can't tell what blocks it.", b.Name),
-			"Check the requirements of the update on the theme's changelog or the developer's site, then update the theme." + stays
+			"Check the requirements of the update on the theme's changelog or the developer's site, then update the theme." + staysOld
 	}
 	return fmt.Sprintf("The %s %s has an update that WP-CLI marks unavailable, and the site meets every requirement WP-CLI printed. "+
 			"WP-CLI's list doesn't say why. A likely cause, which WP-CLI's source names: a paid plugin whose update "+
 			"the license doesn't cover, so the vendor's update check doesn't offer it to this site.", b.Kind, b.Name),
 		"Check that the plugin's license is active and covers this site, or update it from the vendor's site. " +
-			"If it isn't a premium plugin, check its changelog for the reason." + stays
+			"If it isn't a premium plugin, check its changelog for the reason." + staysOld
 }

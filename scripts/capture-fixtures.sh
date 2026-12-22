@@ -88,7 +88,7 @@ capture_version() {
   run_wp 33 "$site" "${wp[@]}" config list WP_DEBUG WP_DEBUG_LOG WP_DEBUG_DISPLAY WP_CONTENT_DIR MULTISITE table_prefix --strict "${json[@]}" "${common[@]}" "${skip[@]}" >"$d/config_list.json"
   run_wp 33 "$site" "${wp[@]}" theme list --status=active --skip-update-check "${json[@]}" "${context[@]}" "${common[@]}" "${skip[@]}" >"$d/theme_list_active.json"
   run_wp 33 "$site" "${wp[@]}" core check-update "${json[@]}" "${context[@]}" "${common[@]}" "${skip[@]}" >"$d/core_check_update.json"
-  run_wp 33 "$site" "${wp[@]}" plugin list "${json[@]}" "${context[@]}" "${common[@]}" >"$d/plugin_list.json"
+  run_wp 33 "$site" "${wp[@]}" plugin list ${plugin_fields[@]+"${plugin_fields[@]}"} "${json[@]}" "${context[@]}" "${common[@]}" >"$d/plugin_list.json"
   run_wp 33 "$site" "${wp[@]}" theme list "${json[@]}" "${context[@]}" "${common[@]}" >"$d/theme_list.json"
   run_wp 33 "$site" "${wp[@]}" db size --tables --all-tables-with-prefix "${json[@]}" "${context[@]}" "${common[@]}" "${skip[@]}" >"$d/db_size.json"
   run_wp 33 "$site" "${wp[@]}" option list --fields=option_name,size_bytes,autoload "${json[@]}" "${context[@]}" "${common[@]}" "${skip[@]}" >"$d/option_list.json"
@@ -103,7 +103,11 @@ capture_version() {
   result 33 "$site" "${wp[@]}" --require=/tmp/acme-fatal-demo.php plugin list --path="$site" "${json[@]}" "${context[@]}" --no-color >"$d/error_fatal.txt"
 }
 
+# wp-agent asks WP-CLI 3.x why each plugin update is unavailable. Before 3.0
+# that reason is wrong or missing, so the list keeps its default columns.
+plugin_fields=(--fields=name,status,update,version,update_version,requires,requires_php,update_unavailable_reason)
 capture_version wpcli-3.0 wp
+plugin_fields=()
 for v in "${phar_versions[@]}"; do
   capture_version "wpcli-${v%.*}" php "/tmp/wp-cli-$v.phar"
 done

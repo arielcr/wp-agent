@@ -7,6 +7,7 @@ All notable changes to this project are documented here. The format follows [Kee
 ### Changed
 
 - `wp-agent --help` opens with the tagline, "An AI agent for WordPress sites, written in Go.", and says what `audit` and `ask` do.
+- On WP-CLI 3.x, `list_plugins` asks WP-CLI why an update is unavailable. When the update comes with no file to install it from ("Update file not provided"), the blocked-update finding says so as a fact, with the usual cause, a premium license that isn't active on the site, instead of naming it only as a likely cause. WP-CLI 2.12 and 2.10 work as before.
 
 ### Fixed
 

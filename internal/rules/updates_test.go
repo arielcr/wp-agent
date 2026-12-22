@@ -151,6 +151,17 @@ func TestBlockedUpdate(t *testing.T) {
 		assert.Equal(t, "Ask the host for PHP 8.4 or later, then update the plugin. "+
 			"Until then it stays on its current version and misses the fixes.", got[0].Recommendation)
 	})
+	t.Run("php requirement and no update file", func(t *testing.T) {
+		got := run(t, "blocked-update", blocks([]domain.UpdateBlock{{Kind: "plugin", Name: "acme-pro", RequiresPHP: "8.4", NoPackage: true}}, nil))
+		require.Len(t, got, 1)
+		assert.Equal(t, "blocked-update/acme-pro", got[0].ID)
+		assert.Equal(t, domain.SeverityWarning, got[0].Severity)
+		assert.Equal(t, "The plugin acme-pro has an update that needs PHP 8.4, which this site doesn't meet. "+
+			`WP-CLI also reports that the update comes with no file to install it from ("Update file not provided"), `+
+			"which usually means a premium plugin whose license isn't active on this site or doesn't cover the update.", got[0].Detail)
+		assert.Equal(t, "Ask the host for PHP 8.4 or later and activate the plugin's license for this site, then update the plugin. "+
+			"Until then it stays on its current version and misses the fixes.", got[0].Recommendation)
+	})
 	t.Run("wordpress requirement", func(t *testing.T) {
 		got := run(t, "blocked-update", blocks([]domain.UpdateBlock{{Kind: "plugin", Name: "acme-forms", RequiresWP: "7.0"}}, nil))
 		require.Len(t, got, 1)
@@ -196,6 +207,21 @@ func TestBlockedUpdateWithMetRequirements(t *testing.T) {
 			},
 			advice: []string{"license is active", "update it from the vendor's site", "changelog"},
 			absent: []string{"Check the plugin's changelog for the reason"},
+		},
+		{
+			// WP-CLI 3.x says so: "Update file not provided".
+			name: "plugin: no update file",
+			facts: domain.Facts{
+				PluginBlocks: &domain.UpdateBlockFacts{Items: []domain.UpdateBlock{{Kind: "plugin", Name: "acme-pro", NoPackage: true}}},
+				ThemeBlocks:  &domain.UpdateBlockFacts{},
+			},
+			id: "blocked-update/acme-pro",
+			detail: []string{
+				"The plugin acme-pro has an update, but WP-CLI reports that it comes with no file to install it from (\"Update file not provided\").",
+				"usually means a premium plugin whose license isn't active on this site or doesn't cover the update",
+			},
+			advice: []string{"Activate the plugin's license for this site", "download the update from the vendor's site"},
+			absent: []string{"likely cause", "doesn't say why", "changelog"},
 		},
 		{
 			name: "theme: WP-CLI only blocks a theme for a requirement",
