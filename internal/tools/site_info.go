@@ -41,11 +41,7 @@ func (t *siteInfo) Execute(ctx context.Context, raw json.RawMessage) (agent.Resu
 	}
 	s := t.set
 
-	out, err := s.run(ctx, Command{Argv: s.env.WP.CoreVersion()})
-	if err != nil {
-		return agent.Result{}, withStep("read the WordPress version", err)
-	}
-	wp, err := wpcli.ParseVersion(out.Stdout)
+	wp, err := s.coreVersion(ctx)
 	if err != nil {
 		return agent.Result{}, withStep("read the WordPress version", err)
 	}

@@ -303,6 +303,7 @@ A narrowing parameter changes only what the model reads, never the facts. Otherw
   - `blocked-update` is not evaluated, with the reason "WP-CLI version too old". This doesn't affect the exit code;
   - `plugin-updates` and `theme-updates` say that some updates may not be installable;
   - output differences are handled, such as empty output instead of an empty list when core is up to date.
+- A blocked update names only the requirements the site doesn't meet. WP-CLI prints the requirements of the update, or of the installed version when the update has none, whether the site meets them or not. They are compared with the PHP version WP-CLI runs with and with `wp core version`, which is read only when a block names a WordPress version, and only once per run. A version that can't be read keeps the requirement as printed.
 - Calls use `--skip-plugins --skip-themes`, so an audit runs as little site code as possible. The exception is `list_plugins` and `list_themes`, because commercial plugins only report updates when loaded. If `list_plugins` hits a PHP fatal error, it retries with both flags and records a code load failure, which is itself a finding. Timeouts and kills are tool failures, not findings.
 - `wp` is found through the remote `PATH`. Non-interactive SSH sessions often have a reduced one, so `wp_path` can give an absolute path.
 - `--allow-root` is never passed, because it would run site code as root. The error tells the user to connect as the site's owner.

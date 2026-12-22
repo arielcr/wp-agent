@@ -87,24 +87,61 @@ func TestListPluginsOrdersWhatNeedsAttentionFirst(t *testing.T) {
 	}, names)
 }
 
-func TestListPluginsBlockKeepsRequirementsAsPrinted(t *testing.T) {
-	list := `[{"name":"acme-seo","status":"active","update":"unavailable","version":"1.0","update_version":"3.1","requires":"6.9","requires_php":"8.2"},
+func TestListPluginsBlockNamesOnlyUnmetRequirements(t *testing.T) {
+	// WP-CLI prints the requirements of an update, or of the installed version
+	// when the update has none, whether the site meets them or not. The
+	// fixture's WP-CLI runs PHP 8.3.38, and WordPress is 7.2.
+	list := `[{"name":"acme-forms","status":"active","update":"unavailable","version":"1.4.0","update_version":"2.0.0","requires":"6.5","requires_php":"8.4"},
+	{"name":"acme-seo","status":"active","update":"unavailable","version":"1.0","update_version":"3.1","requires":"7.3","requires_php":"8.2"},
 	{"name":"acme-shop","status":"inactive","update":"unavailable","version":"1.0","update_version":"2.0","requires":"6.9.1","requires_php":""},
 	{"name":"acme-odd","status":"inactive","update":"unavailable","version":"1.0","update_version":"2.0"}]`
-	r := pluginRunner(t, "3.0").Answer(pluginListArgv, Output{Stdout: list})
+	r := pluginRunner(t, "3.0").Answer(pluginListArgv, Output{Stdout: list}).
+		Answer(coreVersionArgv, Output{Stdout: "7.2\n"})
 
 	res, err := testSet(t, r).listPlugins().Execute(context.Background(), nil)
 
 	require.NoError(t, err)
 	assert.Equal(t, []domain.UpdateBlock{
-		{Kind: "plugin", Name: "acme-seo", RequiresPHP: "8.2", RequiresWP: "6.9"},
-		{Kind: "plugin", Name: "acme-shop", RequiresWP: "6.9.1"},
+		{Kind: "plugin", Name: "acme-forms", RequiresPHP: "8.4"},
+		{Kind: "plugin", Name: "acme-seo", RequiresWP: "7.3"},
+		{Kind: "plugin", Name: "acme-shop"},
 		{Kind: "plugin", Name: "acme-odd"},
 	}, res.Facts.PluginBlocks.Items)
+	assert.Equal(t, 1, r.Count(coreVersionArgv), "the WordPress version is read once")
+	assert.Contains(t, res.Content, "- acme-forms 1.4.0 (active): update 2.0.0 blocked: needs PHP 8.4\n")
+	assert.Contains(t, res.Content, "- acme-seo 1.0 (active): update 3.1 blocked: needs WordPress 7.3\n")
+	assert.Contains(t, res.Content, "- acme-shop 1.0 (inactive): update 2.0 blocked: the site meets the requirements WP-CLI printed (WordPress 6.9.1)")
+	assert.Contains(t, res.Content, "- acme-odd 1.0 (inactive): update 2.0 blocked: no requirement was reported")
+	assert.Equal(t, "4 plugins, 4 blocked", res.Summary)
+}
+
+func TestListPluginsBlockKeepsRequirementsItCantCheck(t *testing.T) {
+	list := `[{"name":"acme-seo","status":"active","update":"unavailable","version":"1.0","update_version":"3.1","requires":"6.9","requires_php":"8.2"}]`
+	r := newFakeRunner(t).
+		Answer(cliInfoArgv, Output{Stdout: `{"wp_cli_version":"3.0.1"}`}).
+		Answer(pluginListArgv, Output{Stdout: list}).
+		Answer(coreVersionArgv, Output{ExitCode: 1, Stderr: "Error: no version"})
+
+	res, err := testSet(t, r).listPlugins().Execute(context.Background(), nil)
+
+	require.NoError(t, err, "the requirements are kept as printed")
+	assert.Equal(t, []domain.UpdateBlock{{Kind: "plugin", Name: "acme-seo", RequiresPHP: "8.2", RequiresWP: "6.9"}},
+		res.Facts.PluginBlocks.Items)
 	assert.Contains(t, res.Content, "update 3.1 blocked: needs PHP 8.2 and WordPress 6.9")
-	assert.Contains(t, res.Content, "update 2.0 blocked: needs WordPress 6.9.1")
-	assert.Contains(t, res.Content, "update 2.0 blocked: no requirement was reported")
-	assert.Equal(t, "3 plugins, 3 blocked", res.Summary)
+}
+
+func TestListPluginsReusesTheWordPressVersionOfSiteInfo(t *testing.T) {
+	list := `[{"name":"acme-forms","status":"active","update":"unavailable","version":"1.4.0","update_version":"2.0.0","requires":"6.5","requires_php":"8.4"}]`
+	r := siteRunner(t, "3.0").Answer(pluginListArgv, Output{Stdout: list})
+	s := testSet(t, r)
+
+	_, err := s.siteInfo().Execute(context.Background(), nil)
+	require.NoError(t, err)
+	res, err := s.listPlugins().Execute(context.Background(), nil)
+
+	require.NoError(t, err)
+	assert.Equal(t, []domain.UpdateBlock{{Kind: "plugin", Name: "acme-forms", RequiresPHP: "8.4"}}, res.Facts.PluginBlocks.Items)
+	assert.Equal(t, 1, r.Count(coreVersionArgv))
 }
 
 func TestListPluginsOldWPCLI(t *testing.T) {
@@ -354,7 +391,7 @@ func TestListPluginsSkipsNoise(t *testing.T) {
 func TestListPluginsToleratesOddColumns(t *testing.T) {
 	list := `[
 	{"name":"acme-num","status":"active","update":"available","version":5.1,"update_version":6,"requires":null,"requires_php":7.4},
-	{"name":"acme-bool","status":"inactive","update":"unavailable","version":true,"update_version":false,"requires":false,"requires_php":"8.0"},
+	{"name":"acme-bool","status":"inactive","update":"unavailable","version":true,"update_version":false,"requires":false,"requires_php":"8.4"},
 	{"name":"acme-ok","status":"active","update":"none","version":"1.0","update_version":""}]`
 	r := pluginRunner(t, "3.0").Answer(pluginListArgv, Output{Stdout: list})
 
@@ -366,7 +403,7 @@ func TestListPluginsToleratesOddColumns(t *testing.T) {
 		{Name: "acme-bool", Status: "inactive"},
 		{Name: "acme-ok", Status: "active", Version: "1.0"},
 	}, res.Facts.Plugins.Items)
-	assert.Equal(t, []domain.UpdateBlock{{Kind: "plugin", Name: "acme-bool", RequiresPHP: "8.0"}}, res.Facts.PluginBlocks.Items)
+	assert.Equal(t, []domain.UpdateBlock{{Kind: "plugin", Name: "acme-bool", RequiresPHP: "8.4"}}, res.Facts.PluginBlocks.Items)
 }
 
 func TestListPluginsShowsUnknownUpdateStatus(t *testing.T) {

@@ -84,9 +84,10 @@ type Env struct {
 type Set struct {
 	env Env
 
-	info    *cliInfoData
-	consts  *wpConstants
-	options []optionEntry
+	info      *cliInfoData
+	wpVersion string
+	consts    *wpConstants
+	options   []optionEntry
 	// codeSearches counts the find_in_code calls of the run.
 	codeSearches int
 }
@@ -153,6 +154,24 @@ func (s *Set) cliInfo(ctx context.Context) (cliInfoData, error) {
 	}
 	s.info = &info
 	return info, nil
+}
+
+// coreVersion returns the WordPress version that "wp core version" prints. The
+// first success is kept.
+func (s *Set) coreVersion(ctx context.Context) (string, error) {
+	if s.wpVersion != "" {
+		return s.wpVersion, nil
+	}
+	out, err := s.run(ctx, Command{Argv: s.env.WP.CoreVersion()})
+	if err != nil {
+		return "", err
+	}
+	v, err := wpcli.ParseVersion(out.Stdout)
+	if err != nil {
+		return "", err
+	}
+	s.wpVersion = v
+	return v, nil
 }
 
 // configNames are the constants the audit reads. Database credentials, keys

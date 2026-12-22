@@ -48,16 +48,18 @@ func TestListThemes(t *testing.T) {
 }
 
 func TestListThemesBlockedAndAvailable(t *testing.T) {
-	list := `[{"name":"acme-theme","status":"active","update":"unavailable","version":"1.0","update_version":"2.0","requires":"","requires_php":"99.0"},
+	list := `[{"name":"acme-theme","status":"active","update":"unavailable","version":"1.0","update_version":"2.0","requires":"6.5","requires_php":"8.4"},
 	{"name":"acme-child","status":"parent","update":"available","version":"1.0","update_version":"1.1"}]`
-	r := themeRunner(t, "3.0").Answer(themeListArgv, Output{Stdout: list})
+	r := themeRunner(t, "3.0").Answer(themeListArgv, Output{Stdout: list}).
+		Answer(coreVersionArgv, Output{Stdout: "7.2\n"})
 
 	res, err := testSet(t, r).listThemes().Execute(context.Background(), nil)
 
 	require.NoError(t, err)
-	assert.Equal(t, []domain.UpdateBlock{{Kind: "theme", Name: "acme-theme", RequiresPHP: "99.0"}}, res.Facts.ThemeBlocks.Items)
+	assert.Equal(t, []domain.UpdateBlock{{Kind: "theme", Name: "acme-theme", RequiresPHP: "8.4"}}, res.Facts.ThemeBlocks.Items,
+		"WordPress 7.2 meets the update's 6.5")
 	assert.Equal(t, "2 themes, 1 update, 1 blocked", res.Summary)
-	assert.Contains(t, res.Content, "- acme-theme 1.0 (active): update 2.0 blocked: needs PHP 99.0")
+	assert.Contains(t, res.Content, "- acme-theme 1.0 (active): update 2.0 blocked: needs PHP 8.4\n")
 	assert.Contains(t, res.Content, "2 themes: 1 active, 1 other.")
 }
 

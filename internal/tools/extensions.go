@@ -74,6 +74,9 @@ type listedExtension struct {
 	newVersion string
 	hasUpdate  bool
 	block      *domain.UpdateBlock
+	// met are the requirements of a blocked update that WP-CLI printed and the
+	// site meets, such as "WordPress 6.5". The block leaves them out.
+	met []string
 	// otherUpdate is an "update" value that is not one of the known ones,
 	// shown as printed.
 	otherUpdate string
@@ -137,6 +140,7 @@ func (s *Set) readExtensions(ctx context.Context, noun string) (extensionList, e
 	for _, r := range rows {
 		l.items = append(l.items, l.classify(r))
 	}
+	s.dropMetRequirements(ctx, info.PHPVersion, l.items)
 	if l.old {
 		l.notices = append(l.notices, oldNotice(info.WPCLIVersion))
 	}
@@ -144,6 +148,42 @@ func (s *Set) readExtensions(ctx context.Context, noun string) (extensionList, e
 		l.notices = append(l.notices, staleNotice)
 	}
 	return l, nil
+}
+
+// dropMetRequirements moves the requirements that the site meets out of each
+// blocked update. WP-CLI prints the requirements of an update, or of the
+// installed version when the update has none, whether the site meets them or
+// not: it blocks an update for one of them, or for a reason it doesn't print.
+// They are compared with the PHP version that WP-CLI runs with and with the
+// WordPress version, which is read only if a block names one. A version that
+// can't be read keeps the requirement, as printed.
+func (s *Set) dropMetRequirements(ctx context.Context, php string, items []listedExtension) {
+	var wp string
+	var wpRead bool
+	for i := range items {
+		e := &items[i]
+		if e.block == nil {
+			continue
+		}
+		if req := e.block.RequiresPHP; req != "" && wpcli.AtLeast(php, req) {
+			e.met = append(e.met, "PHP "+req)
+			e.block.RequiresPHP = ""
+		}
+		req := e.block.RequiresWP
+		if req == "" {
+			continue
+		}
+		if !wpRead {
+			// A failure leaves the requirement as printed. The list itself was
+			// read, and a lost connection fails the next command anyway.
+			wp, _ = s.coreVersion(ctx)
+			wpRead = true
+		}
+		if wpcli.AtLeast(wp, req) {
+			e.met = append(e.met, "WordPress "+req)
+			e.block.RequiresWP = ""
+		}
+	}
 }
 
 // oldNotice warns that blocked updates can't be detected. It is the same
@@ -340,15 +380,16 @@ func (e listedExtension) line() string {
 		if e.newVersion != "" {
 			s += e.newVersion + " "
 		}
-		s += "blocked: " + needs(*e.block)
+		s += "blocked: " + needs(*e.block, e.met)
 	case e.otherUpdate != "":
 		s += fmt.Sprintf(": update status %q", e.otherUpdate)
 	}
 	return s
 }
 
-// needs says what a blocked update requires, as WP-CLI printed it.
-func needs(b domain.UpdateBlock) string {
+// needs says what a blocked update requires that the site doesn't meet, or,
+// when it meets every requirement WP-CLI printed, which ones those were.
+func needs(b domain.UpdateBlock, met []string) string {
 	var reqs []string
 	if b.RequiresPHP != "" {
 		reqs = append(reqs, "PHP "+b.RequiresPHP)
@@ -356,8 +397,11 @@ func needs(b domain.UpdateBlock) string {
 	if b.RequiresWP != "" {
 		reqs = append(reqs, "WordPress "+b.RequiresWP)
 	}
-	if len(reqs) == 0 {
-		return "no requirement was reported"
+	switch {
+	case len(reqs) > 0:
+		return "needs " + strings.Join(reqs, " and ")
+	case len(met) > 0:
+		return "the site meets the requirements WP-CLI printed (" + strings.Join(met, " and ") + ")"
 	}
-	return "needs " + strings.Join(reqs, " and ")
+	return "no requirement was reported"
 }

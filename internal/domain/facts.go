@@ -224,7 +224,9 @@ func (f *ThemeFacts) clone() *ThemeFacts {
 	return &c
 }
 
-// UpdateBlock is an update that cannot be applied on this site.
+// UpdateBlock is an update that cannot be applied on this site. RequiresPHP
+// and RequiresWP are the versions it needs that the site doesn't meet, or that
+// couldn't be checked. Both are empty when no requirement explains the block.
 type UpdateBlock struct {
 	Kind        string
 	Name        string
