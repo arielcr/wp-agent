@@ -106,7 +106,7 @@ func TestPageCacheMissOfAnAuthenticatedRequest(t *testing.T) {
 		{"authenticated miss is info", authedPage("X-Proxy-Cache", "MISS"), &want{
 			domain.SeverityInfo, authTitle,
 			[]string{"X-Proxy-Cache: MISS", "request was authenticated", "many caches skip", "may not happen for visitors"},
-			[]string{"without authentication", "logging out of the Basic Auth realm", "host's cache tools"},
+			[]string{"without the Basic Auth header", "host's cache tools", "may not be testable from outside"},
 		}},
 		{"authenticated hit says nothing", authedPage("X-Proxy-Cache", "HIT"), nil},
 		{"authenticated, no cache header", authedPage(), &want{

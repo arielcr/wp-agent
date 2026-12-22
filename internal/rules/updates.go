@@ -197,8 +197,8 @@ func unexplainedBlock(b domain.UpdateBlock) (detail, rec string) {
 			"Check the requirements of the update on the theme's changelog or the developer's site, then update the theme." + stays
 	}
 	return fmt.Sprintf("The %s %s has an update that WP-CLI marks unavailable, and the site meets every requirement WP-CLI printed. "+
-			"WP-CLI doesn't say why. The usual cause is a premium plugin whose license isn't active here or "+
-			"doesn't cover this update, so the vendor's update check doesn't offer it to this site.", b.Kind, b.Name),
+			"WP-CLI's list doesn't say why. A likely cause, which WP-CLI's source names: a paid plugin whose update "+
+			"the license doesn't cover, so the vendor's update check doesn't offer it to this site.", b.Kind, b.Name),
 		"Check that the plugin's license is active and covers this site, or update it from the vendor's site. " +
 			"If it isn't a premium plugin, check its changelog for the reason." + stays
 }

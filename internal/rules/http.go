@@ -102,8 +102,8 @@ func pageCacheMiss(f domain.Facts) []domain.Finding {
 				"Home page missed the cache on an authenticated request",
 				"The last request to the home page missed: "+strings.Join(misses, "; ")+". That request was authenticated "+
 					"(HTTP Basic Auth from http_auth), and many caches skip such requests, so the miss may not happen for visitors.",
-				"Check the page without authentication, for example in a browser after logging out of the Basic Auth realm, "+
-					"or with the host's cache tools. Look at the cache plugin's settings only if it misses there too.")}
+				"Check the page without the Basic Auth header, for example with the host's cache tools or from an address the server lets through without it. "+
+					"If the whole site needs Basic Auth, its cache may not be testable from outside.")}
 		}
 		return []domain.Finding{finding(rulePageCacheMiss, domain.SeverityWarning,
 			"Home page is not served from the cache",

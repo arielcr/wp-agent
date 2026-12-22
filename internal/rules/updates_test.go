@@ -192,7 +192,7 @@ func TestBlockedUpdateWithMetRequirements(t *testing.T) {
 			id: "blocked-update/acme-pro",
 			detail: []string{
 				"The plugin acme-pro has an update that WP-CLI marks unavailable",
-				"meets every requirement WP-CLI printed", "doesn't say why", "premium plugin", "license",
+				"meets every requirement WP-CLI printed", "WP-CLI's list doesn't say why", "A likely cause, which WP-CLI's source names", "paid plugin", "license",
 			},
 			advice: []string{"license is active", "update it from the vendor's site", "changelog"},
 			absent: []string{"Check the plugin's changelog for the reason"},
