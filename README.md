@@ -16,50 +16,54 @@ wp-agent ask --site staging "Why is the site slow?"
 
 ## What the output looks like
 
-<!-- TODO(v0.1.0): replace this sample and the measured run in "Cost" with real runs of the current demo at effort high. The sample below predates the demo's consistent seeded problems: its log named code that wasn't installed, and the blocked update asked for PHP 99.0. -->
-
-This is real output from the demo site in this repository, a fictional site with planted problems (`acme` plugins, `example.com`-style data). It was produced with `claude-sonnet-5-5`. To keep the README short, the sample shows 4 of the 12 findings and cuts 8: whole findings only, nothing else was edited. Each cut is marked in the output, and the header still counts all twelve.
+This is real output from the demo site in this repository, a fictional site with planted problems (`acme` plugins, `example.com`-style data). It was produced with `claude-sonnet-5-5` at the default effort, `high`. To keep the README short, the sample shows 4 of the 12 findings and cuts 8: whole findings only, nothing else was edited. Each cut is marked in the output, and the header still counts all twelve.
 
 Progress goes to standard error:
 
 ```
   ✓ site_info           WordPress 7.2, PHP 8.3.38, WP-CLI 3.0.1
   ✓ check_core_updates  up to date
-  ✓ list_plugins        5 plugins, 1 update, 1 blocked
-  ✓ list_themes         4 themes
+  ✓ list_plugins        6 plugins, 1 update, 1 blocked
+  ✓ list_themes         5 themes
   ✓ db_overview         13 tables, 2.5 MB autoloaded
-  ✓ list_cron_events    15 events, 15 hooks
-  ✓ read_error_log      26 entries in 3 groups, last fatal 2026-12-19
+  ✓ list_cron_events    16 events, 16 hooks
+  ✓ read_error_log      26 entries in 3 groups, last fatal 2026-12-20
   ✓ http_check          200, first byte in 1 ms
 Baseline   8 checks, 12 findings
 Investigating
-  → find_in_code("acme_forms_render_field")  no matches in installed code
+  → find_in_code("acme_forms_render_field")  1 match
+  → list_autoloaded_options(limit=10)  148 options, 2.5 MB
   → find_in_code("acme_cache_")      no matches in installed code
-  → list_autoloaded_options(limit=5)  144 options, 2.5 MB
-  → submit_report(summary="The site has a fatal error in a…", …)  4 explanations, 1 observation
+  → find_in_code("woocommerce")      9 matches
+  → read_error_log("acme-forms")     26 entries in 3 groups, last fatal 2026-12-20
+  → list_autoloaded_options(prefix="acme_cache_", limit=3)  19 options, 1.9 MB
+  → find_in_code("acme_cache")       no matches in installed code
+  → find_in_code("WP_CACHE")         37 matches
+  → submit_report(summary="The most urgent problem is a fa…", …)  12 explanations, 2 observations
 ```
 
 The report goes to standard output:
 
 ```
 Audit of demo (http://localhost:8080)
-2026-12-22 03:05 UTC. 8 checks, 12 findings: 1 critical, 5 warnings, 6 info.
+2026-12-22 19:29 UTC. 8 checks, 12 findings: 1 critical, 5 warnings, 6 info.
 
 CRITICAL  Fatal error last seen 2 days ago                     [rule: recent-fatal-errors]
           The log holds 1 fatal error (1 different). Latest of each:
-          - 2026-12-19 21:58 UTC, 1 time: PHP Fatal error: Uncaught Error: Call to undefined
+          - 2026-12-20 17:49 UTC, 1 time: PHP Fatal error: Uncaught Error: Call to undefined
             function acme_forms_render_field() in
             /var/www/html/wp-content/plugins/acme-forms/includes/render.php:42
           Next: The file named in the message belongs to a plugin or theme. Fix the cause first:
           update or replace that plugin or theme, and deactivate it meanwhile if it breaks the site.
-          Cause, per the model: The log shows a call to acme_forms_render_field(), which is
-                                undefined. find_in_code found no definition of that function in any
-                                installed code, even though the call is in
-                                acme-forms/includes/render.php. The likely reason is an incomplete
-                                or mismatched plugin file set, since the plugin is stuck at 1.4.0
-                                and the 2.0.0 update is blocked. This is an inference.
-          Advice, per the model: Reinstall a complete copy of acme-forms, or replace the plugin.
-                                 Deactivate it until then.
+          Cause, per the model: The log reports a call to acme_forms_render_field() at
+                                acme-forms/includes/render.php:42. find_in_code for that name finds
+                                only that one line, so no installed code defines the function. The
+                                call exists but the definition is missing, which fits a broken or
+                                incomplete plugin install or a partial update. This is an inference.
+                                Only one fatal was logged, on 2026-12-20.
+          Advice, per the model: Reinstall acme-forms 1.4.0 from a clean copy, or fix or replace it.
+                                 Deactivate it if the forms page is breaking. Check that the file
+                                 that should define the function is present.
 
 [2 more findings omitted]
 
@@ -69,11 +73,11 @@ WARNING   The error log can be read over HTTP                  [rule: public-err
           Next: Block web access to the file in the web server's configuration, or move the log
           outside the web root (point WP_DEBUG_LOG to a path there). Don't just delete it: it is the
           record of the site's errors.
-          Cause, per the model: The log is at wp-content/debug.log and Apache serves it.
-                                WP_DEBUG_LOG is reported off, so the file is probably left over from
-                                earlier debugging.
-          Advice, per the model: Deny access to the file in the Apache configuration, or move the
-                                 log outside the web root.
+          Cause, per the model: WP_DEBUG and WP_DEBUG_LOG are on and write to the default
+                                wp-content/debug.log (site_info). read_error_log confirms the file
+                                is readable over HTTP. It exposes paths and plugin names.
+          Advice, per the model: Block access to debug.log in the Apache configuration, or point
+                                 WP_DEBUG_LOG outside the web root. Turn WP_DEBUG off on production.
 
 WARNING   Autoloaded options are 2.5 MB                        [rule: autoload-size]
           WordPress loads autoloaded options on every request. They add up to 2.5 MB, over the 800
@@ -81,38 +85,51 @@ WARNING   Autoloaded options are 2.5 MB                        [rule: autoload-s
           kB), acme_cache_03 (100 kB).
           Next: Find which plugin owns the largest options (the name usually starts with its prefix)
           and clean them up or set them not to autoload. Back up the database first.
-          Cause, per the model: The options acme_cache_01 and following are 100 kB each and
-                                autoloaded. find_in_code found no installed plugin or theme using
-                                the prefix acme_cache_, so they appear to be orphaned data from
-                                something removed.
-          Advice, per the model: Back up the database, then delete these options or set them not to
-                                 autoload.
+          Cause, per the model: list_autoloaded_options shows 19 autoloaded options with the prefix
+                                acme_cache_, 1.9 MB in total. Each of the largest is 100 kB. That is
+                                most of the 2.5 MB. find_in_code finds no use of acme_cache in any
+                                installed plugin, theme or mu-plugin, so the owner is unknown. They
+                                are probably leftovers from a removed plugin or custom code. This is
+                                an inference.
+          Advice, per the model: After a database backup, confirm the owner. If nothing uses them,
+                                 delete them, or set autoload to no.
 
 WARNING   2 page-cache plugins are active                      [rule: cache-overlap]
           These page-cache plugins are all active: cache-enabler, wp-super-cache. They write to the
           same files and filters, so they can serve stale or broken pages.
           Next: Keep one and deactivate the others, then clear the cache and test the site.
-          Cause, per the model: cache-enabler and wp-super-cache are both active. An
-                                advanced-cache.php drop-in exists, and both plugins want to own it.
-          Advice, per the model: Keep one of the two plugins and deactivate the other. Then clear
-                                 the cache.
+          Cause, per the model: list_plugins shows cache-enabler 1.8.17 and wp-super-cache 3.1.7
+                                both active. An advanced-cache.php drop-in is present. find_in_code
+                                found WP_CACHE handling in both plugins, so they compete for the
+                                same cache hooks and files.
+          Advice, per the model: Keep one cache plugin and deactivate and uninstall the other. Check
+                                 that advanced-cache.php belongs to the one you keep, then clear the
+                                 cache.
 
 [6 more findings omitted]
 
 Model summary (doesn't affect severity or exit code)
-  The site has a fatal error in acme-forms, a public debug log, 2.5 MB of autoloaded options and two
-  active page-cache plugins. The rest are minor leftovers. Most causes are partly inferred, since
-  the tools show names but not code.
+  The most urgent problem is a fatal error in acme-forms. The debug log is also publicly readable.
+  Two page-cache plugins are active together. Autoloaded options are bloated by 19 "acme_cache_"
+  options that no installed code uses. The WooCommerce leftovers, inactive plugins and missing
+  headers are housekeeping. Some causes rest on inference, and the report says where.
 
 Model observations (don't affect severity or exit code)
-  • Log errors from plugins and themes that are not installed
-    The warnings and deprecations point to code that is not in the installed list. The log may come
-    from another environment or from removed code.
-    Evidence: read_error_log shows acme-gallery and themes/acme-theme errors. list_plugins and
-              list_themes show neither (the active theme is ipsum).
+  • Recurring warnings from acme-gallery and the inactive acme-theme
+    The warnings are in plugin and theme code and fill the log. The acme-theme deprecation is in an
+    inactive theme, so it comes from code that is no longer used, or the log is old.
+    Evidence: read_error_log: 'Undefined array key "width"' in acme-gallery/includes/render.php line
+              38, 13 times, last 2026-12-22 18:19. A strpos() null deprecation in
+              themes/acme-theme/functions.php line 37, 12 times. list_themes shows acme-theme
+              inactive.
+  • Core and bundled themes report 'version higher than expected'
+    The updater does not recognise the installed versions of the three default themes. This may
+    point to a non-standard or pre-release install. It does not look harmful.
+    Evidence: list_themes: twentytwentythree, twentytwentyfour and twentytwentyfive show update
+              status 'version higher than expected'. There are also 4 inactive themes.
 
 Investigation by the model
-  Complete. claude-sonnet-5-5 took 2 turns and 8,877 tokens, plus 7,539 read from the cache.
+  Complete. claude-sonnet-5-5 took 3 turns and 13,420 tokens, plus 17,301 read from the cache.
 ```
 
 Without the investigation (`--no-llm`), the report has only the rules' findings and needs no API key.
@@ -223,7 +240,7 @@ Otherwise the provider (Anthropic) receives:
 
 ## Cost
 
-A real audit of the demo site with `claude-sonnet-5-5` took 2 turns and 8,877 billable tokens, plus 7,539 read from the cache. At today's prices ($2 per million input tokens, $10 per million output, $2.50 per million cache writes and $0.10 per million cache reads) that is about $0.03. That was measured on the demo. A real site has more to read, so its cost will vary.
+Measured on the demo site with `claude-sonnet-5-5` at the default effort `high`, at today's prices ($2 per million input tokens, $10 per million output, $2.50 per million cache writes and $0.10 per million cache reads). The audit in the sample above took 3 turns and 13,420 billable tokens (input 8, output 2,756, cache writes 10,656), plus 17,301 read from the cache: about $0.056. Earlier audits at the same effort cost about $0.046, and two `ask` questions about $0.039 and $0.044. So on the demo, an audit costs about $0.05 and a question about $0.04. A real site has more to read, so its cost will vary.
 
 Three limits bound a run: `max_iterations`, `max_tokens` and `timeout`, in the config's `limits` section or with `--max-iterations` and `--timeout`. When a limit is close, the model is told to submit its report. If a run still ends early, the report keeps every rule finding and says the investigation is incomplete.
 
@@ -279,7 +296,7 @@ The design's roadmap line lists what comes after these: MCP server mode, Gemini 
 - **Windows is untested.** Windows OpenSSH has no connection sharing, so wp-agent opens one connection per command there. That path is covered only by tests that pretend to be Windows. It has never run on a real Windows machine.
 - **OpenSSH 7.x is untested.** wp-agent is written for OpenSSH 7.6 or later and has been tried only with newer versions. It doesn't check the version: it only adds a hint when ssh refuses an option.
 - **The model's text can contain mistakes.** It can mistype a name, such as a function or an option it searched for, or take an inference further than its evidence goes. That is why everything the model writes is labeled as the model's, and why it never affects a finding's severity or the exit code: only the rules decide those.
-- **Only `claude-sonnet-5-5` has been run.** It made the sample above: one real audit, of the demo site. `--model` and `model.name` accept other model IDs, but those are untested. Whatever the model, the adapter always asks for server-side fallbacks and checks the tool schemas against Claude 5.5's limits for strict tool use.
+- **Only `claude-sonnet-5-5` has been run.** It made the sample above. Every real run so far was an audit or a question about the demo site. `--model` and `model.name` accept other model IDs, but those are untested. Whatever the model, the adapter always asks for server-side fallbacks and checks the tool schemas against Claude 5.5's limits for strict tool use.
 
 ## Development
 

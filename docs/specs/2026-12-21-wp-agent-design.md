@@ -66,8 +66,10 @@ Investigating
 
 WARNING   Autoloaded options are 2.4 MB               [rule: autoload-size]
           Next: Find which plugin owns the largest options and clean them up.
-          Cause, per the model: 1.9 MB is acme_cache_*, and no installed code
-                                uses it. Likely left behind by a removed plugin.
+          Cause, per the model: list_autoloaded_options shows 19 options with the prefix
+                                acme_cache_, 1.9 MB in total. find_in_code finds no use of it in
+                                any installed code, so the owner is unknown. They are probably
+                                left behind by a removed plugin. This is an inference.
           Advice, per the model: Back up the database, then delete those options.
 
 Model summary (doesn't affect severity or exit code)
