@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -34,6 +35,15 @@ func exitCode(r domain.Report, failOn domain.Severity) int {
 				return exitIncomplete
 			}
 		}
+	}
+	return exitOK
+}
+
+// askExitCode returns the exit code of an ask: 0 with an answer and 3 without
+// one. Findings never change it.
+func askExitCode(r domain.Report) int {
+	if strings.TrimSpace(r.Summary) == "" {
+		return exitIncomplete
 	}
 	return exitOK
 }

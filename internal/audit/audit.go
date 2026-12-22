@@ -219,9 +219,24 @@ func (a *Auditor) providerOf(k domain.FactKind) string {
 // repeated one gets the first suffix from "#2" on that no other finding has.
 // Findings come in a fixed order, so the suffixes are the same on every run.
 func cleanFindings(findings []domain.Finding) []domain.Finding {
+	return cleanFindingsKeeping(findings, map[string]string{})
+}
+
+// cleanFindingsKeeping is cleanFindings for a run that evaluates the rules
+// again as facts arrive, such as ask. kept holds the ID of every finding that
+// was given one, by the finding's rule and its ID before cleaning. Those keep
+// their IDs, so the one the model was shown always stays valid, and the others
+// avoid them. kept is updated with the IDs of the new findings.
+func cleanFindingsKeeping(findings []domain.Finding, kept map[string]string) []domain.Finding {
 	out := make([]domain.Finding, len(findings))
+	keys := make([]string, len(findings))
 	own := make(map[string]bool, len(findings))
+	seen := make(map[string]int, len(findings))
 	for i, f := range findings {
+		// A rule can repeat an ID, so the count of earlier copies is part of the key.
+		base := f.RuleID + "\x00" + f.ID
+		keys[i] = base + "\x00" + strconv.Itoa(seen[base])
+		seen[base]++
 		f.ID = sanitize.Text(f.ID)
 		f.Title = sanitize.Text(f.Title)
 		f.Detail = sanitize.Text(f.Detail)
@@ -229,8 +244,15 @@ func cleanFindings(findings []domain.Finding) []domain.Finding {
 		out[i] = f
 		own[f.ID] = true
 	}
-	taken := make(map[string]bool, len(out))
+	taken := make(map[string]bool, len(out)+len(kept))
+	for _, id := range kept {
+		taken[id] = true
+	}
 	for i := range out {
+		if id, ok := kept[keys[i]]; ok {
+			out[i].ID = id
+			continue
+		}
 		base := out[i].ID
 		id := base
 		for n := 2; taken[id] || (id != base && own[id]); n++ {
@@ -238,6 +260,7 @@ func cleanFindings(findings []domain.Finding) []domain.Finding {
 		}
 		taken[id] = true
 		out[i].ID = id
+		kept[keys[i]] = id
 	}
 	return out
 }

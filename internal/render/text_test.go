@@ -132,6 +132,52 @@ func investigatedReport() domain.Report {
 	return r
 }
 
+// askReport is the report of an ask: two findings that came up while the model
+// looked, one it explained, and rules the model's calls never reached.
+func askReport() domain.Report {
+	r := baseReport()
+	r.Mode = "ask"
+	r.Question = "Why is the site slow?\nIt started last week."
+	r.Checks = 3
+	r.PlannedChecks = 0
+	r.Findings = fullReport().Findings[1:2]
+	r.Findings = append(r.Findings, domain.Finding{
+		ID: "php-end-of-life", RuleID: "php-end-of-life", Severity: domain.SeverityInfo,
+		Title: "PHP 7.4 no longer gets security fixes", Detail: "Security support ended on 2022-11-28.", Recommendation: "Ask the host for PHP 8.4.",
+	})
+	r.Summary = "The autoloaded options are the likeliest cause: 2.5 MB load on every request.\n" +
+		"- acme_cache_ options: 1.9 MB, used by no installed code"
+	r.Explanations = []domain.Explanation{{
+		FindingID: "autoload-size", Cause: "1.9 MB of it is acme_cache_* options, left behind by a removed plugin.",
+		Recommendation: "Back up the database, then delete them.",
+	}}
+	r.Observations = []domain.Observation{{Title: "No page cache is active", Evidence: "list_plugins: no cache plugin is active."}}
+	r.NotEvaluated = []domain.Skipped{
+		{RuleID: "page-cache-miss", Missing: []domain.MissingFact{{Kind: domain.FactHomePage, Reason: "needs http_check"}}},
+		{RuleID: "leftover-tables", Missing: []domain.MissingFact{
+			{Kind: domain.FactTables, Reason: "needs db_overview"}, {Kind: domain.FactPlugins, Reason: "needs list_plugins"},
+		}},
+	}
+	r.Investigation = domain.Investigation{
+		Status: "complete", Iterations: 4, Models: []string{"claude-sonnet-5-5"},
+		Usage: domain.Usage{Input: 20_000, Output: 1_500, CacheRead: 30_000, CacheWrite: 5_000},
+	}
+	return r
+}
+
+// askNoAnswerReport is an ask that ended without an answer.
+func askNoAnswerReport() domain.Report {
+	r := askReport()
+	r.Summary, r.Explanations, r.Observations = "", nil, nil
+	r.Checks = 1
+	r.Findings = r.Findings[1:]
+	r.Investigation = domain.Investigation{
+		Status: "incomplete", Reason: "token budget", Iterations: 2, Models: []string{"claude-sonnet-5-5"},
+		Usage: domain.Usage{Input: 90_000, Output: 6_000},
+	}
+	return r
+}
+
 // incompleteReport is a report whose investigation ran out of tokens, with
 // the valid part of a report that was refused.
 func incompleteReport() domain.Report {
@@ -196,6 +242,8 @@ func TestTextGolden(t *testing.T) {
 		{"investigated", investigatedReport(), false},
 		{"investigation-incomplete", incompleteReport(), false},
 		{"investigation-forged", forgedReport(), false},
+		{"ask", askReport(), false},
+		{"ask-no-answer", askNoAnswerReport(), false},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -439,4 +487,33 @@ func TestModelTextKeepsItsIndent(t *testing.T) {
 	} {
 		assert.Contains(t, got, want)
 	}
+}
+
+func TestTextAskPutsTheAnswerFirst(t *testing.T) {
+	got := text(t, askReport(), false)
+
+	assert.True(t, strings.HasPrefix(got, "Question about demo (http://localhost:8080)\n2026-12-21 18:40 UTC. 3 tool calls, 2 findings: 1 warning, 1 info.\n"), got)
+	answer := strings.Index(got, "\nAnswer from the model\n")
+	assert.Greater(t, answer, 0)
+	assert.Less(t, answer, strings.Index(got, "WARNING"), "the answer comes before the findings")
+	assert.Less(t, strings.Index(got, "WARNING"), strings.Index(got, "Not evaluated in this run"))
+	assert.Less(t, strings.Index(got, "Not evaluated in this run"), strings.Index(got, "Model observations"))
+	assert.NotContains(t, got, "Model summary", "in an ask the summary is the answer")
+	assert.NotContains(t, got, "checks")
+}
+
+func TestTextAskWithoutAnAnswerSaysSo(t *testing.T) {
+	got := text(t, askNoAnswerReport(), false)
+
+	assert.Contains(t, got, "\nAnswer from the model\n  The model gave no answer.\n")
+	assert.Contains(t, got, "Incomplete: token budget.")
+}
+
+func TestTextAskQuestionIsIndentedUnderTheHeader(t *testing.T) {
+	r := askReport()
+	r.Question = "Why?\n\nThe site is slow."
+
+	got := text(t, r, false)
+
+	assert.Contains(t, got, "18:40 UTC. 3 tool calls, 2 findings: 1 warning, 1 info.\n\n  Why?\n  The site is slow.\n\nAnswer from the model\n")
 }

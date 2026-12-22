@@ -60,6 +60,10 @@ func newSubmitTool(findings []domain.Finding) *submitTool {
 	return &submitTool{ids: ids}
 }
 
+// add makes more finding IDs valid. In ask, findings appear while the run goes
+// on, and a report may only name those the model has been shown.
+func (t *submitTool) add(ids ...string) { t.ids = append(t.ids, ids...) }
+
 func (*submitTool) Name() string { return "submit_report" }
 
 func (*submitTool) Description() string {

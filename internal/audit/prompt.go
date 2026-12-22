@@ -146,13 +146,18 @@ func writeFindings(b *strings.Builder, findings []domain.Finding) {
 	}
 	b.WriteString("\nFindings:\n")
 	for _, f := range findings {
-		fmt.Fprintf(b, "\nFinding %s (%s), from rule %s\n%s\n", f.ID, f.Severity, f.RuleID, f.Title)
-		if f.Detail != "" {
-			b.WriteString(f.Detail + "\n")
-		}
-		if f.Recommendation != "" {
-			b.WriteString("Next step: " + f.Recommendation + "\n")
-		}
+		writeFinding(b, f)
+	}
+}
+
+// writeFinding writes one finding the way the model reads it.
+func writeFinding(b *strings.Builder, f domain.Finding) {
+	fmt.Fprintf(b, "\nFinding %s (%s), from rule %s\n%s\n", f.ID, f.Severity, f.RuleID, f.Title)
+	if f.Detail != "" {
+		b.WriteString(f.Detail + "\n")
+	}
+	if f.Recommendation != "" {
+		b.WriteString("Next step: " + f.Recommendation + "\n")
 	}
 }
 

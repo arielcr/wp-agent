@@ -24,6 +24,10 @@ type recorder struct {
 	facts domain.Facts
 	// panics names the tools that panicked, in order, once per call.
 	panics []string
+	// announce, when set, is called after every tool that succeeded and has
+	// recorded its facts. What it returns is appended to the tool's result.
+	// It must be sanitized: it is not cleaned again.
+	announce func() string
 }
 
 // describer is an optional method of a tool: it says what a call would do, for
@@ -79,6 +83,9 @@ func (t *recordedTool) Execute(ctx context.Context, params json.RawMessage) (age
 	t.rec.facts.Merge(facts)
 	res.Content = removeNotice(sanitize.Text(res.Content))
 	res.Summary = sanitize.Text(res.Summary)
+	if t.rec.announce != nil {
+		res.Content += t.rec.announce()
+	}
 	return res, nil
 }
 

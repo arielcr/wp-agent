@@ -40,6 +40,8 @@ type Report struct {
 	Mode        string    `json:"mode"`
 	Site        SiteRef   `json:"site"`
 	GeneratedAt time.Time `json:"generated_at"`
+	// Question is what the user asked, in an ask run. An audit has none.
+	Question string `json:"question,omitempty"`
 	// Checks is how many checks ran, out of PlannedChecks.
 	Checks        int           `json:"checks"`
 	PlannedChecks int           `json:"planned_checks"`

@@ -69,18 +69,16 @@ func (a *Auditor) investigate(ctx context.Context, rec *recorder, base baselineR
 	out := loop.Run(ctx, systemPrompt, firstMessage(a.cfg.Site, *r, base.checks, a.cfg.Notes))
 
 	sub, _ := submit.result()
-	// The model's text stands in for a summary it didn't submit, with the
-	// same limit.
+	finish(r, sub, out)
+	addPanicNotices(r, rec.panics[panics:])
+}
+
+// finish puts the model's report and how its run went into r. The model's
+// text stands in for a summary it didn't submit, with the same limit.
+func finish(r *domain.Report, sub submission, out agent.Outcome) {
 	r.Summary = cmp.Or(sub.Summary, sanitize.Cut(strings.TrimSpace(sanitize.Text(out.Text)), maxSummaryChars))
 	r.Explanations = append(r.Explanations, sub.Explanations...)
 	r.Observations = append(r.Observations, sub.Observations...)
-	for _, name := range rec.panics[panics:] {
-		notice := sanitize.Text(fmt.Sprintf("The %s tool had an internal error during the investigation, "+
-			"and the model went on without it. Please report it as a bug.", name))
-		if !slices.Contains(r.Notices, notice) {
-			r.Notices = append(r.Notices, notice)
-		}
-	}
 	r.Investigation = domain.Investigation{
 		Status: "complete", Iterations: out.Iterations, Usage: out.Usage, Models: out.Models,
 	}
@@ -88,6 +86,18 @@ func (a *Auditor) investigate(ctx context.Context, rec *recorder, base baselineR
 		// A model error can quote what it was sent.
 		r.Investigation.Status = "incomplete"
 		r.Investigation.Reason = cmp.Or(sanitize.Text(out.Reason), reasonNoReport)
+	}
+}
+
+// addPanicNotices tells the user about the tools that panicked during the
+// run, once each.
+func addPanicNotices(r *domain.Report, names []string) {
+	for _, name := range names {
+		notice := sanitize.Text(fmt.Sprintf("The %s tool had an internal error during the investigation, "+
+			"and the model went on without it. Please report it as a bug.", name))
+		if !slices.Contains(r.Notices, notice) {
+			r.Notices = append(r.Notices, notice)
+		}
 	}
 }
 

@@ -69,18 +69,23 @@ func wire(site config.Site, strictReadOnly bool) (connection, *tools.Set, error)
 	return conn, set, nil
 }
 
-// errNoCredentials is what a run without --no-llm says when the SDK would find
-// no credential. The SDK's own error spans several lines and names local
-// paths, so this one line replaces it.
-var errNoCredentials = errors.New("no Claude API credentials were found. Set ANTHROPIC_API_KEY, or sign in with `ant auth login`. " +
-	"To audit without a model, add --no-llm")
+// errNoCredentials is what a run says when the SDK would find no credential.
+// The SDK's own error spans several lines and names local paths, so this one
+// line replaces it. A command that can run without a model adds how, in hint.
+func errNoCredentials(hint string) error {
+	msg := "no Claude API credentials were found. Set ANTHROPIC_API_KEY, or sign in with `ant auth login`."
+	if hint != "" {
+		msg += " " + hint
+	}
+	return errors.New(msg)
+}
 
 // newModel returns the Claude model of the investigation. It sends nothing,
 // and fails at once when no credential can be found, so that a run doesn't
-// connect to the site only to find out later.
-func newModel(m config.Model) (agent.Model, error) {
+// connect to the site only to find out later. hint is for errNoCredentials.
+func newModel(m config.Model, hint string) (agent.Model, error) {
 	if !anthropic.HasCredentials() {
-		return nil, errNoCredentials
+		return nil, errNoCredentials(hint)
 	}
 	return anthropic.New(anthropic.Config{Model: m.Name, Effort: m.Effort}), nil
 }

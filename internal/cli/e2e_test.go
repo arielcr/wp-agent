@@ -291,3 +291,45 @@ func TestE2EInvestigateDemo(t *testing.T) {
 		})
 	}
 }
+
+// TestE2EAskDemo runs ask against the demo with a fake model: the model calls
+// db_overview on the real site, and the autoload finding is appended to that
+// result. No request leaves this machine.
+func TestE2EAskDemo(t *testing.T) {
+	requireDemo(t)
+	requireRecentSeed(t)
+	config := filepath.Join(t.TempDir(), "config.yaml")
+	require.NoError(t, os.WriteFile(config, []byte(demoConfig), 0o600))
+	tmp, err := os.MkdirTemp("/tmp", "wpa-e2e-")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = os.RemoveAll(tmp) })
+	t.Setenv("TMPDIR", tmp)
+	api := newFakeClaude(t,
+		toolUse(1, "db_overview", `{}`),
+		toolUse(2, "submit_report", `{"summary":"The autoloaded options are too big.",`+
+			`"explanations":[{"finding_id":"autoload-size","cause":"acme_cache_ options fill them.","recommendation":""}]}`),
+	)
+
+	code, stdout, stderr := runCLI(t.Context(), "ask", "--config", config, "--site", "docker", "Why is the database so heavy?")
+	t.Logf("%s\n%s", stderr, stdout)
+
+	assert.Equal(t, 0, code, "an answer, whatever the findings")
+	require.Equal(t, 2, api.count())
+	result := string(api.request(1).Messages[2].Content[0])
+	assert.Contains(t, result, "wp-agent's rules found")
+	assert.Contains(t, result, "Finding autoload-size (warning), from rule autoload-size", "the real result of db_overview completed the facts")
+	assert.Equal(t, 1, strings.Count(result, "Finding autoload-size"))
+	assert.Contains(t, stdout, "Question about docker")
+	assert.Contains(t, stdout, "WARNING   Autoloaded options are ")
+	assert.Contains(t, stdout, "Cause, per the model: acme_cache_ options fill them.")
+	assert.Contains(t, stdout, "Not evaluated in this run")
+	assert.NotContains(t, stdout, "CRITICAL", "read_error_log was never called, so the fatal error is not a finding")
+	assert.Contains(t, stdout, "recent-fatal-errors   needs read_error_log")
+	for name, out := range map[string]string{"stdout": stdout, "stderr": stderr, "result": result} {
+		assert.NotContains(t, out, "acme-cache-entry", "%s has the value of an option", name)
+		assert.NotContains(t, out, "\x1b", "%s has an escape character", name)
+	}
+	entries, err := os.ReadDir(tmp)
+	require.NoError(t, err)
+	assert.Empty(t, entries, "the control directory is still there")
+}

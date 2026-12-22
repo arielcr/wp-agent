@@ -40,6 +40,20 @@ const minIterations = 2
 // modelName is what --model accepts: a model ID, such as claude-opus-5-5.
 var modelName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]*$`)
 
+// checkModelFlags checks the flags that audit and ask share: changed says
+// which of them the user gave.
+func checkModelFlags(changed func(string) bool, timeout time.Duration, maxIterations int, model string) error {
+	switch {
+	case changed("timeout") && timeout <= 0:
+		return usageError(errors.New("--timeout must be greater than 0, such as 90s or 10m"))
+	case changed("max-iterations") && maxIterations < minIterations:
+		return usageError(errors.New("--max-iterations must be at least 2, so the model has a turn to submit its report"))
+	case changed("model") && !modelName.MatchString(model):
+		return usageError(errors.New("--model must name a model, such as claude-opus-5-5"))
+	}
+	return nil
+}
+
 func newAuditCmd() *cobra.Command {
 	opts := auditOptions{failOn: failOnFlag(domain.SeverityCritical)}
 	cmd := &cobra.Command{
@@ -58,14 +72,8 @@ Exit codes:
   3  not complete: no connection, or a check failed and nothing reached --fail-on`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			changed := cmd.Flags().Changed
-			switch {
-			case changed("timeout") && opts.timeout <= 0:
-				return usageError(errors.New("--timeout must be greater than 0, such as 90s or 10m"))
-			case changed("max-iterations") && opts.maxIterations < minIterations:
-				return usageError(errors.New("--max-iterations must be at least 2, so the model has a turn to submit its report"))
-			case changed("model") && !modelName.MatchString(opts.model):
-				return usageError(errors.New("--model must name a model, such as claude-opus-5-5"))
+			if err := checkModelFlags(cmd.Flags().Changed, opts.timeout, opts.maxIterations, opts.model); err != nil {
+				return err
 			}
 			return runAudit(cmd.Context(), opts, wire, cmd.OutOrStdout(), cmd.ErrOrStderr())
 		},
@@ -106,7 +114,7 @@ func runAudit(ctx context.Context, opts auditOptions, wire wireFunc, stdout, std
 		if opts.model != "" {
 			cfg.Model.Name = opts.model
 		}
-		if model, err = newModel(cfg.Model); err != nil {
+		if model, err = newModel(cfg.Model, "To audit without a model, add --no-llm"); err != nil {
 			return usageError(err)
 		}
 	}

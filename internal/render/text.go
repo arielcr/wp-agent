@@ -32,10 +32,17 @@ const (
 // sections of its own. A report without an investigation has none of it.
 func Text(w io.Writer, r domain.Report, color bool) error {
 	p := printer{color: color}
-	p.header(r)
+	if r.Mode == "ask" {
+		p.askHeader(r)
+	} else {
+		p.header(r)
+	}
 	explained := make(map[string]domain.Explanation, len(r.Explanations))
 	for _, e := range r.Explanations {
 		explained[e.FindingID] = e
+	}
+	if r.Mode == "ask" {
+		p.answer(r)
 	}
 	for _, f := range r.Findings {
 		p.finding(f)
@@ -44,7 +51,11 @@ func Text(w io.Writer, r domain.Report, color bool) error {
 		}
 	}
 	p.notEvaluated(r.NotEvaluated)
-	p.investigation(r)
+	if r.Mode == "ask" {
+		p.askInvestigation(r)
+	} else {
+		p.investigation(r)
+	}
 	p.notices(r.Notices)
 	if _, err := io.WriteString(w, p.out.String()); err != nil {
 		return fmt.Errorf("write the report: %w", err)
@@ -94,6 +105,25 @@ func (p *printer) header(r domain.Report) {
 	} else {
 		p.line("These checks found nothing to report. That doesn't mean that the site has no problems.")
 	}
+}
+
+// askHeader is the header of an ask: what was asked, and what the run did.
+func (p *printer) askHeader(r domain.Report) {
+	p.line(p.paint(bold, fmt.Sprintf("Question about %s (%s)", r.Site.Name, r.Site.URL)))
+	p.line(r.GeneratedAt.UTC().Format("2006-01-02 15:04 UTC"), ". ", format.Count(r.Checks, "tool call"), ", ", countFindings(r.Findings), ".")
+	p.line()
+	p.paragraphs(2, r.Question)
+}
+
+// answer writes the model's answer to the question, which comes before the
+// findings. An ask that ended without one says so.
+func (p *printer) answer(r domain.Report) {
+	p.heading("Answer from the model")
+	if r.Summary == "" {
+		p.line("  The model gave no answer.")
+		return
+	}
+	p.paragraphs(2, r.Summary)
 }
 
 // countFindings is "12 findings: 1 critical, 4 warnings, 7 info".
@@ -200,23 +230,49 @@ func (p *printer) investigation(r domain.Report) {
 		p.heading("Model summary (doesn't affect severity or exit code)")
 		p.paragraphs(2, r.Summary)
 	}
-	if len(r.Observations) > 0 {
-		p.heading("Model observations (don't affect severity or exit code)")
-		for _, o := range r.Observations {
-			p.block("  • ", 4, o.Title)
-			p.paragraphs(4, o.Detail)
-			p.labeled(4, "Evidence: ", o.Evidence)
-		}
+	p.modelObservations(r.Observations)
+	p.status(inv, "The findings and the exit code don't depend on it.")
+}
+
+// modelObservations writes the observations of the model, which the rules'
+// findings don't cover.
+func (p *printer) modelObservations(observations []domain.Observation) {
+	if len(observations) == 0 {
+		return
 	}
+	p.heading("Model observations (don't affect severity or exit code)")
+	for _, o := range observations {
+		p.block("  • ", 4, o.Title)
+		p.paragraphs(4, o.Detail)
+		p.labeled(4, "Evidence: ", o.Evidence)
+	}
+}
+
+// status says how the model's investigation went. independent says what
+// doesn't depend on it, when it is incomplete.
+func (p *printer) status(inv domain.Investigation, independent string) {
 	p.heading("Investigation by the model")
 	if inv.Status == "complete" {
 		p.block("  ", 2, "Complete. "+usage(inv))
 		return
 	}
-	p.block("  ", 2, "Incomplete: "+format.Clause(format.OneLine(inv.Reason))+". The findings and the exit code don't depend on it.")
+	p.block("  ", 2, "Incomplete: "+format.Clause(format.OneLine(inv.Reason))+". "+independent)
 	if inv.Iterations > 0 {
 		p.block("  ", 2, usage(inv))
 	}
+}
+
+// askInvestigation writes what the model added to an ask besides its answer:
+// the observations, and how its run went. Findings are above, and the answer is
+// the first section.
+func (p *printer) askInvestigation(r domain.Report) {
+	inv := r.Investigation
+	if inv.Status == "" || inv.Status == "skipped" {
+		return
+	}
+	p.modelObservations(r.Observations)
+	// The exit code of an ask depends on whether there is an answer.
+	p.status(inv, "The findings don't depend on it.")
 }
 
 // usage says which models answered and what they used, such as "claude-x took
