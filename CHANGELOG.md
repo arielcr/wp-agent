@@ -1,0 +1,29 @@
+# Changelog
+
+All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/).
+
+## [Unreleased]
+
+## [0.1.0]
+
+First public version.
+
+### Added
+
+- `wp-agent audit`: eight read-only checks, 20 rules that decide every finding and the exit code, then an investigation by a Claude model that explains the causes with read-only tools. `--no-llm` runs only the checks and needs no API key.
+- `wp-agent ask`: a question answered by the model with read-only tools. Rules judge what the tools read, and rules without facts are listed as not evaluated.
+- `wp-agent version`.
+- Connections over the system `ssh` (one shared connection per run) and over `docker exec`.
+- Tools: `site_info`, `check_core_updates`, `list_plugins`, `list_themes`, `db_overview`, `list_cron_events`, `read_error_log`, `http_check`, `list_autoloaded_options`, `find_in_code` and `submit_report`.
+- `--strict-read-only`, which skips the update refresh and the loading of plugins and the theme.
+- Limits on iterations, tokens and time, in the config or with flags.
+- Output sanitizing: secrets masked, control characters removed, sizes limited.
+- A Docker demo site with planted problems, which the README's sample output comes from.
+- GitHub Actions for lint, tests and an end-to-end audit of the demo.
+
+### Not yet built
+
+- `init`, JSON output, a project config and `WP_AGENT_*` settings, approval modes, `update_plugin` and release binaries.
+
+[Unreleased]: https://github.com/arielcr/wp-agent/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/arielcr/wp-agent/releases/tag/v0.1.0
