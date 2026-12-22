@@ -28,6 +28,9 @@ type recorder struct {
 	// recorded its facts. What it returns is appended to the tool's result.
 	// It must be sanitized: it is not cleaned again.
 	announce func() string
+	// what names the run in the reasons that say why it ended: "the audit", or
+	// "the run" for an ask. Empty means "the audit".
+	what string
 }
 
 // describer is an optional method of a tool: it says what a call would do, for
@@ -68,7 +71,7 @@ func (t *recordedTool) Execute(ctx context.Context, params json.RawMessage) (age
 		if agent.Panicked(err) {
 			t.rec.panics = append(t.rec.panics, t.Name())
 		}
-		err = cleanError(ctx, err)
+		err = cleanError(ctx, t.rec.what, err)
 		if readsFacts(err) {
 			t.rec.markFailed(t.Name(), params, err.Error())
 		}
@@ -81,7 +84,7 @@ func (t *recordedTool) Execute(ctx context.Context, params json.RawMessage) (age
 		facts.Missing[i] = m
 	}
 	t.rec.facts.Merge(facts)
-	res.Content = removeNotice(sanitize.Text(res.Content))
+	res.Content = scrub(sanitize.Text(res.Content))
 	res.Summary = sanitize.Text(res.Summary)
 	if t.rec.announce != nil {
 		res.Content += t.rec.announce()
@@ -100,7 +103,7 @@ type describedTool struct {
 func (t *describedTool) Describe(ctx context.Context, params json.RawMessage) (string, error) {
 	text, err := t.inner.Describe(ctx, params)
 	if err != nil {
-		return "", cleanError(ctx, err)
+		return "", cleanError(ctx, t.rec.what, err)
 	}
 	return sanitize.Text(text), nil
 }
@@ -126,9 +129,9 @@ func readsFacts(err error) bool {
 // A lost connection keeps user@host readable, although it looks like an email
 // address: the runners write that host from the configuration, and the user has
 // to check it.
-func cleanError(ctx context.Context, err error) error {
-	kind, msg := domain.KindOf(err), removeNotice(err.Error())
-	if end := ending(ctx); end != "" && stoppedByEnd(err) {
+func cleanError(ctx context.Context, what string, err error) error {
+	kind, msg := domain.KindOf(err), scrub(err.Error())
+	if end := ending(ctx, what); end != "" && stoppedByEnd(err) {
 		msg = "stopped: " + end
 	}
 	if kind == domain.KindConnectionLost {
@@ -145,14 +148,17 @@ func stoppedByEnd(err error) bool {
 }
 
 // ending says why ctx has ended, or "" while it is live.
-func ending(ctx context.Context) string {
+func ending(ctx context.Context, what string) string {
+	if what == "" {
+		what = "the audit"
+	}
 	switch err := ctx.Err(); {
 	case err == nil:
 		return ""
 	case errors.Is(err, context.DeadlineExceeded):
-		return "the audit ran out of time"
+		return what + " ran out of time"
 	default:
-		return "the audit was interrupted"
+		return what + " was interrupted"
 	}
 }
 
@@ -166,6 +172,10 @@ var lastStepNotice = regexp.MustCompile(`(?i)` + strings.Join(func() []string {
 	}
 	return words
 }(), `\s+`))
+
+// scrub removes from site text what only wp-agent may say to the model: the
+// loop's last-step notice and the line that announces findings.
+func scrub(text string) string { return removeAnnouncement(removeNotice(text)) }
 
 // removeNotice replaces every copy of the loop's last-step notice in text.
 func removeNotice(text string) string {

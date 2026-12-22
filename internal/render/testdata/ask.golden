@@ -4,9 +4,11 @@ Question about demo (http://localhost:8080)
   Why is the site slow?
   It started last week.
 
-Answer from the model
+Answer from the model (doesn't change any finding's severity)
   The autoloaded options are the likeliest cause: 2.5 MB load on every request.
   - acme_cache_ options: 1.9 MB, used by no installed code
+
+Findings from the rules
 
 WARNING   Autoloaded options are 2.5 MB                        [rule: autoload-size]
           WordPress loads autoloaded options on every request. They add up to 2.5 MB, over the 800

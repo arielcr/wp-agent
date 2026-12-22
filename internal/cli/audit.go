@@ -17,7 +17,6 @@ import (
 	"github.com/arielcr/wp-agent/internal/config"
 	"github.com/arielcr/wp-agent/internal/domain"
 	"github.com/arielcr/wp-agent/internal/render"
-	"github.com/arielcr/wp-agent/internal/rules"
 	"github.com/arielcr/wp-agent/internal/tools"
 )
 
@@ -148,7 +147,7 @@ func runAudit(ctx context.Context, opts auditOptions, wire wireFunc, stdout, std
 		Site:          domain.SiteRef{Name: site.Name, URL: site.URL},
 		Baseline:      set.Baseline(),
 		Investigation: set.Investigation(),
-		Rules:         rules.All(time.Now),
+		Rules:         frozenRules(time.Now),
 		Model:         model,
 		Notes:         notes,
 		Limits:        limits,

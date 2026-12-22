@@ -4,8 +4,10 @@ Question about demo (http://localhost:8080)
   Why is the site slow?
   It started last week.
 
-Answer from the model
+Answer from the model (doesn't change any finding's severity)
   The model gave no answer.
+
+Findings from the rules
 
 INFO      PHP 7.4 no longer gets security fixes                [rule: php-end-of-life]
           Security support ended on 2022-11-28.

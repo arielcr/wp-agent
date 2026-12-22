@@ -50,6 +50,9 @@ type submitTool struct {
 	// of the last one that didn't pass, kept in case no valid report follows
 	// before the run ends.
 	accepted, partial *submission
+	// ask is true in an ask: the summary is the answer, and the IDs come from
+	// the announcements in tool results.
+	ask bool
 }
 
 func newSubmitTool(findings []domain.Finding) *submitTool {
@@ -60,13 +63,26 @@ func newSubmitTool(findings []domain.Finding) *submitTool {
 	return &submitTool{ids: ids}
 }
 
+// newAskSubmitTool is the submit_report of an ask. It has no findings at first:
+// they are announced, and added, while the run goes on.
+func newAskSubmitTool() *submitTool { return &submitTool{ask: true} }
+
 // add makes more finding IDs valid. In ask, findings appear while the run goes
 // on, and a report may only name those the model has been shown.
 func (t *submitTool) add(ids ...string) { t.ids = append(t.ids, ids...) }
 
 func (*submitTool) Name() string { return "submit_report" }
 
-func (*submitTool) Description() string {
+func (t *submitTool) Description() string {
+	if t.ask {
+		return "Submit your answer and end the run. Call it once, when you have what you need to answer the question, " +
+			"or at once when a tool result ends with the last-step notice. " +
+			"The summary is the answer to the user's question, with its evidence. " +
+			"Add the cause of each announced finding you investigated, by its ID, " +
+			"and observations about problems that no finding covers, each with its evidence. " +
+			"The report has no severity: the rules set every severity, and a field the schema doesn't name is refused. " +
+			"A report with a mistake comes back as an error that says what to fix."
+	}
 	return "Submit your report and end the investigation. Call it once, when you have investigated the findings, " +
 		"or at once when a tool result ends with the last-step notice. " +
 		"Give a short summary, the cause of each finding you investigated, by its ID, " +
@@ -75,8 +91,25 @@ func (*submitTool) Description() string {
 		"A report with a mistake comes back as an error that says what to fix."
 }
 
-func (*submitTool) Schema() json.RawMessage {
-	return json.RawMessage(`{
+func (t *submitTool) Schema() json.RawMessage {
+	if t.ask {
+		return json.RawMessage(askSchema)
+	}
+	return json.RawMessage(auditSchema)
+}
+
+// askSchema is the schema of an ask's submit_report: the audit's, with three
+// descriptions that fit an answer.
+var askSchema = strings.NewReplacer(
+	"Your overall reading of the site in a few sentences: what matters most, and why. Up to 2,000 characters.",
+	"The answer to the user's question, with the evidence for it: which tool showed what. Up to 2,000 characters.",
+	"The ID of the finding, exactly as the first message gives it.",
+	"The ID of the finding, exactly as the tool result that announced it gives it.",
+	"The cause of each finding you investigated, at most one entry per finding. Leave out a finding you couldn't explain.",
+	"The cause of each announced finding you investigated, at most one entry per finding. Leave out a finding you couldn't explain.",
+).Replace(auditSchema)
+
+const auditSchema = `{
   "type": "object",
   "properties": {
     "summary": {
@@ -132,8 +165,7 @@ func (*submitTool) Schema() json.RawMessage {
   },
   "required": ["summary"],
   "additionalProperties": false
-}`)
-}
+}`
 
 func (*submitTool) Permission() domain.Permission { return domain.PermissionReadOnly }
 
@@ -277,8 +309,14 @@ func field(name, value string, maxChars int, required bool) (string, string) {
 // is wrong with it, the IDs it may use, and what happens next.
 func (t *submitTool) rejection(problems []string) string {
 	ids := "This audit has no findings, so leave explanations empty."
+	if t.ask {
+		ids = "No findings have been announced in this run yet, so leave explanations empty."
+	}
 	if len(t.ids) > 0 {
 		ids = "The finding IDs of this audit are: " + strings.Join(t.ids, ", ") + "."
+		if t.ask {
+			ids = "The IDs of the findings announced so far are: " + strings.Join(t.ids, ", ") + "."
+		}
 	}
 	return "The report was not accepted: " + strings.Join(problems, "; ") + ". " + ids +
 		" Fix the report and call submit_report again. Until then, its valid parts are kept in case the run ends."

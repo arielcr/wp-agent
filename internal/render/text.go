@@ -43,6 +43,10 @@ func Text(w io.Writer, r domain.Report, color bool) error {
 	}
 	if r.Mode == "ask" {
 		p.answer(r)
+		p.heading("Findings from the rules")
+		if len(r.Findings) == 0 {
+			p.line("  None: no rule found a problem in what the tools read.")
+		}
 	}
 	for _, f := range r.Findings {
 		p.finding(f)
@@ -118,7 +122,7 @@ func (p *printer) askHeader(r domain.Report) {
 // answer writes the model's answer to the question, which comes before the
 // findings. An ask that ended without one says so.
 func (p *printer) answer(r domain.Report) {
-	p.heading("Answer from the model")
+	p.heading("Answer from the model (doesn't change any finding's severity)")
 	if r.Summary == "" {
 		p.line("  The model gave no answer.")
 		return

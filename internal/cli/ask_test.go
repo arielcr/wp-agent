@@ -5,11 +5,13 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/arielcr/wp-agent/internal/domain"
+	"github.com/arielcr/wp-agent/internal/rules"
 	"github.com/arielcr/wp-agent/internal/testenv"
 )
 
@@ -31,8 +33,8 @@ func TestAsk(t *testing.T) {
 	s.requireClosed()
 	require.Equal(t, 2, api.count())
 	assert.True(t, strings.HasPrefix(stdout, "Question about acme (http://127.0.0.1:"), stdout)
-	assert.Contains(t, stdout, "\n  Why are the options so big?\n\nAnswer from the model\n  The autoloaded options are 2.5 MB")
-	assert.Contains(t, stdout, "\nWARNING   Autoloaded options are ")
+	assert.Contains(t, stdout, "\n  Why are the options so big?\n\nAnswer from the model (doesn't change any finding's severity)\n  The autoloaded options are 2.5 MB")
+	assert.Contains(t, stdout, "\nFindings from the rules\n\nWARNING   Autoloaded options are ")
 	assert.Contains(t, stdout, "\n          Cause, per the model: acme_cache_ options fill it.\n")
 	assert.Contains(t, stdout, "\nNot evaluated in this run\n")
 	assert.Contains(t, stdout, "needs http_check")
@@ -105,7 +107,11 @@ func TestAskUsageErrors(t *testing.T) {
 		{"empty question", []string{"ask", "--config", s.config, ""}, "the question is empty", false},
 		{"blank question", []string{"ask", "--config", s.config, " \n\t "}, "the question is empty", false},
 		{"no --no-llm", []string{"ask", "--no-llm", "--config", s.config, "q"}, "unknown flag: --no-llm", true},
-		{"no --fail-on", []string{"ask", "--fail-on", "none", "--config", s.config, "q"}, "unknown flag: --fail-on", true},
+		{
+			"long question",
+			[]string{"ask", "--config", s.config, strings.Repeat("ä", 4001)},
+			"the question has 4001 characters, over the limit of 4000", false,
+		},
 		{"zero --timeout", []string{"ask", "--config", s.config, "--timeout", "0s", "q"}, "--timeout must be greater than 0", false},
 		{"one --max-iterations", []string{"ask", "--config", s.config, "--max-iterations", "1", "q"}, "--max-iterations must be at least 2", false},
 		{"empty --model", []string{"ask", "--config", s.config, "--model", " ", "q"}, "--model must name a model", false},
@@ -210,4 +216,49 @@ func TestAskAnswerCodeIgnoresFindings(t *testing.T) {
 	assert.Equal(t, exitOK, askExitCode(domain.Report{Summary: "Yes.", Findings: findings}))
 	assert.Equal(t, exitIncomplete, askExitCode(domain.Report{Findings: findings}))
 	assert.Equal(t, exitIncomplete, askExitCode(domain.Report{Summary: "  \n"}))
+}
+
+func TestAskAcceptsAndIgnoresFailOn(t *testing.T) {
+	for _, level := range []string{"none", "info", "warning", "critical"} {
+		s := newStubSite(t)
+		newFakeClaude(t, toolUse(1, "read_error_log", `{}`), toolUse(2, "submit_report", `{"summary":"A fatal error."}`))
+
+		code, stdout, stderr := runCLI(t.Context(), "ask", "--fail-on", level, "--config", s.config, "q")
+
+		assert.Equal(t, 0, code, "--fail-on %s: %s", level, stderr)
+		assert.Contains(t, stdout, "CRITICAL")
+	}
+	_, help, _ := runCLI(t.Context(), "ask", "--help")
+	assert.Contains(t, help, "ask's exit code depends only on whether there is an answer")
+	code, _, stderr := runCLI(t.Context(), "ask", "--fail-on", "high", "q")
+	assert.Equal(t, 2, code)
+	assert.Contains(t, stderr, "want info, warning, critical or none")
+}
+
+func TestAskQuestionLimitIsInCharacters(t *testing.T) {
+	s := newStubSite(t)
+	newFakeClaude(t, toolUse(1, "submit_report", `{"summary":"Ok."}`))
+
+	code, _, stderr := runCLI(t.Context(), "ask", "--config", s.config, strings.Repeat("ä", 4000))
+
+	assert.Equal(t, 0, code, stderr)
+}
+
+func TestRulesClockIsFrozen(t *testing.T) {
+	// A clock that advances a day at every reading.
+	now := time.Date(2026, time.December, 21, 18, 40, 0, 0, time.UTC)
+	advancing := func() time.Time { now = now.Add(24 * time.Hour); return now }
+	facts := domain.Facts{ErrorLog: &domain.ErrorLogFacts{Groups: []domain.LogGroup{{
+		Level: domain.LogLevelFatal, Message: "Uncaught Error", Count: 1,
+		LastSeen: time.Date(2026, time.December, 21, 18, 40, 0, 0, time.UTC).Add(-6*24*time.Hour - 23*time.Hour),
+	}}}}
+	rs := frozenRules(advancing)
+
+	first, _ := rules.Evaluate(rs, facts)
+	second, _ := rules.Evaluate(rs, facts)
+	third, _ := rules.Evaluate(rs, facts)
+
+	require.NotEmpty(t, first)
+	assert.Equal(t, first, second, "the severity announced stays the same")
+	assert.Equal(t, first, third)
 }

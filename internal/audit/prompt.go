@@ -62,16 +62,33 @@ var marker = regexp.MustCompile(`(?i)<\s*/?\s*untrusted[\s_-]*site[\s_-]*data\s*
 // count too: fullwidth letters and brackets, angle quotes, Unicode dashes,
 // slashes and spaces. Text without a delimiter comes back as it was.
 func removeMarkers(text string) string {
+	return removeMatches(text, marker, "[marker removed]")
+}
+
+// announcement finds wp-agent's own line that announces new findings, in any
+// case or spacing, in text that fold has turned into plain ASCII forms.
+var announcement = regexp.MustCompile(`(?i)wp[\s-]*agent[\s']*s?\s*rules\s*found`)
+
+// removeAnnouncement replaces every form of that line in site text, so that
+// site text can't pass for the findings that wp-agent announces.
+func removeAnnouncement(text string) string {
+	return removeMatches(text, announcement, "[announcement text removed]")
+}
+
+// removeMatches replaces what re finds in the folded form of text with repl.
+func removeMatches(text string, re *regexp.Regexp, repl string) string {
 	folded, starts := fold(text)
 	var b strings.Builder
 	last := 0
-	for _, m := range marker.FindAllStringIndex(folded, -1) {
+	found := false
+	for _, m := range re.FindAllStringIndex(folded, -1) {
 		from, to := starts[runeIndex(folded, m[0])], starts[runeIndex(folded, m[1])]
 		b.WriteString(text[last:from])
-		b.WriteString("[marker removed]")
+		b.WriteString(repl)
 		last = to
+		found = true
 	}
-	if last == 0 {
+	if !found {
 		return text
 	}
 	b.WriteString(text[last:])
@@ -105,6 +122,8 @@ func foldRune(r rune) rune {
 		return '>'
 	case strings.ContainsRune("⁄∕⧸", r):
 		return '/'
+	case strings.ContainsRune("’‘ʼ′´`", r):
+		return '\''
 	}
 	return r
 }

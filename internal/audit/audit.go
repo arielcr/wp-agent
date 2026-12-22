@@ -139,7 +139,7 @@ func (a *Auditor) runBaseline(ctx context.Context, rec *recorder) baselineRun {
 	var stopped string
 	for _, t := range a.cfg.Baseline {
 		if stopped == "" {
-			stopped = ending(ctx)
+			stopped = ending(ctx, "")
 		}
 		if stopped != "" {
 			reason := "not run: " + stopped
@@ -237,7 +237,9 @@ func cleanFindingsKeeping(findings []domain.Finding, kept map[string]string) []d
 		base := f.RuleID + "\x00" + f.ID
 		keys[i] = base + "\x00" + strconv.Itoa(seen[base])
 		seen[base]++
-		f.ID = sanitize.Text(f.ID)
+		// The ID is shown to the model and accepted by submit_report, so it is
+		// cleaned like what the model reads: the two can't differ.
+		f.ID = removeMarkers(scrub(sanitize.Text(f.ID)))
 		f.Title = sanitize.Text(f.Title)
 		f.Detail = sanitize.Text(f.Detail)
 		f.Recommendation = sanitize.Text(f.Recommendation)

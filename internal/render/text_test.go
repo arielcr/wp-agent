@@ -493,9 +493,10 @@ func TestTextAskPutsTheAnswerFirst(t *testing.T) {
 	got := text(t, askReport(), false)
 
 	assert.True(t, strings.HasPrefix(got, "Question about demo (http://localhost:8080)\n2026-12-21 18:40 UTC. 3 tool calls, 2 findings: 1 warning, 1 info.\n"), got)
-	answer := strings.Index(got, "\nAnswer from the model\n")
+	answer := strings.Index(got, "\nAnswer from the model (doesn't change any finding's severity)\n")
 	assert.Greater(t, answer, 0)
-	assert.Less(t, answer, strings.Index(got, "WARNING"), "the answer comes before the findings")
+	assert.Less(t, answer, strings.Index(got, "\nFindings from the rules\n"), "the answer comes before the findings")
+	assert.Less(t, strings.Index(got, "\nFindings from the rules\n"), strings.Index(got, "WARNING"))
 	assert.Less(t, strings.Index(got, "WARNING"), strings.Index(got, "Not evaluated in this run"))
 	assert.Less(t, strings.Index(got, "Not evaluated in this run"), strings.Index(got, "Model observations"))
 	assert.NotContains(t, got, "Model summary", "in an ask the summary is the answer")
@@ -505,7 +506,7 @@ func TestTextAskPutsTheAnswerFirst(t *testing.T) {
 func TestTextAskWithoutAnAnswerSaysSo(t *testing.T) {
 	got := text(t, askNoAnswerReport(), false)
 
-	assert.Contains(t, got, "\nAnswer from the model\n  The model gave no answer.\n")
+	assert.Contains(t, got, "\nAnswer from the model (doesn't change any finding's severity)\n  The model gave no answer.\n")
 	assert.Contains(t, got, "Incomplete: token budget.")
 }
 
@@ -515,5 +516,14 @@ func TestTextAskQuestionIsIndentedUnderTheHeader(t *testing.T) {
 
 	got := text(t, r, false)
 
-	assert.Contains(t, got, "18:40 UTC. 3 tool calls, 2 findings: 1 warning, 1 info.\n\n  Why?\n  The site is slow.\n\nAnswer from the model\n")
+	assert.Contains(t, got, "18:40 UTC. 3 tool calls, 2 findings: 1 warning, 1 info.\n\n  Why?\n  The site is slow.\n\nAnswer from the model (doesn't change any finding's severity)\n")
+}
+
+func TestTextAskWithoutFindingsSaysSo(t *testing.T) {
+	r := askReport()
+	r.Findings, r.Explanations = nil, nil
+
+	got := text(t, r, false)
+
+	assert.Contains(t, got, "\nFindings from the rules\n  None: no rule found a problem in what the tools read.\n")
 }
