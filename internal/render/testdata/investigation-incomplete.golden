@@ -1,0 +1,22 @@
+Audit of demo (http://localhost:8080)
+2026-12-21 18:40 UTC. 8 checks, 1 finding: 1 warning.
+
+WARNING   PHP errors are shown to visitors                     [rule: debug-display]
+          WP_DEBUG is on.
+          Next: Set WP_DEBUG_DISPLAY to false.
+
+Not evaluated in this run
+  FAILED  The command did not finish within 1m0s and was stopped.
+          Rules: plugin-updates, leftover-tables
+  FAILED  not run: the connection was lost
+          Rules: php-version-mismatch
+  recent-fatal-errors  no error log found; tried /var/www/html/wp-content/debug.log,
+                       /var/www/html/php_errorlog, /var/www/html/error_log
+  leftover-tables      needs db_overview
+
+Model summary (doesn't affect severity or exit code)
+  WP_DEBUG is on in production.
+
+Investigation by the model
+  Incomplete: token budget. The findings and the exit code don't depend on it.
+  claude-sonnet-5-5 and claude-opus-5-5 took 20 turns and 183,000 tokens.

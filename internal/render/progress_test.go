@@ -1,6 +1,7 @@
 package render
 
 import (
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -70,4 +71,81 @@ func TestProgressColorDoesNotChangeTheText(t *testing.T) {
 		assert.Contains(t, colored, "\x1b[")
 		assert.Equal(t, Check(e, false), escapes.ReplaceAllString(colored, ""))
 	}
+}
+
+func TestInvestigating(t *testing.T) {
+	assert.Equal(t, "Investigating", Investigating(false))
+	assert.Equal(t, "\x1b[1mInvestigating\x1b[0m", Investigating(true))
+}
+
+func TestCall(t *testing.T) {
+	tests := []struct {
+		name string
+		e    agent.ToolEvent
+		want string
+	}{
+		{
+			"one text parameter",
+			agent.ToolEvent{Name: "find_in_code", Params: json.RawMessage(`{"text":"acme_cache_"}`), Summary: "no matches in installed code"},
+			`  → find_in_code("acme_cache_")      no matches in installed code`,
+		},
+		{
+			"named parameters, in the model's order",
+			agent.ToolEvent{Name: "list_autoloaded_options", Params: json.RawMessage(`{"prefix":"acme_","limit":10}`), Summary: "12 options, 1.9 MB"},
+			`  → list_autoloaded_options(prefix="acme_", limit=10)  12 options, 1.9 MB`,
+		},
+		{"no parameters", agent.ToolEvent{Name: "http_check", Params: json.RawMessage(`{}`)}, "  → http_check()"},
+		{
+			"lists and objects",
+			agent.ToolEvent{Name: "submit_report", Params: json.RawMessage(`{"summary":"Short.","explanations":[{},{}],"x":{"a":1}}`), Summary: "2 explanations, 0 observations"},
+			`  → submit_report(summary="Short.", explanations=[2 items], x={…})  2 explanations, 0 observations`,
+		},
+		{
+			"error",
+			agent.ToolEvent{Name: "find_in_code", Params: json.RawMessage(`{"text":"ab"}`), Err: &domain.ToolError{Kind: domain.KindInvalidParams, Message: "parameter \"text\" must be\nfrom 3 to 200 characters"}},
+			`  ✗ find_in_code("ab")               parameter "text" must be from 3 to 200 characters`,
+		},
+		{
+			"warning",
+			agent.ToolEvent{Name: "http_check", Params: json.RawMessage(`{"path":"/shop/"}`), Summary: "503", Warn: true},
+			`  ! http_check("/shop/")             503`,
+		},
+		{"not JSON", agent.ToolEvent{Name: "http_check", Params: json.RawMessage(`{"path":`)}, "  → http_check(…)"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := Call(tt.e, false)
+
+			assert.Equal(t, tt.want, got)
+			assert.Equal(t, got, escapes.ReplaceAllString(Call(tt.e, true), ""), "color must not change the text")
+		})
+	}
+}
+
+// TestCallIsSanitized checks the parts of a line that come from the model:
+// the name of a tool that doesn't exist, and the parameters.
+func TestCallIsSanitized(t *testing.T) {
+	e := agent.ToolEvent{
+		Name:   "\x1b[2Jrun_shell",
+		Params: json.RawMessage(`{"text":"password=hunter2-secret \u001b[31m","limit":5}`),
+		Err:    &domain.ToolError{Kind: domain.KindUnknownTool, Message: "unknown tool \"\x1b[2Jrun_shell\""},
+	}
+
+	got := Call(e, false)
+
+	assert.NotContains(t, got, "\x1b")
+	assert.NotContains(t, got, "hunter2")
+	assert.Contains(t, got, "password=[redacted]")
+	assert.Contains(t, got, "run_shell")
+}
+
+func TestCallIsOneShortLine(t *testing.T) {
+	long := strings.Repeat("größer ", 60)
+	e := agent.ToolEvent{Name: "find_in_code", Params: json.RawMessage(`{"text":"` + long + `","limit":5}`), Summary: long}
+
+	got := Call(e, false)
+
+	assert.LessOrEqual(t, utf8.RuneCountInString(got), 100)
+	assert.NotContains(t, got, "\n")
+	assert.True(t, strings.HasSuffix(got, "…"))
 }

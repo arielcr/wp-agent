@@ -2,7 +2,7 @@
 
 wp-agent is being built as a Go CLI that audits WordPress sites over SSH. The plan is for rule-based checks to produce the findings, and for an LLM to then investigate their causes using read-only tools.
 
-> Work in progress: `wp-agent audit --no-llm` runs the rule-based checks. The LLM investigation is not built yet.
+> Work in progress: `wp-agent audit` runs the rule-based checks, then a Claude model investigates the findings with read-only tools. It needs `ANTHROPIC_API_KEY` or an `ant auth login` session, and so far it has run only against a fake API in the tests. `wp-agent audit --no-llm` runs only the checks and needs no API key.
 
 ## Known limitations
 

@@ -3,6 +3,7 @@
 package cli
 
 import (
+	"encoding/json"
 	"io"
 	"net"
 	"net/http"
@@ -231,4 +232,62 @@ func TestE2EAuditDemo(t *testing.T) {
 		assert.Equal(t, overDocker, auditDemo(t, config, "ssh-banner"), "a login banner changes nothing")
 	})
 	assert.Equal(t, before, rowCounts(t), "an audit adds and removes no rows")
+}
+
+// demoReport explains the demo's autoload-size finding.
+const demoReport = `{"summary":"Options of a removed cache plugin fill the autoload.",` +
+	`"explanations":[{"finding_id":"autoload-size","cause":"The acme_cache_ options make up 1.9 MB, and no installed code uses the prefix.",` +
+	`"recommendation":"Back up the database, then delete the acme_cache_ options."}]}`
+
+// TestE2EInvestigateDemo runs the investigation against the demo with a fake
+// model: the calls it scripts run on the real site, over every transport. No
+// request leaves this machine.
+func TestE2EInvestigateDemo(t *testing.T) {
+	requireDemo(t)
+	requireRecentSeed(t)
+	config := filepath.Join(t.TempDir(), "config.yaml")
+	require.NoError(t, os.WriteFile(config, []byte(demoConfig), 0o600))
+
+	for _, site := range []string{"docker", "ssh"} {
+		t.Run(site, func(t *testing.T) {
+			if site == "ssh" {
+				demoSSHSetup(t)
+			}
+			tmp, err := os.MkdirTemp("/tmp", "wpa-e2e-")
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = os.RemoveAll(tmp) })
+			t.Setenv("TMPDIR", tmp)
+			_, plain, _ := runCLI(t.Context(), "audit", "--no-llm", "--config", config, "--site", site)
+			api := newFakeClaude(t,
+				toolUse(1, "find_in_code", `{"text":"acme_cache_"}`),
+				toolUse(2, "list_autoloaded_options", `{"prefix":"acme_cache_","limit":3}`),
+				toolUse(3, "submit_report", demoReport),
+			)
+
+			code, stdout, stderr := runCLI(t.Context(), "audit", "--config", config, "--site", site)
+			t.Logf("%s\n%s", stderr, stdout)
+
+			assert.Equal(t, 1, code, "the seeded fatal error is critical")
+			assert.Equal(t, findings(plain), findings(stdout), "the model changes no finding")
+			assert.Contains(t, stderr, "Investigating\n"+
+				"  → find_in_code(\"acme_cache_\")      no matches in installed code\n"+
+				"  → list_autoloaded_options(prefix=\"acme_cache_\", limit=3)  ")
+			assert.Contains(t, stdout, "Cause, per the model: The acme_cache_ options make up 1.9 MB")
+			assert.Contains(t, stdout, "\n  Complete. claude-sonnet-5-5 took 3 turns")
+			require.Equal(t, 3, api.count())
+			search := string(api.request(1).Messages[2].Content[0])
+			assert.Contains(t, search, "no matches in installed code", "the real search ran on the site")
+			for name, out := range map[string]string{"stdout": stdout, "stderr": stderr} {
+				assert.NotContains(t, out, "acme-cache-entry", "%s has the value of an option", name)
+				assert.NotContains(t, out, "\x1b", "%s has an escape character", name)
+			}
+			if site == "docker" {
+				var first struct {
+					Text string `json:"text"`
+				}
+				require.NoError(t, json.Unmarshal(api.request(0).Messages[0].Content[0], &first))
+				t.Logf("first message:\n%s", first.Text)
+			}
+		})
+	}
 }

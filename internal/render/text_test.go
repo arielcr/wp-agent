@@ -100,6 +100,49 @@ func failedReport() domain.Report {
 	return r
 }
 
+// investigatedReport is fullReport after a model investigated it, with every
+// kind of text the model gives: a summary with a list, explanations with and
+// without advice, and observations with and without detail.
+func investigatedReport() domain.Report {
+	r := fullReport()
+	r.Summary = "Most of the autoloaded data belongs to a cache plugin that is gone.\n" +
+		"- acme_cache_ options: 1.9 MB, used by no installed code\n" +
+		"- The fatal error comes from acme-forms."
+	r.Explanations = []domain.Explanation{
+		{
+			FindingID:      "autoload-size",
+			Cause:          "1.9 MB of it is acme_cache_* options, and no installed code uses that prefix. A removed cache plugin likely left them behind.",
+			Recommendation: "Back up the database, then delete the acme_cache_ options.",
+		},
+		{FindingID: "recent-fatal-errors", Cause: "acme-forms 1.4.0 calls a function that its own update removed."},
+	}
+	r.Observations = []domain.Observation{
+		{
+			Title:    "The log errors stop on the date of the last plugin update",
+			Detail:   "Nothing was logged after 2026-12-19, the day acme-forms was updated.",
+			Evidence: "read_error_log: the last entry is from 2026-12-19 17:10 UTC.",
+		},
+		{Title: "wp-cron runs on page loads", Evidence: "site_info: DISABLE_WP_CRON is not set."},
+	}
+	r.Investigation = domain.Investigation{
+		Status: "complete", Iterations: 6, Models: []string{"claude-sonnet-5-5"},
+		Usage: domain.Usage{Input: 38_000, Output: 3_200, CacheRead: 112_000, CacheWrite: 9_000},
+	}
+	return r
+}
+
+// incompleteReport is a report whose investigation ran out of tokens, with
+// the valid part of a report that was refused.
+func incompleteReport() domain.Report {
+	r := failedReport()
+	r.Summary = "WP_DEBUG is on in production."
+	r.Investigation = domain.Investigation{
+		Status: "incomplete", Reason: "token budget", Iterations: 20, Models: []string{"claude-sonnet-5-5", "claude-opus-5-5"},
+		Usage: domain.Usage{Input: 170_000, Output: 12_000, CacheRead: 0, CacheWrite: 1_000},
+	}
+	return r
+}
+
 func text(t *testing.T, r domain.Report, color bool) string {
 	t.Helper()
 	var b bytes.Buffer
@@ -120,6 +163,8 @@ func TestTextGolden(t *testing.T) {
 		{"clean", baseReport(), false},
 		{"failed", failedReport(), false},
 		{"nothing-found-incomplete", incomplete, false},
+		{"investigated", investigatedReport(), false},
+		{"investigation-incomplete", incompleteReport(), false},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -180,7 +225,10 @@ Not evaluated in this run
 var escapes = regexp.MustCompile(`\x1b\[[0-9;]*m`)
 
 func TestTextLayout(t *testing.T) {
-	for name, r := range map[string]domain.Report{"full": fullReport(), "failed": failedReport(), "clean": baseReport()} {
+	for name, r := range map[string]domain.Report{
+		"full": fullReport(), "failed": failedReport(), "clean": baseReport(),
+		"investigated": investigatedReport(), "incomplete": incompleteReport(),
+	} {
 		t.Run(name, func(t *testing.T) {
 			plain := text(t, r, false)
 
@@ -278,5 +326,47 @@ func TestWrap(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			assert.Equal(t, tc.want, wrap(tc.text, tc.width))
 		})
+	}
+}
+
+// TestTextLabelsTheModel checks that no text of the model can pass for a
+// finding: each one is under a label or a heading that names the model.
+func TestTextLabelsTheModel(t *testing.T) {
+	got := text(t, investigatedReport(), false)
+
+	assert.Contains(t, got, "\n          Cause, per the model: 1.9 MB of it is acme_cache_* options")
+	assert.Contains(t, got, "\n          Advice, per the model: Back up the database")
+	assert.Contains(t, got, "\nModel summary (doesn't affect severity or exit code)\n  Most of the autoloaded")
+	assert.Contains(t, got, "\nModel observations (don't affect severity or exit code)\n  • The log errors stop")
+	assert.Equal(t, 1, strings.Count(got, "per the model: acme-forms"), "an explanation goes under its own finding only")
+	cause := strings.Index(got, "Cause, per the model: acme-forms")
+	assert.Less(t, strings.Index(got, "[rule: recent-fatal-errors]"), cause)
+	assert.Less(t, cause, strings.Index(got, "[rule: autoload-size]"))
+	assert.NotContains(t, got, "Advice, per the model: \n", "no empty advice")
+}
+
+// TestTextWithoutAModelIsUnchanged checks that a run without a model prints
+// nothing of an investigation: the golden files of --no-llm hold.
+func TestTextWithoutAModelIsUnchanged(t *testing.T) {
+	got := text(t, fullReport(), false)
+
+	assert.NotContains(t, got, "model")
+	assert.NotContains(t, got, "Investigation")
+}
+
+func TestTextSaysWhyTheInvestigationIsIncomplete(t *testing.T) {
+	r := baseReport()
+	r.Investigation = domain.Investigation{Status: "incomplete", Reason: "model error: anthropic: the API is\noverloaded"}
+
+	got := text(t, r, false)
+
+	assert.Contains(t, got, "\nInvestigation by the model\n  Incomplete: model error: anthropic: the API is overloaded. "+
+		"The findings and the exit code don't\n  depend on it.\n")
+	assert.NotContains(t, got, "turns", "the model was never called, so there is no usage")
+}
+
+func TestThousands(t *testing.T) {
+	for n, want := range map[int64]string{0: "0", 999: "999", 1000: "1,000", 50_200: "50,200", 1_234_567: "1,234,567", -4500: "-4,500"} {
+		assert.Equal(t, want, thousands(n))
 	}
 }

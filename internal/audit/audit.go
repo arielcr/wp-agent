@@ -1,5 +1,6 @@
 // Package audit runs an audit: the baseline tools, then the rules over the
-// facts they gathered, then the report.
+// facts they gathered, then the model's investigation of the findings, then
+// the report.
 package audit
 
 import (
@@ -20,24 +21,29 @@ import (
 // Config configures an Auditor.
 type Config struct {
 	Site domain.SiteRef
-	// Baseline tools always run, all of them, in this order.
+	// Baseline tools always run, all of them, in this order. The model can
+	// call them again during the investigation.
 	Baseline []agent.Tool
 	// Investigation tools are for the model. An audit without one only uses
 	// their names, to say which tool a skipped rule needs.
 	Investigation []agent.Tool
 	Rules         []rules.Rule
-	// Model investigates the findings. Nil means rules only, which is all that
-	// Audit does for now: it doesn't use Model or Notes yet.
+	// Model investigates the findings. Nil means rules only.
 	Model agent.Model
 	// Notes is what the user wrote about the site, for the model.
 	Notes string
-	// Limits bound the run. The timeout covers the baseline too.
+	// Limits bound the run. The timeout covers the baseline too: the
+	// investigation gets what is left of it.
 	Limits agent.Limits
 	// Logger receives debug logs. Nil discards them.
 	Logger *slog.Logger
 	// OnTool is called after every tool that ran. Baseline tools have
-	// iteration 0. It may be nil.
+	// iteration 0, and the investigation's calls the model turn that asked for
+	// them. It may be nil.
 	OnTool func(agent.ToolEvent)
+	// OnBaseline is called once, when the baseline is done and its findings
+	// are final, before the investigation starts. It may be nil.
+	OnBaseline func(domain.Report)
 	// Now is the clock of the report. Nil means time.Now.
 	Now func() time.Time
 }
@@ -62,23 +68,32 @@ func New(cfg Config) *Auditor {
 }
 
 // Audit runs the baseline and evaluates the rules once, on everything it
-// gathered. It always returns a report: what could not be checked, because a
-// tool failed or ctx ended, is listed there with the reason.
+// gathered. Findings, their severities and every fact that failed are final
+// then: the model investigates them, but nothing it does changes them. It
+// always returns a report: what could not be checked, because a tool failed or
+// ctx ended, is listed there with the reason, and so is why an investigation
+// is incomplete.
+//
+// The timeout of the limits starts now and covers the whole audit.
 func (a *Auditor) Audit(ctx context.Context) domain.Report {
 	if timeout := a.cfg.Limits.Timeout; timeout > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, timeout)
 		defer cancel()
 	}
-	rec := &recorder{log: a.log}
-	ran := a.runBaseline(ctx, rec)
+	return a.audit(ctx, &recorder{log: a.log})
+}
+
+// audit is Audit with the recorder that wraps every tool of the run.
+func (a *Auditor) audit(ctx context.Context, rec *recorder) domain.Report {
+	base := a.runBaseline(ctx, rec)
 
 	findings, skipped := a.evaluate(rec.facts)
 	report := domain.Report{
 		Mode:          "audit",
 		Site:          a.cfg.Site,
 		GeneratedAt:   a.now().UTC(),
-		Checks:        ran,
+		Checks:        base.ran,
 		PlannedChecks: len(a.cfg.Baseline),
 		Findings:      findings,
 		Explanations:  []domain.Explanation{},
@@ -88,6 +103,12 @@ func (a *Auditor) Audit(ctx context.Context) domain.Report {
 		Investigation: domain.Investigation{Status: "skipped", Reason: "no model was used"},
 	}
 	cleanNotices(report.Notices)
+	if a.cfg.OnBaseline != nil {
+		a.cfg.OnBaseline(report)
+	}
+	if a.cfg.Model != nil {
+		a.investigate(ctx, rec, base, &report)
+	}
 	return report
 }
 
@@ -96,30 +117,50 @@ func (a *Auditor) Audit(ctx context.Context) domain.Report {
 // call can change them for the next.
 const baselineParams = `{}`
 
-// runBaseline runs the baseline tools in order and returns how many ran. A
-// failed tool doesn't stop the rest, unless the connection was lost or ctx
-// ended: then no other tool can work, and their facts are marked as failed.
-func (a *Auditor) runBaseline(ctx context.Context, rec *recorder) (ran int) {
+// baselineRun is what the baseline did.
+type baselineRun struct {
+	// ran counts the tools that ran.
+	ran int
+	// checks has every tool's output or failure, in order.
+	checks []check
+	// connLost is true when the connection was lost, so no later call can work.
+	connLost bool
+}
+
+// runBaseline runs the baseline tools in order. A failed tool doesn't stop the
+// rest, unless the connection was lost or ctx ended: then no other tool can
+// work, and their facts are marked as failed.
+func (a *Auditor) runBaseline(ctx context.Context, rec *recorder) baselineRun {
+	var run baselineRun
 	var stopped string
 	for _, t := range a.cfg.Baseline {
 		if stopped == "" {
 			stopped = ending(ctx)
 		}
 		if stopped != "" {
-			rec.markFailed(t.Name(), json.RawMessage(baselineParams), "not run: "+stopped)
+			reason := "not run: " + stopped
+			rec.markFailed(t.Name(), json.RawMessage(baselineParams), reason)
+			run.checks = append(run.checks, check{name: t.Name(), failure: reason})
 			continue
 		}
-		ran++
-		if err := a.runTool(ctx, rec.wrap(t)); domain.KindOf(err) == domain.KindConnectionLost {
+		run.ran++
+		res, err := a.runTool(ctx, rec.wrap(t))
+		c := check{name: t.Name(), content: res.Content}
+		if err != nil {
+			c.failure = err.Error()
+		}
+		run.checks = append(run.checks, c)
+		if domain.KindOf(err) == domain.KindConnectionLost {
 			stopped = "the connection was lost"
+			run.connLost = true
 		}
 	}
-	return ran
+	return run
 }
 
 // runTool runs one wrapped baseline tool and reports it to the logger and
-// OnTool. It returns the tool's error.
-func (a *Auditor) runTool(ctx context.Context, t agent.Tool) error {
+// OnTool. It returns what the tool returned.
+func (a *Auditor) runTool(ctx context.Context, t agent.Tool) (agent.Result, error) {
 	params := json.RawMessage(baselineParams)
 	start := time.Now()
 	res, err := t.Execute(ctx, params)
@@ -135,7 +176,7 @@ func (a *Auditor) runTool(ctx context.Context, t agent.Tool) error {
 			Name: t.Name(), Params: params, Summary: res.Summary, Warn: res.Warn, NotRun: res.NotRun, Err: err, Duration: elapsed,
 		})
 	}
-	return err
+	return res, err
 }
 
 // evaluate runs the rules on the facts. The findings are made of site data,

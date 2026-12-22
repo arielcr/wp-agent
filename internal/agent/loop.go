@@ -219,7 +219,7 @@ func (l *Loop) toolTurn(ctx context.Context, r *run, calls []ToolCall) bool {
 		// Part of the last result, so the history stays a plain
 		// alternation of assistant and user messages.
 		last := &turn.results[len(turn.results)-1]
-		last.Content += "\n\n" + lastStepNotice
+		last.Content += "\n\n" + LastStepNotice
 	}
 	r.history = append(r.history, Message{Role: RoleUser, Results: turn.results})
 	return false

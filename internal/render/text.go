@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -25,13 +26,25 @@ const (
 
 // Text writes the report for a person to read, wrapped at 100 columns. Color
 // only repeats what the text says. The texts of the report must be sanitized.
+//
+// Everything the model wrote is labeled as the model's: its explanation of a
+// finding goes under the finding, after the rule's own text, and the rest in
+// sections of its own. A report without an investigation has none of it.
 func Text(w io.Writer, r domain.Report, color bool) error {
 	p := printer{color: color}
 	p.header(r)
+	explained := make(map[string]domain.Explanation, len(r.Explanations))
+	for _, e := range r.Explanations {
+		explained[e.FindingID] = e
+	}
 	for _, f := range r.Findings {
 		p.finding(f)
+		if e, ok := explained[f.ID]; ok {
+			p.explanation(e)
+		}
 	}
 	p.notEvaluated(r.NotEvaluated)
+	p.investigation(r)
 	p.notices(r.Notices)
 	if _, err := io.WriteString(w, p.out.String()); err != nil {
 		return fmt.Errorf("write the report: %w", err)
@@ -126,23 +139,92 @@ func (p *printer) finding(f domain.Finding) {
 		p.block(left, textColumn, title)
 		p.line(strings.Repeat(" ", textColumn), p.paint(dim, tag))
 	}
-	p.paragraphs(f.Detail)
+	p.paragraphs(textColumn, f.Detail)
 	if f.Recommendation != "" {
-		p.paragraphs("Next: " + f.Recommendation)
+		p.paragraphs(textColumn, "Next: "+f.Recommendation)
 	}
 }
 
-// paragraphs writes the text of a finding. Its line breaks are kept, and the
+// explanation writes the model's explanation of the finding above it.
+func (p *printer) explanation(e domain.Explanation) {
+	p.paragraphs(textColumn, "Cause, per the model: "+e.Cause)
+	if e.Recommendation != "" {
+		p.paragraphs(textColumn, "Advice, per the model: "+e.Recommendation)
+	}
+}
+
+// paragraphs writes text at column indent. Its line breaks are kept, and the
 // lines of a "- " list are indented past the bullet.
-func (p *printer) paragraphs(text string) {
-	left := strings.Repeat(" ", textColumn)
+func (p *printer) paragraphs(indent int, text string) {
+	left := strings.Repeat(" ", indent)
 	for l := range strings.Lines(text) {
 		if item, ok := strings.CutPrefix(l, "- "); ok {
-			p.block(left+"- ", textColumn+2, item)
+			p.block(left+"- ", indent+2, item)
 			continue
 		}
-		p.block(left, textColumn, l)
+		p.block(left, indent, l)
 	}
+}
+
+// investigation writes the model's summary and observations, and how its
+// investigation went. A report without one, such as that of --no-llm, gets
+// nothing.
+func (p *printer) investigation(r domain.Report) {
+	inv := r.Investigation
+	if inv.Status == "" || inv.Status == "skipped" {
+		return
+	}
+	if r.Summary != "" {
+		p.heading("Model summary (doesn't affect severity or exit code)")
+		p.paragraphs(2, r.Summary)
+	}
+	if len(r.Observations) > 0 {
+		p.heading("Model observations (don't affect severity or exit code)")
+		for _, o := range r.Observations {
+			p.block("  • ", 4, o.Title)
+			p.paragraphs(4, o.Detail)
+			p.paragraphs(4, "Evidence: "+o.Evidence)
+		}
+	}
+	p.heading("Investigation by the model")
+	if inv.Status == "complete" {
+		p.block("  ", 2, "Complete. "+usage(inv))
+		return
+	}
+	p.block("  ", 2, "Incomplete: "+format.Clause(oneLine(inv.Reason))+". The findings and the exit code don't depend on it.")
+	if inv.Iterations > 0 {
+		p.block("  ", 2, usage(inv))
+	}
+}
+
+// usage says which models answered and what they used, such as "claude-x took
+// 6 turns and 50,200 tokens, plus 112,000 read from the cache."
+func usage(inv domain.Investigation) string {
+	who := "The model"
+	if len(inv.Models) > 0 {
+		who = strings.Join(inv.Models, " and ")
+	}
+	s := fmt.Sprintf("%s took %s and %s tokens", who, format.Count(inv.Iterations, "turn"), thousands(inv.Usage.Billable()))
+	if read := inv.Usage.CacheRead; read > 0 {
+		s += ", plus " + thousands(read) + " read from the cache"
+	}
+	return s + "."
+}
+
+// thousands writes n with a comma between groups of three digits.
+func thousands(n int64) string {
+	if n < 0 {
+		return "-" + thousands(-n)
+	}
+	digits := strconv.FormatInt(n, 10)
+	var b strings.Builder
+	for i, d := range digits {
+		if i > 0 && (len(digits)-i)%3 == 0 {
+			b.WriteByte(',')
+		}
+		b.WriteRune(d)
+	}
+	return b.String()
 }
 
 // notEvaluated lists the rules that were not evaluated. Failures come first,

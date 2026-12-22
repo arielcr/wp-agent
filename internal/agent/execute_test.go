@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"testing"
 
@@ -59,6 +60,9 @@ func TestExecutePanic(t *testing.T) {
 				require.ErrorAs(t, err, &te)
 				assert.Equal(t, domain.KindFailed, te.Kind)
 				assert.Equal(t, wantMsg, te.Message)
+				assert.Equal(t, wantMsg, err.Error())
+				assert.True(t, Panicked(err))
+				assert.True(t, Panicked(fmt.Errorf("wrapped: %w", err)), "a wrapped panic is still one")
 				if withLog {
 					assert.Contains(t, buf.String(), "panicTool")
 					assert.Contains(t, buf.String(), "panic_type=")
@@ -78,6 +82,9 @@ func TestExecutePassesThroughResults(t *testing.T) {
 	want := errors.New("plain")
 	_, err = Execute(context.Background(), nil, &fakeTool{name: "t", err: want}, nil)
 	assert.Same(t, want, err)
+	assert.False(t, Panicked(err))
+	assert.False(t, Panicked(&domain.ToolError{Kind: domain.KindFailed, Message: "a plain failure"}))
+	assert.False(t, Panicked(nil))
 }
 
 func TestRunContinuesAfterToolPanic(t *testing.T) {

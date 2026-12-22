@@ -6,9 +6,11 @@ import (
 	"time"
 )
 
-// lastStepNotice is appended to the last tool result before the final model
-// call, so the model can submit what it learned before it is cut off.
-const lastStepNotice = "This is your last step. Submit your report now."
+// LastStepNotice is appended to the last tool result before the final model
+// call, so the model can submit what it learned before it is cut off. It is
+// the only instruction a tool result ever carries, so a system prompt can quote
+// it.
+const LastStepNotice = "This is your last step. Submit your report now."
 
 // Reasons a run ends without finishing normally.
 const (

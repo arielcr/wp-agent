@@ -48,15 +48,15 @@ func TestRunWarnsBeforeLimit(t *testing.T) {
 	}{
 		{
 			name: "iterations", limits: Limits{MaxIterations: 3}, noticeAt: 2,
-			want: []ToolResult{{CallID: "2", Content: "data"}, {CallID: "3", Content: "data\n\n" + lastStepNotice}},
+			want: []ToolResult{{CallID: "2", Content: "data"}, {CallID: "3", Content: "data\n\n" + LastStepNotice}},
 		},
 		{
 			name: "tokens", limits: Limits{MaxTokens: 100}, usage: domain.Usage{Input: 50, Output: 40}, noticeAt: 1,
-			want: []ToolResult{{CallID: "1", Content: "data\n\n" + lastStepNotice}},
+			want: []ToolResult{{CallID: "1", Content: "data\n\n" + LastStepNotice}},
 		},
 		{
 			name: "timeout", limits: Limits{Timeout: 100 * time.Second}, sleep: 91 * time.Second, noticeAt: 1,
-			want: []ToolResult{{CallID: "1", Content: "data\n\n" + lastStepNotice}},
+			want: []ToolResult{{CallID: "1", Content: "data\n\n" + LastStepNotice}},
 		},
 	}
 	for _, tt := range tests {
@@ -73,7 +73,7 @@ func TestRunWarnsBeforeLimit(t *testing.T) {
 				l.Run(context.Background(), "sys", "audit")
 
 				for i := 1; i < tt.noticeAt; i++ {
-					assert.NotContains(t, lastResultContent(model.requests[i]), lastStepNotice, "no notice before request %d", tt.noticeAt)
+					assert.NotContains(t, lastResultContent(model.requests[i]), LastStepNotice, "no notice before request %d", tt.noticeAt)
 				}
 				msgs := model.requests[tt.noticeAt].Messages
 				require.Len(t, msgs, 2*tt.noticeAt+1, "the notice is not a separate message")
@@ -588,7 +588,7 @@ func TestToolsLeaveRoomForTheLastTurn(t *testing.T) {
 			assert.True(t, out.Done)
 			assert.Empty(t, out.Reason)
 			require.Len(t, model.requests, 2)
-			assert.Contains(t, lastResultContent(model.requests[1]), lastStepNotice)
+			assert.Contains(t, lastResultContent(model.requests[1]), LastStepNotice)
 		})
 	})
 	t.Run("a slow call before the submission", func(t *testing.T) {
@@ -645,7 +645,7 @@ func TestTimeoutReserveBoundaryIsInclusive(t *testing.T) {
 
 				got := lastResultContent(model.requests[1])
 				if tt.wantNotice {
-					assert.Equal(t, "data\n\n"+lastStepNotice, got)
+					assert.Equal(t, "data\n\n"+LastStepNotice, got)
 				} else {
 					assert.Equal(t, "data", got)
 				}

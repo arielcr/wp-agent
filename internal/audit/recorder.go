@@ -20,6 +20,8 @@ import (
 type recorder struct {
 	log   *slog.Logger
 	facts domain.Facts
+	// panics names the tools that panicked, in order, once per call.
+	panics []string
 }
 
 // describer is an optional method of a tool: it says what a call would do, for
@@ -57,6 +59,9 @@ type recordedTool struct {
 func (t *recordedTool) Execute(ctx context.Context, params json.RawMessage) (agent.Result, error) {
 	res, err := agent.Execute(ctx, t.rec.log, t.Tool, params)
 	if err != nil {
+		if agent.Panicked(err) {
+			t.rec.panics = append(t.rec.panics, t.Name())
+		}
 		err = cleanError(ctx, err)
 		if readsFacts(err) {
 			t.rec.markFailed(t.Name(), params, err.Error())

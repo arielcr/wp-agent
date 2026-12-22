@@ -3,6 +3,8 @@ package audit
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"testing"
 	"time"
 
 	"github.com/arielcr/wp-agent/internal/agent"
@@ -19,8 +21,11 @@ type fakeTool struct {
 	result agent.Result
 	err    error
 	// hook runs inside Execute, before the result is returned.
-	hook  func(ctx context.Context)
-	calls int
+	hook func(ctx context.Context)
+	// later, when set, gives the result of every call after the first.
+	later  func() (agent.Result, error)
+	calls  int
+	params []json.RawMessage
 }
 
 func (f *fakeTool) Name() string                  { return f.name }
@@ -28,10 +33,14 @@ func (f *fakeTool) Description() string           { return "fake " + f.name }
 func (f *fakeTool) Schema() json.RawMessage       { return json.RawMessage(`{"type":"object"}`) }
 func (f *fakeTool) Permission() domain.Permission { return domain.PermissionReadOnly }
 
-func (f *fakeTool) Execute(ctx context.Context, _ json.RawMessage) (agent.Result, error) {
+func (f *fakeTool) Execute(ctx context.Context, params json.RawMessage) (agent.Result, error) {
 	f.calls++
+	f.params = append(f.params, params)
 	if f.hook != nil {
 		f.hook(ctx)
+	}
+	if f.later != nil && f.calls > 1 {
+		return f.later()
 	}
 	return f.result, f.err
 }
@@ -72,4 +81,78 @@ func asTools(fakes []*fakeTool) []agent.Tool {
 		out[i] = f
 	}
 	return out
+}
+
+// scriptedModel replays canned responses and records every request. A nil
+// response stands for a failed call, with err.
+type scriptedModel struct {
+	t         *testing.T
+	responses []*agent.Response
+	err       error
+	requests  []agent.Request
+	// deadlines are the deadlines of the contexts of the calls.
+	deadlines []time.Time
+}
+
+func (m *scriptedModel) Next(ctx context.Context, req agent.Request) (agent.Response, error) {
+	m.t.Helper()
+	m.requests = append(m.requests, req)
+	deadline, _ := ctx.Deadline()
+	m.deadlines = append(m.deadlines, deadline)
+	if len(m.requests) > len(m.responses) {
+		m.t.Fatalf("model called %d times, only %d responses scripted", len(m.requests), len(m.responses))
+	}
+	resp := m.responses[len(m.requests)-1]
+	if resp == nil {
+		return agent.Response{}, m.err
+	}
+	return *resp, nil
+}
+
+// firstResults returns the tool results that answer the calls of the model's
+// first turn: the second request sends them.
+func (m *scriptedModel) firstResults() []agent.ToolResult {
+	m.t.Helper()
+	if len(m.requests) < 2 {
+		m.t.Fatalf("the model was called %d times, so no request sent the results of its first turn", len(m.requests))
+	}
+	msgs := m.requests[1].Messages
+	return msgs[len(msgs)-1].Results
+}
+
+// script returns a model that answers with the responses in order.
+func script(t *testing.T, responses ...*agent.Response) *scriptedModel {
+	return &scriptedModel{t: t, responses: responses}
+}
+
+// calls is a model turn that calls tools. Each call is a name and its
+// parameters as JSON.
+func calls(nameParams ...string) *agent.Response {
+	msg := agent.Message{Role: agent.RoleAssistant}
+	for i := 0; i+1 < len(nameParams); i += 2 {
+		msg.Calls = append(msg.Calls, agent.ToolCall{
+			ID: fmt.Sprintf("call-%d", i/2+1), Name: nameParams[i], Params: json.RawMessage(nameParams[i+1]),
+		})
+	}
+	return &agent.Response{Message: msg, Stop: agent.StopToolUse, Model: "claude-test", Usage: domain.Usage{Input: 1000, Output: 100}}
+}
+
+// says is a model turn that ends with text and no call.
+func says(text string) *agent.Response {
+	return &agent.Response{Message: agent.Message{Role: agent.RoleAssistant, Text: text}, Stop: agent.StopEndTurn, Model: "claude-test"}
+}
+
+// submit is a model turn that calls submit_report with these parameters.
+func submit(params string) *agent.Response { return calls("submit_report", params) }
+
+// validReport is a submission that every audit with the php-end-of-life
+// finding accepts.
+const validReport = `{"summary":"PHP is old.","explanations":[{"finding_id":"php-end-of-life","cause":"The host pins PHP 7.4.","recommendation":"Ask the host for PHP 8.4."}],"observations":[]}`
+
+// oldPHPBaseline is goodBaseline with a PHP version that is past its end of
+// life, so the audit has the php-end-of-life finding.
+func oldPHPBaseline() []*fakeTool {
+	fakes := goodBaseline()
+	fakes[0].result.Facts.Site = &domain.SiteFacts{PHPVersion: "7.4.33"}
+	return fakes
 }

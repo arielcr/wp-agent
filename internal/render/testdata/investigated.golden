@@ -1,0 +1,59 @@
+Audit of demo (http://localhost:8080)
+2026-12-21 18:40 UTC. 8 checks, 5 findings: 1 critical, 2 warnings, 2 info.
+
+CRITICAL  Fatal error last seen 2 days ago                     [rule: recent-fatal-errors]
+          The log holds 4 fatal errors (2 different). Latest of each:
+          - 2026-12-19 17:10 UTC, 1 time: Uncaught Error: Call to undefined function
+            acme_forms_render_field() in
+            /var/www/html/wp-content/plugins/acme-forms/includes/render.php:42
+          - 2026-12-18 09:00 UTC, 3 times: Allowed memory size of 134217728 bytes exhausted
+          Next: The file named in the message belongs to a plugin or theme. Fix the cause first:
+          update or replace that plugin or theme, and deactivate it meanwhile if it breaks the site.
+          Cause, per the model: acme-forms 1.4.0 calls a function that its own update removed.
+
+WARNING   Autoloaded options are 2.5 MB                        [rule: autoload-size]
+          WordPress loads autoloaded options on every request. They add up to 2.5 MB, over the 800
+          kB that Site Health warns about.
+          Next: Find which plugin owns the largest options.
+          Cause, per the model: 1.9 MB of it is acme_cache_* options, and no installed code uses
+          that prefix. A removed cache plugin likely left them behind.
+          Advice, per the model: Back up the database, then delete the acme_cache_ options.
+
+WARNING   The error log can be read over HTTP                  [rule: public-error-log]
+          Anyone can fetch the error log at
+          /var/www/vhosts/staging.example.com/httpdocs/releases/current/wp-content/uploads/private/logs/debug.log.
+          It shows file paths.
+          Next: Block web access to the file.
+
+INFO      Acme Commerce for Größe & Maß is not installed: 12 autoloaded options left behind (1.9 MB)
+          [rule: leftover-options]
+          Autoloaded options that belong to it: acme_a, acme_b.
+          Next: Make a backup first.
+
+INFO      Acme Commerce Extended Edition for Multilingual Stores is not installed: 128 tables left
+          behind (1.2 GB)
+          [rule: leftover-tables]
+          Tables that belong to it: wp_acme_a.
+
+Not evaluated in this run
+  blocked-update     WP-CLI version too old
+
+Model summary (doesn't affect severity or exit code)
+  Most of the autoloaded data belongs to a cache plugin that is gone.
+  - acme_cache_ options: 1.9 MB, used by no installed code
+  - The fatal error comes from acme-forms.
+
+Model observations (don't affect severity or exit code)
+  • The log errors stop on the date of the last plugin update
+    Nothing was logged after 2026-12-19, the day acme-forms was updated.
+    Evidence: read_error_log: the last entry is from 2026-12-19 17:10 UTC.
+  • wp-cron runs on page loads
+    Evidence: site_info: DISABLE_WP_CRON is not set.
+
+Investigation by the model
+  Complete. claude-sonnet-5-5 took 6 turns and 50,200 tokens, plus 112,000 read from the cache.
+
+Notices
+  • WP-CLI 2.10.0 can't detect blocked updates, so some plugin and theme updates may not be
+    installable. Run `wp cli update` to upgrade it, or ask the host to.
+  • Update data may be stale.

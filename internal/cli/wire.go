@@ -2,12 +2,15 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/url"
 
+	"github.com/arielcr/wp-agent/internal/adapter/anthropic"
 	"github.com/arielcr/wp-agent/internal/adapter/dockerexec"
 	"github.com/arielcr/wp-agent/internal/adapter/httpprobe"
 	"github.com/arielcr/wp-agent/internal/adapter/sshexec"
+	"github.com/arielcr/wp-agent/internal/agent"
 	"github.com/arielcr/wp-agent/internal/config"
 	"github.com/arielcr/wp-agent/internal/tools"
 	"github.com/arielcr/wp-agent/internal/wpcli"
@@ -64,4 +67,20 @@ func wire(site config.Site, strictReadOnly bool) (connection, *tools.Set, error)
 		StrictReadOnly: strictReadOnly,
 	})
 	return conn, set, nil
+}
+
+// errNoCredentials is what a run without --no-llm says when the SDK would find
+// no credential. The SDK's own error spans several lines and names local
+// paths, so this one line replaces it.
+var errNoCredentials = errors.New("no Claude API credentials were found. Set ANTHROPIC_API_KEY, or sign in with `ant auth login`. " +
+	"To audit without a model, add --no-llm")
+
+// newModel returns the Claude model of the investigation. It sends nothing,
+// and fails at once when no credential can be found, so that a run doesn't
+// connect to the site only to find out later.
+func newModel(m config.Model) (agent.Model, error) {
+	if !anthropic.HasCredentials() {
+		return nil, errNoCredentials
+	}
+	return anthropic.New(anthropic.Config{Model: m.Name, Effort: m.Effort}), nil
 }

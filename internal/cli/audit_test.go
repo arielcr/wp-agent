@@ -16,6 +16,7 @@ import (
 
 	"github.com/arielcr/wp-agent/internal/config"
 	"github.com/arielcr/wp-agent/internal/domain"
+	"github.com/arielcr/wp-agent/internal/testenv"
 	"github.com/arielcr/wp-agent/internal/tools"
 )
 
@@ -88,6 +89,11 @@ func TestUsageErrors(t *testing.T) {
     http_auth: {username_env: WP_AGENT_TEST_UNSET_USER, password_env: WP_AGENT_TEST_UNSET_PASSWORD}
 `)
 	broken := s.write("broken.yaml", "sites: [")
+	notes := s.write("notes.yaml", `sites:
+  one: {url: "https://one.example.com", transport: ssh, ssh: {host: one}, path: /srv/one, notes: none.md}
+`)
+	// No model credential, whatever the machine has.
+	testenv.IsolateAnthropic(t)
 	tests := []struct {
 		name string
 		args []string
@@ -101,7 +107,11 @@ func TestUsageErrors(t *testing.T) {
 		{"bad --fail-on", []string{"audit", "--no-llm", "--fail-on", "high"}, "want info, warning, critical or none", true},
 		{"bad --timeout", []string{"audit", "--no-llm", "--timeout", "soon"}, "--timeout", true},
 		{"zero --timeout", []string{"audit", "--no-llm", "--config", s.config, "--timeout", "0s"}, "--timeout must be greater than 0", false},
-		{"no --no-llm", []string{"audit", "--config", s.config}, "not available yet, use --no-llm", false},
+		{"zero --max-iterations", []string{"audit", "--no-llm", "--config", s.config, "--max-iterations", "0"}, "--max-iterations must be greater than 0", false},
+		{"bad --max-iterations", []string{"audit", "--no-llm", "--max-iterations", "many"}, "--max-iterations", true},
+		{"empty --model", []string{"audit", "--config", s.config, "--model", " "}, "--model must name a model", false},
+		{"no credentials", []string{"audit", "--config", s.config}, "no Claude API credentials were found", false},
+		{"missing notes", []string{"audit", "--config", notes}, `can't read notes file "none.md"`, false},
 		{"missing config", []string{"audit", "--no-llm", "--config", filepath.Join(s.dir, "none.yaml")}, "there is no config file", false},
 		{"broken config", []string{"audit", "--no-llm", "--config", broken}, "broken.yaml", false},
 		{"unknown site", []string{"audit", "--no-llm", "--config", s.config, "--site", "nope"}, `there is no site "nope"`, false},

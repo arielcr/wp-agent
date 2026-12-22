@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"regexp"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -25,10 +26,15 @@ type auditOptions struct {
 	config, site   string
 	failOn         failOnFlag
 	timeout        time.Duration // 0 means the configured one
+	model          string        // "" means the configured one
+	maxIterations  int           // 0 means the configured one
 	noLLM          bool
 	strictReadOnly bool
 	verbose        bool
 }
+
+// modelName is what --model accepts: a model ID, such as claude-opus-5-5.
+var modelName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]*$`)
 
 func newAuditCmd() *cobra.Command {
 	opts := auditOptions{failOn: failOnFlag(domain.SeverityCritical)}
@@ -36,18 +42,26 @@ func newAuditCmd() *cobra.Command {
 		Use:   "audit",
 		Short: "Check a WordPress site and report what needs attention",
 		Long: `Audit connects to a site, runs eight read-only checks and reports what needs
-attention. The report goes to standard output and the progress to standard
-error.
+attention. Then a Claude model investigates the causes of the findings with
+read-only tools, unless --no-llm is given. The model's explanations are marked
+as its own, and it can't change a finding's severity or the exit code. The
+report goes to standard output and the progress to standard error.
 
 Exit codes:
   0  no finding at or above --fail-on
   1  at least one finding at or above --fail-on
-  2  usage or configuration error
+  2  usage or configuration error, such as no Claude API credentials without --no-llm
   3  not complete: no connection, or a check failed and nothing reached --fail-on`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if cmd.Flags().Changed("timeout") && opts.timeout <= 0 {
+			changed := cmd.Flags().Changed
+			switch {
+			case changed("timeout") && opts.timeout <= 0:
 				return usageError(errors.New("--timeout must be greater than 0, such as 90s or 10m"))
+			case changed("max-iterations") && opts.maxIterations <= 0:
+				return usageError(errors.New("--max-iterations must be greater than 0, such as 20"))
+			case changed("model") && !modelName.MatchString(opts.model):
+				return usageError(errors.New("--model must name a model, such as claude-opus-5-5"))
 			}
 			return runAudit(cmd.Context(), opts, wire, cmd.OutOrStdout(), cmd.ErrOrStderr())
 		},
@@ -56,6 +70,8 @@ Exit codes:
 	f.StringVar(&opts.site, "site", "", "site to audit; not needed when the configuration has only one")
 	f.StringVar(&opts.config, "config", "", "configuration file (default ~/.config/wp-agent/config.yaml)")
 	f.BoolVar(&opts.noLLM, "no-llm", false, "only run the checks, without a model or an API key")
+	f.StringVar(&opts.model, "model", "", "Claude model that investigates, such as claude-opus-5-5 (default: model.name in the configuration)")
+	f.IntVar(&opts.maxIterations, "max-iterations", 0, "most model turns in the investigation (default: limits.max_iterations in the configuration)")
 	f.Var(&opts.failOn, "fail-on", "lowest severity that makes the exit code 1: info, warning, critical or none")
 	f.BoolVar(&opts.strictReadOnly, "strict-read-only", false, "don't refresh update data and don't load plugins or the theme")
 	f.DurationVar(&opts.timeout, "timeout", 0, "time limit, counted from when the connection is open, such as 90s or 10m (default: limits.timeout in the configuration)")
@@ -68,9 +84,6 @@ type wireFunc func(site config.Site, strictReadOnly bool) (connection, *tools.Se
 
 // runAudit audits one site. Every error it returns is an *exitError.
 func runAudit(ctx context.Context, opts auditOptions, wire wireFunc, stdout, stderr io.Writer) error {
-	if !opts.noLLM {
-		return usageError(errors.New("the investigation with a model is not available yet, use --no-llm"))
-	}
 	cfg, err := config.Load(opts.config)
 	if err != nil {
 		return usageError(err)
@@ -79,6 +92,20 @@ func runAudit(ctx context.Context, opts auditOptions, wire wireFunc, stdout, std
 	if err != nil {
 		return usageError(err)
 	}
+	// The model and its notes are checked before anything connects.
+	var model agent.Model
+	var notes string
+	if !opts.noLLM {
+		if notes, err = site.ReadNotes(); err != nil {
+			return usageError(err)
+		}
+		if opts.model != "" {
+			cfg.Model.Name = opts.model
+		}
+		if model, err = newModel(cfg.Model); err != nil {
+			return usageError(err)
+		}
+	}
 	conn, set, err := wire(site, opts.strictReadOnly)
 	if err != nil {
 		return usageError(err)
@@ -86,6 +113,9 @@ func runAudit(ctx context.Context, opts auditOptions, wire wireFunc, stdout, std
 	limits := agent.Limits(cfg.Limits)
 	if opts.timeout > 0 {
 		limits.Timeout = opts.timeout
+	}
+	if opts.maxIterations > 0 {
+		limits.MaxIterations = opts.maxIterations
 	}
 	log := newLogger(stderr, opts.verbose)
 
@@ -102,16 +132,30 @@ func runAudit(ctx context.Context, opts auditOptions, wire wireFunc, stdout, std
 
 	color := useColor(stderr)
 	progress := func(line string) { _, _ = fmt.Fprintln(stderr, line) }
+	investigating := false
 	report := audit.New(audit.Config{
 		Site:          domain.SiteRef{Name: site.Name, URL: site.URL},
 		Baseline:      set.Baseline(),
 		Investigation: set.Investigation(),
 		Rules:         rules.All(time.Now),
+		Model:         model,
+		Notes:         notes,
 		Limits:        limits,
 		Logger:        log,
-		OnTool:        func(e agent.ToolEvent) { progress(render.Check(e, color)) },
+		OnTool: func(e agent.ToolEvent) {
+			if e.Iteration == 0 {
+				progress(render.Check(e, color))
+				return
+			}
+			if !investigating {
+				investigating = true
+				progress(render.Investigating(color))
+			}
+			progress(render.Call(e, color))
+		},
+		OnBaseline: func(r domain.Report) { progress(render.Baseline(r, color)) },
 	}).Audit(ctx)
-	progress(render.Baseline(report, color) + "\n")
+	progress("")
 
 	if err := render.Text(stdout, report, useColor(stdout)); err != nil {
 		return incompleteError(err)
