@@ -6,6 +6,7 @@ package testenv
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -48,6 +49,9 @@ var anthropicVars = []string{
 //
 // Use it in every test that builds a client or checks for credentials: an
 // `ant auth login` profile on the machine would otherwise be found, and billed.
+//
+// Unless DOCKER_CONFIG is set, it first points it at the user's
+// $HOME/.docker, so the docker CLI keeps its context: see dockerConfig.
 func IsolateAnthropic(t testing.TB) (configDir string) {
 	t.Helper()
 	for _, name := range anthropicVars {
@@ -55,6 +59,9 @@ func IsolateAnthropic(t testing.TB) (configDir string) {
 		if err := os.Unsetenv(name); err != nil {
 			t.Fatalf("unset %s: %v", name, err)
 		}
+	}
+	if docker, ok := dockerConfig(); ok {
+		t.Setenv(dockerConfigVar, docker)
 	}
 	dir := t.TempDir()
 	for _, name := range configDirVars {
@@ -68,6 +75,26 @@ func IsolateAnthropic(t testing.TB) (configDir string) {
 // %APPDATA%; USERPROFILE is Windows' home).
 var configDirVars = []string{"ANTHROPIC_CONFIG_DIR", "XDG_CONFIG_HOME", "HOME", "USERPROFILE", "APPDATA"}
 
+// dockerConfigVar names the docker CLI's config directory.
+const dockerConfigVar = "DOCKER_CONFIG"
+
+// dockerConfig returns the docker CLI's config directory, $HOME/.docker, while
+// HOME is still the user's, and whether DOCKER_CONFIG should be set to it:
+// only when it is unset or empty, which the CLI treats alike. The directory
+// holds the context the CLI uses, such as Colima's or OrbStack's, so with HOME
+// isolated and no DOCKER_CONFIG, the CLI would fall back to the default
+// socket and the demo's tests would skip or fail.
+func dockerConfig() (string, bool) {
+	if os.Getenv(dockerConfigVar) != "" {
+		return "", false
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", false
+	}
+	return filepath.Join(home, ".docker"), true
+}
+
 // IsolateAnthropicMain runs the tests of m without the machine's Claude
 // credentials, and returns their exit code. Call it from TestMain in every
 // package whose tests can build a Claude client:
@@ -78,7 +105,9 @@ var configDirVars = []string{"ANTHROPIC_CONFIG_DIR", "XDG_CONFIG_HOME", "HOME", 
 // ANTHROPIC_CONFIG_DIR, XDG_CONFIG_HOME and HOME (USERPROFILE and APPDATA on
 // Windows) at a new empty directory, which it removes afterwards. No test can
 // then find a key or an `ant auth login` profile, whether it isolates itself
-// or not. A test that needs one of the variables sets it itself.
+// or not. A test that needs one of the variables sets it itself. Unless
+// DOCKER_CONFIG is set, it first points it at the user's $HOME/.docker, so the
+// docker CLI keeps its context.
 func IsolateAnthropicMain(m interface{ Run() int }) int {
 	for _, kv := range os.Environ() {
 		name, _, _ := strings.Cut(kv, "=")
@@ -87,6 +116,12 @@ func IsolateAnthropicMain(m interface{ Run() int }) int {
 				fmt.Fprintf(os.Stderr, "testenv: unset %s: %v\n", name, err)
 				return 1
 			}
+		}
+	}
+	if docker, ok := dockerConfig(); ok {
+		if err := os.Setenv(dockerConfigVar, docker); err != nil {
+			fmt.Fprintf(os.Stderr, "testenv: set %s: %v\n", dockerConfigVar, err)
+			return 1
 		}
 	}
 	dir, err := os.MkdirTemp("", "wp-agent-test-")

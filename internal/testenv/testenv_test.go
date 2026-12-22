@@ -3,6 +3,7 @@ package testenv_test
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -76,17 +77,96 @@ func TestIsolateAnthropic(t *testing.T) {
 	assert.Empty(t, entries)
 }
 
+// The docker CLI reads its config, and the context it uses (Colima's or
+// OrbStack's, say), from $HOME/.docker unless DOCKER_CONFIG says otherwise, so
+// the isolation keeps it pointing at the original one.
+func TestIsolateAnthropicKeepsTheDockerConfig(t *testing.T) {
+	home := filepath.Join(string(filepath.Separator)+"home", "someone")
+	tests := []struct {
+		name  string
+		value *string // nil: unset
+		want  string
+	}{
+		{"unset", nil, filepath.Join(home, ".docker")},
+		{"empty", ptr(""), filepath.Join(home, ".docker")},
+		{"set", ptr("/srv/docker-config"), "/srv/docker-config"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			setHome(t, home)
+			setOrUnset(t, "DOCKER_CONFIG", tt.value)
+
+			dir := testenv.IsolateAnthropic(t)
+
+			assert.Equal(t, tt.want, os.Getenv("DOCKER_CONFIG"))
+			assert.Equal(t, dir, os.Getenv("HOME"), "HOME is still isolated")
+		})
+	}
+}
+
+func TestIsolateAnthropicMainKeepsTheDockerConfig(t *testing.T) {
+	home := filepath.Join(string(filepath.Separator)+"home", "someone")
+	tests := []struct {
+		name  string
+		value *string // nil: unset
+		want  string
+	}{
+		{"unset", nil, filepath.Join(home, ".docker")},
+		{"empty", ptr(""), filepath.Join(home, ".docker")},
+		{"set", ptr("/srv/docker-config"), "/srv/docker-config"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			for _, name := range []string{"ANTHROPIC_CONFIG_DIR", "XDG_CONFIG_HOME", "APPDATA"} {
+				t.Setenv(name, "") // restored after the test, as it changes them
+			}
+			setHome(t, home)
+			setOrUnset(t, "DOCKER_CONFIG", tt.value)
+			m := &fakeM{t: t}
+
+			testenv.IsolateAnthropicMain(m)
+
+			assert.Equal(t, tt.want, m.docker)
+			assert.Equal(t, m.dir, m.env["HOME"], "HOME is still isolated")
+		})
+	}
+}
+
+func ptr(s string) *string { return &s }
+
+// setHome sets the home directory for the rest of the test, as
+// os.UserHomeDir reads it on every system.
+func setHome(t *testing.T, dir string) {
+	t.Helper()
+	t.Setenv("HOME", dir)
+	t.Setenv("USERPROFILE", dir)
+}
+
+// setOrUnset sets a variable for the rest of the test, or unsets it when
+// value is nil.
+func setOrUnset(t *testing.T, name string, value *string) {
+	t.Helper()
+	t.Setenv(name, "") // restores the original value after the test
+	if value == nil {
+		require.NoError(t, os.Unsetenv(name))
+		return
+	}
+	t.Setenv(name, *value)
+}
+
 // fakeM stands for a *testing.M: Run records what the tests would see.
 type fakeM struct {
 	t      *testing.T
 	dir    string
 	env    map[string]string
 	unset  []string
+	docker string
 	result int
 }
 
 func (m *fakeM) Run() int {
 	m.dir = os.Getenv("ANTHROPIC_CONFIG_DIR")
+	m.docker = os.Getenv("DOCKER_CONFIG")
 	m.env = map[string]string{}
 	for _, name := range []string{"ANTHROPIC_CONFIG_DIR", "XDG_CONFIG_HOME", "HOME", "USERPROFILE", "APPDATA"} {
 		m.env[name] = os.Getenv(name)
@@ -108,6 +188,7 @@ func TestIsolateAnthropicMain(t *testing.T) {
 		"ANTHROPIC_API_KEY": "sk-ant-example", "ANTHROPIC_PROFILE": "work", "ANTHROPIC_BASE_URL": "https://proxy.example.com",
 		"ANTHROPIC_SOMETHING_NEW": "x", "ANTHROPIC_CONFIG_DIR": "/home/someone/.config/anthropic",
 		"HOME": "/home/someone", "XDG_CONFIG_HOME": "/home/someone/.config", "USERPROFILE": `C:\Users\someone`, "APPDATA": `C:\Users\someone\AppData`,
+		"DOCKER_CONFIG": "/home/someone/.docker",
 	} {
 		t.Setenv(name, value)
 	}
