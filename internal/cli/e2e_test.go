@@ -324,7 +324,8 @@ func TestE2EAskDemo(t *testing.T) {
 	assert.Contains(t, stdout, "Cause, per the model: acme_cache_ options fill them.")
 	assert.Contains(t, stdout, "Not evaluated in this run")
 	assert.NotContains(t, stdout, "CRITICAL", "read_error_log was never called, so the fatal error is not a finding")
-	assert.Contains(t, stdout, "recent-fatal-errors   needs read_error_log")
+	assert.Regexp(t, `\n  needs read_error_log +recent-fatal-errors, public-error-log\n`, stdout, "one line per tool that wasn't called")
+	assert.Contains(t, stdout, "\n  For a full check, run wp-agent audit: it runs the tools that every rule needs.\n")
 	for name, out := range map[string]string{"stdout": stdout, "stderr": stderr, "result": result} {
 		assert.NotContains(t, out, "acme-cache-entry", "%s has the value of an option", name)
 		assert.NotContains(t, out, "\x1b", "%s has an escape character", name)

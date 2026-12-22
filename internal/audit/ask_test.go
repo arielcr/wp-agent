@@ -144,10 +144,11 @@ func TestAskNotEvaluated(t *testing.T) {
 		byRule[s.RuleID] = s.Missing
 	}
 	assert.NotContains(t, byRule, "php-end-of-life", "its facts were gathered")
-	assert.Equal(t, []domain.MissingFact{{Kind: domain.FactPlugins, Reason: "needs list_plugins"}}, byRule["plugin-updates"])
-	assert.Equal(t, []domain.MissingFact{{Kind: domain.FactHomePage, Reason: "needs http_check"}}, byRule["slow-ttfb"])
+	assert.Equal(t, []domain.MissingFact{{Kind: domain.FactPlugins, Reason: "needs list_plugins", Tool: "list_plugins"}}, byRule["plugin-updates"])
+	assert.Equal(t, []domain.MissingFact{{Kind: domain.FactHomePage, Reason: "needs http_check", Tool: "http_check"}}, byRule["slow-ttfb"])
 	assert.Equal(t, []domain.MissingFact{
-		{Kind: domain.FactTables, Reason: "needs db_overview"}, {Kind: domain.FactPlugins, Reason: "needs list_plugins"},
+		{Kind: domain.FactTables, Reason: "needs db_overview", Tool: "db_overview"},
+		{Kind: domain.FactPlugins, Reason: "needs list_plugins", Tool: "list_plugins"},
 	}, byRule["leftover-tables"])
 	for _, s := range got.NotEvaluated {
 		for _, m := range s.Missing {

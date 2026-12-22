@@ -193,25 +193,32 @@ func (a *Auditor) evaluate(facts domain.Facts) ([]domain.Finding, []domain.Skipp
 	return cleanFindings(findings), skipped
 }
 
-// explainUntried fills in the reason of facts that nobody tried to gather with
-// the tool that provides them.
+// explainUntried fills in the tool that provides each fact that nobody tried
+// to gather, and the reason that names it.
 func (a *Auditor) explainUntried(skipped []domain.Skipped) {
 	for _, s := range skipped {
 		for i := range s.Missing {
-			if s.Missing[i].Reason == "" {
-				s.Missing[i].Reason = a.providerOf(s.Missing[i].Kind)
+			if s.Missing[i].Reason != "" {
+				continue
+			}
+			s.Missing[i].Tool = a.providerOf(s.Missing[i].Kind)
+			s.Missing[i].Reason = "no tool provides it"
+			if s.Missing[i].Tool != "" {
+				s.Missing[i].Reason = "needs " + s.Missing[i].Tool
 			}
 		}
 	}
 }
 
+// providerOf returns the name of the first tool that provides k, or "" when
+// none does.
 func (a *Auditor) providerOf(k domain.FactKind) string {
 	for _, t := range slices.Concat(a.cfg.Baseline, a.cfg.Investigation) {
 		if slices.Contains(tools.Provides(t.Name(), nil), k) {
-			return "needs " + t.Name()
+			return t.Name()
 		}
 	}
-	return "no tool provides it"
+	return ""
 }
 
 // cleanFindings returns the findings with every text sanitized, IDs included.

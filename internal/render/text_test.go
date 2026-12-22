@@ -93,7 +93,7 @@ func failedReport() domain.Report {
 		{RuleID: "recent-fatal-errors", Missing: []domain.MissingFact{{Kind: domain.FactErrorLog, Reason: "no error log found; tried /var/www/html/wp-content/debug.log, /var/www/html/php_errorlog, /var/www/html/error_log"}}},
 		{RuleID: "plugin-updates", Missing: []domain.MissingFact{{Kind: domain.FactPlugins, Failed: true, Reason: timeout}}},
 		{RuleID: "leftover-tables", Missing: []domain.MissingFact{
-			{Kind: domain.FactTables, Reason: "needs db_overview"},
+			{Kind: domain.FactTables, Reason: "needs db_overview", Tool: "db_overview"},
 			{Kind: domain.FactPlugins, Failed: true, Reason: timeout},
 		}},
 		{RuleID: "php-version-mismatch", Missing: []domain.MissingFact{{Kind: domain.FactHomePage, Failed: true, Reason: "not run: the connection was lost"}}},
@@ -153,10 +153,12 @@ func askReport() domain.Report {
 	}}
 	r.Observations = []domain.Observation{{Title: "No page cache is active", Evidence: "list_plugins: no cache plugin is active."}}
 	r.NotEvaluated = []domain.Skipped{
-		{RuleID: "page-cache-miss", Missing: []domain.MissingFact{{Kind: domain.FactHomePage, Reason: "needs http_check"}}},
+		untried("page-cache-miss", domain.FactHomePage, "http_check"),
 		{RuleID: "leftover-tables", Missing: []domain.MissingFact{
-			{Kind: domain.FactTables, Reason: "needs db_overview"}, {Kind: domain.FactPlugins, Reason: "needs list_plugins"},
+			{Kind: domain.FactTables, Reason: "needs db_overview", Tool: "db_overview"},
+			{Kind: domain.FactPlugins, Reason: "needs list_plugins", Tool: "list_plugins"},
 		}},
+		untried("slow-ttfb", domain.FactHomePage, "http_check"),
 	}
 	r.Investigation = domain.Investigation{
 		Status: "complete", Iterations: 4, Models: []string{"claude-sonnet-5-5"},
@@ -301,6 +303,80 @@ Not evaluated in this run
 	assert.Equal(t, want, section)
 }
 
+// untried is a rule whose facts of the given kind no tool tried to gather, and
+// which the tools named provide, one fact each.
+func untried(rule string, kind domain.FactKind, tools ...string) domain.Skipped {
+	s := domain.Skipped{RuleID: rule}
+	for _, tool := range tools {
+		s.Missing = append(s.Missing, domain.MissingFact{Kind: kind, Reason: "needs " + tool, Tool: tool})
+	}
+	return s
+}
+
+// TestNotEvaluatedGroupsUntriedRulesByTool checks that the rules no tool
+// gathered facts for read as one line per tool that would, after the failures
+// and the other reasons, and that ask points to audit for the rest.
+func TestNotEvaluatedGroupsUntriedRulesByTool(t *testing.T) {
+	const timeout = "The command did not finish within 30s and was stopped."
+	skipped := []domain.Skipped{
+		untried("home-page-error", domain.FactHomeResponse, "http_check"),
+		{RuleID: "code-load-failure", Missing: []domain.MissingFact{{Kind: domain.FactCodeLoad, Failed: true, Reason: timeout}}},
+		{RuleID: "core-update", Missing: []domain.MissingFact{{Kind: domain.FactCoreUpdates, Reason: "turned off by --strict-read-only"}}},
+		untried("plugin-updates", domain.FactPlugins, "list_plugins"),
+		untried("blocked-update", domain.FactPluginBlocks, "list_plugins", "list_themes"),
+		// Two facts from one tool: the rule is listed once.
+		untried("security-headers", domain.FactHomePage, "http_check", "http_check"),
+		untried("leftover-tables", domain.FactTables, "db_overview", "list_plugins"),
+		untried("inactive-plugins", domain.FactPlugins, "list_plugins"),
+		untried("orphaned-cron", domain.FactCron, "list_cron_events", "list_plugins"),
+		untried("slow-ttfb", domain.FactHomePage, "http_check"),
+		untried("php-version-mismatch", domain.FactSite, "site_info", "http_check"),
+	}
+	const list = `
+Not evaluated in this run
+  FAILED  The command did not finish within 30s and was stopped.
+          Rules: code-load-failure
+  core-update             turned off by --strict-read-only
+  needs http_check        home-page-error, security-headers, slow-ttfb, php-version-mismatch
+  needs list_plugins      plugin-updates, blocked-update, leftover-tables, inactive-plugins,
+                          orphaned-cron
+  needs list_themes       blocked-update
+  needs db_overview       leftover-tables
+  needs list_cron_events  orphaned-cron
+  needs site_info         php-version-mismatch
+`
+	const hint = "  For a full check, run wp-agent audit: it runs the tools that every rule needs.\n"
+
+	tests := []struct {
+		name    string
+		mode    string
+		skipped []domain.Skipped
+		want    string
+	}{
+		{"ask", "ask", skipped, list + hint},
+		{"audit", "audit", skipped, list},
+		{"ask, every tool tried", "ask", skipped[1:3], `
+Not evaluated in this run
+  FAILED  The command did not finish within 30s and was stopped.
+          Rules: code-load-failure
+  core-update        turned off by --strict-read-only
+`},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			r := baseReport()
+			r.Mode, r.NotEvaluated = tc.mode, tc.skipped
+			r.Findings = []domain.Finding{{ID: "x", RuleID: "x", Severity: domain.SeverityInfo, Title: "X"}}
+
+			got := text(t, r, false)
+
+			_, section, ok := strings.Cut(got, "[rule: x]\n")
+			require.True(t, ok, got)
+			assert.Equal(t, tc.want, section)
+		})
+	}
+}
+
 var escapes = regexp.MustCompile(`\x1b\[[0-9;]*m`)
 
 func TestTextLayout(t *testing.T) {
@@ -358,13 +434,13 @@ func TestTextGivesOneFailurePerRule(t *testing.T) {
 	r.NotEvaluated = []domain.Skipped{{RuleID: "leftover-tables", Missing: []domain.MissingFact{
 		{Kind: domain.FactTables, Failed: true, Reason: "not run: the audit was interrupted"},
 		{Kind: domain.FactPlugins, Failed: true, Reason: "stopped: the audit was interrupted"},
-		{Kind: domain.FactCron, Reason: "needs list_cron_events"},
+		{Kind: domain.FactCron, Reason: "needs list_cron_events", Tool: "list_cron_events"},
 	}}}
 
 	got := text(t, r, false)
 
 	assert.Contains(t, got, "\n  FAILED  not run: the audit was interrupted\n          Rules: leftover-tables\n")
-	assert.Contains(t, got, "\n  leftover-tables    needs list_cron_events\n", "a reason that isn't a failure still shows")
+	assert.Contains(t, got, "\n  needs list_cron_events  leftover-tables\n", "a reason that isn't a failure still shows")
 	assert.NotContains(t, got, "stopped")
 }
 

@@ -243,8 +243,8 @@ func TestUntriedFactsNameTheirTool(t *testing.T) {
 	}).Audit(t.Context())
 
 	assert.Equal(t, map[domain.FactKind]domain.MissingFact{
-		domain.FactOptions: {Kind: domain.FactOptions, Reason: "needs db_overview"},
-		domain.FactPlugins: {Kind: domain.FactPlugins, Reason: "needs list_plugins"},
+		domain.FactOptions: {Kind: domain.FactOptions, Reason: "needs db_overview", Tool: "db_overview"},
+		domain.FactPlugins: {Kind: domain.FactPlugins, Reason: "needs list_plugins", Tool: "list_plugins"},
 		domain.FactCron:    {Kind: domain.FactCron, Reason: "no tool provides it"},
 	}, missingOf(report))
 }

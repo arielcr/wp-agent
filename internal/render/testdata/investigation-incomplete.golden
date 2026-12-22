@@ -12,7 +12,7 @@ Not evaluated in this run
           Rules: php-version-mismatch
   recent-fatal-errors  no error log found; tried /var/www/html/wp-content/debug.log,
                        /var/www/html/php_errorlog, /var/www/html/error_log
-  leftover-tables      needs db_overview
+  needs db_overview    leftover-tables
 
 Model summary (doesn't affect severity or exit code)
   WP_DEBUG is on in production.

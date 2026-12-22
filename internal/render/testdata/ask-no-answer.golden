@@ -14,9 +14,10 @@ INFO      PHP 7.4 no longer gets security fixes                [rule: php-end-of
           Next: Ask the host for PHP 8.4.
 
 Not evaluated in this run
-  page-cache-miss    needs http_check
-  leftover-tables    needs db_overview
-                     needs list_plugins
+  needs http_check    page-cache-miss, slow-ttfb
+  needs db_overview   leftover-tables
+  needs list_plugins  leftover-tables
+  For a full check, run wp-agent audit: it runs the tools that every rule needs.
 
 Investigation by the model
   Incomplete: token budget. The findings don't depend on it.

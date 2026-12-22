@@ -282,7 +282,7 @@ func TestFactsMergeSharesNoMemory(t *testing.T) {
 			"Tables", "Options", "Cron", "ErrorLog", "HomeResponse", "HomePage",
 		}},
 		{"missing and notices", domain.Facts{
-			Missing: []domain.MissingFact{{Kind: domain.FactTables, Failed: true, Reason: "r"}},
+			Missing: []domain.MissingFact{{Kind: domain.FactTables, Failed: true, Reason: "r", Tool: "t"}},
 			Notices: []string{"n"},
 		}, []string{"Missing", "Notices"}},
 	}

@@ -20,7 +20,8 @@ const (
 	textColumn = 10
 	// tagColumn is where the rule of a finding goes, if its title is shorter.
 	tagColumn = 63
-	// ruleWidth is the least width of the rule names under "Not evaluated".
+	// ruleWidth is the least width of the first column under "Not evaluated":
+	// a rule, or a tool that rules need.
 	ruleWidth = 19
 )
 
@@ -54,7 +55,7 @@ func Text(w io.Writer, r domain.Report, color bool) error {
 			p.explanation(e)
 		}
 	}
-	p.notEvaluated(r.NotEvaluated)
+	p.notEvaluated(r.NotEvaluated, r.Mode == "ask")
 	if r.Mode == "ask" {
 		p.askInvestigation(r)
 	} else {
@@ -309,34 +310,56 @@ func thousands(n int64) string {
 	return b.String()
 }
 
+// auditHint ends the list of an ask with rules whose facts no call gathered.
+const auditHint = "For a full check, run wp-agent audit: it runs the tools that every rule needs."
+
 // notEvaluated lists the rules that were not evaluated. Failures come first,
 // one per reason with the rules it affects, because one problem, such as a
 // wrong path, often stops many rules. A rule is listed under its first failure
 // only: one is enough to explain why it was not evaluated. Then come the rules
-// with other reasons, such as a fact that no tool tried to gather.
-func (p *printer) notEvaluated(skipped []domain.Skipped) {
+// with other reasons, such as a check turned off by a flag. Last come the
+// rules that lacked facts no tool tried to gather, one line per tool that
+// provides them, and in an ask a pointer to audit, which runs them all.
+func (p *printer) notEvaluated(skipped []domain.Skipped, ask bool) {
 	if len(skipped) == 0 {
 		return
 	}
 	p.heading("Not evaluated in this run")
-	failures, others := groupFailures(skipped)
+	g := groupNotEvaluated(skipped)
 	label, indent := "  "+p.paint(red, "FAILED")+"  ", len("  FAILED  ")
-	for _, f := range failures {
+	for _, f := range g.failures {
 		p.block(label, indent, f.reason)
 		p.block(strings.Repeat(" ", indent), indent, "Rules: "+strings.Join(f.rules, ", "))
 	}
 
 	column := ruleWidth
-	for _, o := range others {
+	for _, o := range g.others {
 		column = max(column, len(o.rule)+2)
 	}
-	for _, o := range others {
+	for _, u := range g.untried {
+		column = max(column, len(u.label())+2)
+	}
+	for _, o := range g.others {
 		left := "  " + o.rule + pad(o.rule, column)
 		for _, reason := range o.reasons {
 			p.block(left, 2+column, reason)
 			left = strings.Repeat(" ", 2+column)
 		}
 	}
+	for _, u := range g.untried {
+		p.block("  "+u.label()+pad(u.label(), column), 2+column, strings.Join(u.rules, ", "))
+	}
+	if ask && len(g.untried) > 0 {
+		p.block("  ", 2, auditHint)
+	}
+}
+
+// notEvaluatedGroups are the rules that were not evaluated, grouped the way
+// the report lists them.
+type notEvaluatedGroups struct {
+	failures []failure
+	others   []otherReasons
+	untried  []untriedTool
 }
 
 // failure is a reason for failed facts and the rules it stopped.
@@ -345,43 +368,68 @@ type failure struct {
 	rules  []string
 }
 
-// otherReasons are the different reasons of a rule that are not failures.
+// otherReasons are the different reasons of a rule that are neither failures
+// nor facts that no tool tried to gather.
 type otherReasons struct {
 	rule    string
 	reasons []string
 }
 
-// groupFailures returns the failures in the order they first appear, each with
-// the rules whose first failed fact has that reason, and the rules that have
-// other reasons, with those reasons.
-func groupFailures(skipped []domain.Skipped) ([]failure, []otherReasons) {
-	var failures []failure
-	var others []otherReasons
+// untriedTool is a tool whose facts no call gathered, and the rules that need
+// them.
+type untriedTool struct {
+	tool  string
+	rules []string
+}
+
+func (u untriedTool) label() string { return "needs " + u.tool }
+
+// groupNotEvaluated returns the failures in the order they first appear, each
+// with the rules whose first failed fact has that reason; the rules that have
+// other reasons, with those reasons; and the tools whose facts no tool tried to
+// gather, in the order they first appear, each with the rules that need them.
+func groupNotEvaluated(skipped []domain.Skipped) notEvaluatedGroups {
+	var g notEvaluatedGroups
 	for _, s := range skipped {
 		var first string
 		var rest []string
 		for _, m := range s.Missing {
 			reason := cmp.Or(m.Reason, "no reason was given")
 			switch {
-			case m.Failed && first == "":
-				first = reason
-			case !m.Failed && !slices.Contains(rest, reason):
+			case m.Failed:
+				first = cmp.Or(first, reason)
+			case m.Tool != "":
+				g.addUntried(m.Tool, s.RuleID)
+			case !slices.Contains(rest, reason):
 				rest = append(rest, reason)
 			}
 		}
 		if first != "" {
-			i := slices.IndexFunc(failures, func(f failure) bool { return f.reason == first })
+			i := slices.IndexFunc(g.failures, func(f failure) bool { return f.reason == first })
 			if i < 0 {
-				failures = append(failures, failure{reason: first})
-				i = len(failures) - 1
+				g.failures = append(g.failures, failure{reason: first})
+				i = len(g.failures) - 1
 			}
-			failures[i].rules = append(failures[i].rules, s.RuleID)
+			g.failures[i].rules = append(g.failures[i].rules, s.RuleID)
 		}
 		if len(rest) > 0 {
-			others = append(others, otherReasons{rule: s.RuleID, reasons: rest})
+			g.others = append(g.others, otherReasons{rule: s.RuleID, reasons: rest})
 		}
 	}
-	return failures, others
+	return g
+}
+
+// addUntried lists rule under tool, once: a rule can need two facts of one
+// tool.
+func (g *notEvaluatedGroups) addUntried(tool, rule string) {
+	i := slices.IndexFunc(g.untried, func(u untriedTool) bool { return u.tool == tool })
+	if i < 0 {
+		g.untried = append(g.untried, untriedTool{tool: tool})
+		i = len(g.untried) - 1
+	}
+	if !slices.Contains(g.untried[i].rules, rule) {
+		g.untried[i].rules = append(g.untried[i].rules, rule)
+	}
 }
 
 func (p *printer) notices(notices []string) {

@@ -11,7 +11,7 @@ First public version.
 ### Added
 
 - `wp-agent audit`: eight read-only checks, 21 rules that decide every finding and the exit code, then an investigation by a Claude model that explains the causes with read-only tools. `--no-llm` runs only the checks and needs no API key.
-- `wp-agent ask`: a question answered by the model with read-only tools. Rules judge what the tools read, and rules without facts are listed as not evaluated.
+- `wp-agent ask`: a question answered by the model with read-only tools. Rules judge what the tools read, and rules without facts are listed as not evaluated, one line per tool that would provide them.
 - `wp-agent version`.
 - Connections over the system `ssh` (one shared connection per run) and over `docker exec`.
 - Tools: `site_info`, `check_core_updates`, `list_plugins`, `list_themes`, `db_overview`, `list_cron_events`, `read_error_log`, `http_check`, `list_autoloaded_options`, `find_in_code` and `submit_report`.

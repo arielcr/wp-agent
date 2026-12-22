@@ -35,6 +35,9 @@ type MissingFact struct {
 	// gather it.
 	Failed bool   `json:"failed"`
 	Reason string `json:"reason"`
+	// Tool is the tool that provides the fact, when no tool tried to gather
+	// it. It is empty otherwise, and when no tool provides it.
+	Tool string `json:"tool,omitempty"`
 }
 
 // Facts is everything gathered about a site. A nil pointer means that kind
