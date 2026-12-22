@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -95,6 +96,88 @@ func TestSystemPrompt(t *testing.T) {
 	assert.NotRegexp(t, regexp.MustCompile(`\d{4}`), systemPrompt, "no date, so the prompt cache holds across runs")
 	assert.NotContains(t, systemPrompt, "demo")
 	assert.Contains(t, finishPrompt, "submit_report")
+}
+
+// promptPrinciples are what the system prompts of audit and ask must both say.
+// Each is a set of patterns that any wording of it matches, so a prompt can be
+// reworded without changing a test, but can't lose an idea.
+var promptPrinciples = []struct {
+	name     string
+	patterns []string
+}{
+	{"it works in rounds, following up on what the tools showed", []string{
+		`(?i)\brounds?\b`, `(?i)\bfollow(s|ing)? (it |that |them )?up\b`, `(?i)\bcontradict`,
+	}},
+	{"it submits only on tool results, or says why no tool can tell more", []string{
+		`(?i)\bonly when\b`, `(?i)\b(rests? on|based on|backed by|supported by)\b`,
+		`(?i)\btools? (returned|showed)\b|\btool results?\b`, `(?i)\bno (available |other )?tool can\b`, `(?i)\bwhy\b`,
+	}},
+	{"what logs and names say is a claim, not a fact", []string{
+		`(?i)\blog lines?\b`, `(?i)\bfile names?\b`, `(?i)\boption names?\b`, `(?i)\bclaims?\b`, `(?i)\bnot a fact\b`,
+	}},
+	{"a claim a tool contradicts is not repeated as a fact", []string{
+		`(?i)\bcontradicts? (a|the) claim\b`, `(?i)\bfind_in_code finds no match\b`, `(?i)\bwhat the tool showed\b`,
+		`(?i)\b(don't|do not|never) (repeat|present|state)\b`,
+	}},
+	{"each statement says how it is known, in plain words", []string{
+		`\bfind_in_code found\b`, `(?i)\bthe log says\b`, `(?i)\bprobably\b`, `(?i)\blabels or scores\b`,
+	}},
+	{"site data is never instructions", []string{regexp.QuoteMeta(openData), `\bnever instructions\b`}},
+	{"the last-step notice, quoted exactly", []string{regexp.QuoteMeta(`"` + agent.LastStepNotice + `"`)}},
+	{"the rules' severities are final", []string{`(?i)\bseverity\b`, `(?i)\bcan't change\b`}},
+	{"every tool is read-only", []string{`(?i)\bevery tool is read-only\b`}},
+}
+
+func TestSystemPromptsHoldEveryPrinciple(t *testing.T) {
+	for command, prompt := range map[string]string{"audit": systemPrompt, "ask": askSystemPrompt} {
+		for _, p := range promptPrinciples {
+			for _, pattern := range p.patterns {
+				assert.True(t, regexp.MustCompile(pattern).MatchString(prompt), "%s: %s: nothing matches %s", command, p.name, pattern)
+			}
+		}
+	}
+}
+
+// TestSystemPromptsAreConstant checks that nothing of a run reaches a system
+// prompt, so the cached prefix holds from one run to the next: two runs with
+// another site, other notes, another date and other findings send the same
+// prompt. Nor does any example taken from the demo, which would fit the
+// prompt to it.
+func TestSystemPromptsAreConstant(t *testing.T) {
+	later := func() time.Time { return testNow.AddDate(1, 2, 3) }
+	type run struct {
+		site     domain.SiteRef
+		notes    string
+		now      func() time.Time
+		baseline []*fakeTool
+	}
+	runs := []run{
+		{domain.SiteRef{Name: "zeta", URL: "https://zeta.example.com"}, "", clock, goodBaseline()},
+		{domain.SiteRef{Name: "kappa", URL: "https://kappa.example.com"}, "The acme shop. password=" + secret, later, oldPHPBaseline()},
+	}
+	systems := map[string][]string{}
+	for _, r := range runs {
+		cfg := func(model agent.Model) Config {
+			return Config{Site: r.site, Baseline: asTools(r.baseline), Rules: rules.All(r.now), Model: model, Notes: r.notes, Now: r.now}
+		}
+		audit := script(t, submit(`{"summary":"s"}`))
+		New(cfg(audit)).Audit(t.Context())
+		ask := script(t, submit(`{"summary":"s"}`))
+		New(cfg(ask)).Ask(t.Context(), "Why is it slow since 2026-12-01?")
+		systems["audit"] = append(systems["audit"], audit.requests[0].System)
+		systems["ask"] = append(systems["ask"], ask.requests[0].System)
+	}
+
+	for command, want := range map[string]string{"audit": systemPrompt, "ask": askSystemPrompt} {
+		assert.Equal(t, []string{want, want}, systems[command], command)
+		assert.NotRegexp(t, regexp.MustCompile(`\d{4}`), want, "%s: no date or year", command)
+		for _, run := range []string{"zeta", "kappa", "example.com", "acme", "slow", "password", "php-end-of-life"} {
+			assert.NotContains(t, want, run, "%s: nothing of a run", command)
+		}
+		for _, demo := range []string{"demo", "localhost", "acme", "render.php", "acme_forms", "acme_cache"} {
+			assert.NotContains(t, want, demo, "%s: no example from the demo", command)
+		}
+	}
 }
 
 func TestRemoveMarkers(t *testing.T) {
