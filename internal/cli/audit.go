@@ -211,11 +211,13 @@ func (f *failOnFlag) Set(s string) error {
 func (*failOnFlag) Type() string { return "severity" }
 
 // newLogger returns the logger of --verbose, or one that discards everything.
+// Every text it writes is sanitized: the loop logs the parameters of the
+// model's calls as they came, and the model can repeat what it read.
 func newLogger(w io.Writer, verbose bool) *slog.Logger {
 	if !verbose {
 		return slog.New(slog.DiscardHandler)
 	}
-	return slog.New(slog.NewTextHandler(w, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	return slog.New(sanitizingHandler{slog.NewTextHandler(w, &slog.HandlerOptions{Level: slog.LevelDebug})})
 }
 
 // useColor reports whether to write color to w: only to a terminal, and not

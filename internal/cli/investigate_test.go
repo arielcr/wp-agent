@@ -181,3 +181,22 @@ func TestAuditTimeoutLeavesNoTimeForTheModel(t *testing.T) {
 	assert.NotContains(t, stderr, "Investigating")
 	s.requireClosed()
 }
+
+// TestAuditVerboseMasksModelParameters checks the log of --verbose, where the
+// loop writes the parameters the model sent as they are.
+func TestAuditVerboseMasksModelParameters(t *testing.T) {
+	s := newStubSite(t)
+	newFakeClaude(t,
+		toolUse(1, "list_autoloaded_options", `{"prefix":"password=hunter2-secret jane@example.com"}`),
+		toolUse(2, "submit_report", `{"summary":"Done."}`),
+	)
+
+	code, _, stderr := runCLI(t.Context(), "audit", "--verbose", "--config", s.config)
+
+	assert.Equal(t, 1, code, stderr)
+	assert.Contains(t, stderr, "tool=list_autoloaded_options")
+	assert.Contains(t, stderr, "password=[redacted]")
+	assert.Contains(t, stderr, "[email]")
+	assert.NotContains(t, stderr, "hunter2")
+	assert.NotContains(t, stderr, "jane@example.com")
+}
