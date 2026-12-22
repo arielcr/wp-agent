@@ -35,10 +35,20 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	return finish(stderr, cmd, err)
 }
 
+// tagline is the project's one-line description, as in the README and the
+// repository's description.
+const tagline = "An AI agent for WordPress sites, written in Go."
+
 func newRootCmd(stdout, stderr io.Writer) *cobra.Command {
 	root := &cobra.Command{
 		Use:   "wp-agent",
-		Short: "Audit WordPress sites over SSH and report what needs attention",
+		Short: tagline,
+		Long: tagline + `
+
+wp-agent connects to a site over SSH, or with docker exec, and works with
+WP-CLI. Run a full audit, or ask it a question in plain English. Fixed rules
+find the problems and decide their severity, then a Claude model investigates
+the causes with read-only tools.`,
 		// finish prints every error, once and without the usage text.
 		SilenceUsage:  true,
 		SilenceErrors: true,
