@@ -353,7 +353,7 @@ func TestCommandsThatLoadWordPressRunInTheCLIContext(t *testing.T) {
 	tests := []struct {
 		version string
 		want    bool
-	}{{"3.0.1", true}, {"2.6.0", true}, {"2.5.0", false}, {"not-a-version", false}}
+	}{{"3.0.1", true}, {"3.1.0-alpha-1a2b3c4", true}, {"2.6.0", true}, {"2.5.0", false}, {"not-a-version", false}}
 	for _, tt := range tests {
 		for _, strict := range []bool{false, true} {
 			t.Run(fmt.Sprintf("WP-CLI %s, strict %t", tt.version, strict), func(t *testing.T) {

@@ -9,10 +9,14 @@ import (
 	"github.com/arielcr/wp-agent/internal/sanitize"
 )
 
-var versionPattern = regexp.MustCompile(`^\d+(\.\d+)*(-[0-9A-Za-z.]+)?$`)
+// versionPattern is a version, with an optional suffix after a hyphen. The
+// suffix can hold hyphens itself: nightly builds of WP-CLI are versioned like
+// 3.1.0-alpha-1a2b3c4, and WordPress trunk like 7.3-alpha-61234-src.
+var versionPattern = regexp.MustCompile(`^\d+(\.\d+)*(-[0-9A-Za-z.-]+)?$`)
 
 // ParseVersion reads the output of "wp core version": a single version on the
-// last non-empty line, such as "7.2", "6.8.1" or "7.0-beta2".
+// last non-empty line, such as "7.2", "6.8.1", "7.0-beta2" or
+// "7.3-alpha-61234".
 func ParseVersion(stdout string) (string, error) {
 	lines := strings.Split(stdout, "\n")
 	for i := len(lines) - 1; i >= 0; i-- {
