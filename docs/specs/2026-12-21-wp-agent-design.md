@@ -110,7 +110,12 @@ Question about demo (http://localhost:8080)
   Why is the database so heavy?
 
 Answer from the model (doesn't change any finding's severity)
-  Most of the autoloaded data belongs to a cache plugin that is gone.
+  The database is small (4.3 MB), mostly wp_options at 3.7 MB. The main cost I found is on the
+  server: 2.5 MB of autoloaded options that WordPress loads on every uncached request.
+  list_autoloaded_options shows 19 options named acme_cache_* (01 to 19), about 100 kB each and 1.9
+  MB in total. find_in_code found no installed plugin, theme or mu-plugin that uses the prefix
+  "acme_cache_", so I can't say what owns them. They look like orphaned or leftover data, which is
+  an inference from the name.
 
 Findings from the rules
 
@@ -118,8 +123,10 @@ WARNING   Autoloaded options are 2.5 MB                        [rule: autoload-s
           WordPress loads autoloaded options on every request. They add up to 2.5 MB, over the 800
           kB that Site Health warns about.
           Next: Find which plugin owns the largest options.
-          Cause, per the model: 1.9 MB of it is acme_cache_* options, and no installed code uses
-                                that prefix.
+          Cause, per the model: 19 autoloaded options named acme_cache_01 to acme_cache_19 hold
+                                about 1.9 MB of the 2.5 MB total (list_autoloaded_options with that
+                                prefix). find_in_code found no installed code using the prefix, so
+                                they appear orphaned. That owner is an inference from the name.
 
 Not evaluated in this run
   needs http_check          home-page-error, page-cache-miss, slow-ttfb, php-version-mismatch,
