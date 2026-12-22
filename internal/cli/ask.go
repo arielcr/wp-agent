@@ -17,6 +17,7 @@ import (
 	"github.com/arielcr/wp-agent/internal/domain"
 	"github.com/arielcr/wp-agent/internal/render"
 	"github.com/arielcr/wp-agent/internal/rules"
+	"github.com/arielcr/wp-agent/internal/sanitize"
 )
 
 // askOptions are the flags of the ask command.
@@ -83,7 +84,9 @@ func frozenRules(now func() time.Time) []rules.Rule {
 // runAsk answers one question about one site. Every error it returns is an
 // *exitError.
 func runAsk(ctx context.Context, opts askOptions, question string, wire wireFunc, stdout, stderr io.Writer) error {
-	if strings.TrimSpace(question) == "" {
+	// Cleaned first, as the run cleans it: a question of characters that
+	// cleaning removes, such as zero-width spaces, is empty.
+	if strings.TrimSpace(sanitize.Text(question)) == "" {
 		return usageError(errors.New("the question is empty: write what you want to know about the site"))
 	}
 	if n := utf8.RuneCountInString(question); n > maxQuestionChars {

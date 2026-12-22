@@ -138,6 +138,22 @@ func TestAskUsageErrors(t *testing.T) {
 	assert.Empty(t, s.calls(), "nothing may connect before the usage is right")
 }
 
+// TestAskInvisibleQuestionIsEmpty checks that a question is cleaned before it
+// is checked: one made only of characters that cleaning removes is empty, and
+// the run stops before it connects or calls the model.
+func TestAskInvisibleQuestionIsEmpty(t *testing.T) {
+	s := newStubSite(t)
+	api := newFakeClaude(t)
+
+	code, stdout, stderr := runCLI(t.Context(), "ask", "--config", s.config, "\u200b\u200d\u2060\ufeff\x01 \u00a0")
+
+	assert.Equal(t, 2, code)
+	assert.Empty(t, stdout)
+	assert.Contains(t, stderr, "the question is empty")
+	assert.Empty(t, s.calls(), "nothing connected")
+	assert.Zero(t, api.count(), "the model was never called")
+}
+
 func TestAskNoCredentialsIsOneLine(t *testing.T) {
 	s := newStubSite(t)
 	dir := testenv.IsolateAnthropic(t)

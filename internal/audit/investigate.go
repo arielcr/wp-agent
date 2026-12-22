@@ -11,12 +11,17 @@ import (
 
 	"github.com/arielcr/wp-agent/internal/agent"
 	"github.com/arielcr/wp-agent/internal/domain"
+	"github.com/arielcr/wp-agent/internal/format"
 	"github.com/arielcr/wp-agent/internal/sanitize"
 )
 
 // minInvestigation is the least time the investigation needs. With less left
 // after the baseline, it doesn't start.
 const minInvestigation = time.Minute
+
+// maxModelChars caps the name of a model that answered, which the API or a
+// proxy in front of it sets.
+const maxModelChars = 100
 
 // Reasons an investigation doesn't start, in the loop's words for the same
 // ends, and the reason of one that ends without a report.
@@ -80,13 +85,26 @@ func finish(r *domain.Report, sub submission, out agent.Outcome) {
 	r.Explanations = append(r.Explanations, sub.Explanations...)
 	r.Observations = append(r.Observations, sub.Observations...)
 	r.Investigation = domain.Investigation{
-		Status: "complete", Iterations: out.Iterations, Usage: out.Usage, Models: out.Models,
+		Status: "complete", Iterations: out.Iterations, Usage: out.Usage, Models: cleanModels(out.Models),
 	}
 	if !out.Done {
 		// A model error can quote what it was sent.
 		r.Investigation.Status = "incomplete"
 		r.Investigation.Reason = cmp.Or(sanitize.Text(out.Reason), reasonNoReport)
 	}
+}
+
+// cleanModels returns the names of the models that answered as the report shows
+// them: sanitized, on one line and capped, once each.
+func cleanModels(names []string) []string {
+	var clean []string
+	for _, name := range names {
+		name = sanitize.Cut(format.OneLine(sanitize.Text(name)), maxModelChars)
+		if name != "" && !slices.Contains(clean, name) {
+			clean = append(clean, name)
+		}
+	}
+	return clean
 }
 
 // addPanicNotices tells the user about the tools that panicked during the

@@ -129,15 +129,18 @@ func readsFacts(err error) bool {
 // A lost connection keeps user@host readable, although it looks like an email
 // address: the runners write that host from the configuration, and the user has
 // to check it.
+//
+// The message is cleaned before wp-agent's own lines are removed from it, as a
+// result's content is, so a character that cleaning removes can't hide them.
 func cleanError(ctx context.Context, what string, err error) error {
-	kind, msg := domain.KindOf(err), scrub(err.Error())
+	kind, msg := domain.KindOf(err), err.Error()
 	if end := ending(ctx, what); end != "" && stoppedByEnd(err) {
 		msg = "stopped: " + end
 	}
 	if kind == domain.KindConnectionLost {
-		return &domain.ToolError{Kind: kind, Message: sanitize.KeepHosts(msg)}
+		return &domain.ToolError{Kind: kind, Message: scrub(sanitize.KeepHosts(msg))}
 	}
-	return &domain.ToolError{Kind: kind, Message: sanitize.Text(msg)}
+	return &domain.ToolError{Kind: kind, Message: scrub(sanitize.Text(msg))}
 }
 
 // stoppedByEnd reports whether err can come from a context that ended: a
@@ -162,8 +165,10 @@ func ending(ctx context.Context, what string) string {
 	}
 }
 
-// lastStepNotice matches the loop's last-step notice, whatever the spacing or
-// case. Removing it from site text, such as a log line that quotes it, keeps
+// lastStepNotice finds the loop's last-step notice, in any case or spacing, in
+// text that fold has turned into plain ASCII forms. Its words may run
+// together, as they do once cleaning removes an invisible character between
+// them. Removing it from site text, such as a log line that quotes it, keeps
 // the loop's own notice the only one the model ever reads.
 var lastStepNotice = regexp.MustCompile(`(?i)` + strings.Join(func() []string {
 	words := strings.Fields(agent.LastStepNotice)
@@ -171,13 +176,15 @@ var lastStepNotice = regexp.MustCompile(`(?i)` + strings.Join(func() []string {
 		words[i] = regexp.QuoteMeta(w)
 	}
 	return words
-}(), `\s+`))
+}(), `\s*`))
 
 // scrub removes from site text what only wp-agent may say to the model: the
-// loop's last-step notice and the line that announces findings.
+// loop's last-step notice and the line that announces findings. The text must
+// be sanitized already, so no character that sanitizing removes can split them.
 func scrub(text string) string { return removeAnnouncement(removeNotice(text)) }
 
-// removeNotice replaces every copy of the loop's last-step notice in text.
+// removeNotice replaces every form of the loop's last-step notice in text,
+// lookalikes included, as removeAnnouncement does for its line.
 func removeNotice(text string) string {
-	return lastStepNotice.ReplaceAllString(text, "[notice text removed]")
+	return removeMatches(text, lastStepNotice, "[notice text removed]")
 }

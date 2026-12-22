@@ -503,3 +503,26 @@ func TestFallbackSummaryIsCapped(t *testing.T) {
 	assert.True(t, strings.HasPrefix(got.Summary, "password=[redacted] Wörter"))
 	assert.True(t, strings.HasSuffix(got.Summary, "…"))
 }
+
+// TestModelNamesAreSanitized checks the names of the models that answered,
+// which come from the API, or from a proxy behind ANTHROPIC_BASE_URL.
+func TestModelNamesAreSanitized(t *testing.T) {
+	named := func(r *agent.Response, model string) *agent.Response {
+		r.Model = model
+		return r
+	}
+	model := script(t,
+		named(calls("list_plugins", `{}`), "claude-test\x1b[2J\njane@example.com"),
+		named(calls("list_plugins", `{}`), "claude-test\u200b"),
+		named(calls("list_plugins", `{}`), "claude-test\x01"),
+		named(submit(validReport), strings.Repeat("a", 500)),
+	)
+
+	got := New(Config{Baseline: asTools(oldPHPBaseline()), Rules: rules.All(clock), Model: model, Now: clock}).Audit(t.Context())
+
+	require.Equal(t, "complete", got.Investigation.Status)
+	require.Len(t, got.Investigation.Models, 3, "two names that clean to the same one count once: %q", got.Investigation.Models)
+	assert.Equal(t, []string{"claude-test [email]", "claude-test"}, got.Investigation.Models[:2])
+	assert.Equal(t, maxModelChars, utf8.RuneCountInString(got.Investigation.Models[2]))
+	assert.True(t, strings.HasSuffix(got.Investigation.Models[2], "…"))
+}
