@@ -333,7 +333,7 @@ A narrowing parameter changes only what the model reads, never the facts. Otherw
 
 - The scheme and host always come from the site config. The model supplies only a path, which must start with a single `/`. The final URL is parsed again and rejected if its host changed. Query strings and `/wp-cron.php` are rejected, because on WordPress a plain GET can add to a cart or run scheduled jobs.
 - Redirects are followed only within the site. One that goes to another host or port, from https to http, outside the site's path or to `/wp-cron.php` is reported with the reason, not followed.
-- Records status, total time, TTFB, and cache and security headers. The home page is requested three times in a row: the last response shows whether a cache is working, and TTFB is the median.
+- Records status, total time, TTFB, cache and security headers, and whether the last request carried HTTP Basic Auth (`http_auth`), which the cache rule needs. The home page is requested three times in a row: the last response shows whether a cache is working, and TTFB is the median.
 - Timing is measured from the user's machine, and the report says so.
 
 ### 5.4 `find_in_code`
@@ -360,7 +360,7 @@ A narrowing parameter changes only what the model reads, never the facts. Otherw
 | `debug-display` | site | Errors are shown to visitors | warning |
 | `autoload-size` | options | Autoloaded options over 800 KB | warning |
 | `cache-overlap` | plugins | Two or more page-cache plugins active | warning |
-| `page-cache-miss` | home page | A cache header is present and the last request still misses (no cache header at all: info) | warning |
+| `page-cache-miss` | home page | A cache header is present and the last request still misses (no cache header at all: info; the last request carried Basic Auth from `http_auth`: info, because many caches skip authenticated requests and the miss may not happen for visitors) | warning |
 | `leftover-tables` | tables, plugins | Tables of a known plugin that isn't installed | info |
 | `leftover-options` | options, plugins | Autoloaded options of a known plugin that isn't installed | info |
 | `orphaned-cron` | cron, plugins | Events of a known plugin that isn't installed | info |

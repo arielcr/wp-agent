@@ -266,7 +266,7 @@ func fullFacts() domain.Facts {
 			Groups: []domain.LogGroup{{Level: "warning", Message: "m", Count: 2, FirstSeen: when, LastSeen: when}},
 		},
 		HomeResponse: &domain.HomeResponseFacts{URL: "https://example.com/", Status: 301, RefusedRedirect: "https://www.example.com/", RefusedReason: "it goes to another host", Error: "e"},
-		HomePage:     &domain.HomePageFacts{TTFB: time.Second, Header: http.Header{"Server": {"nginx", "x"}}},
+		HomePage:     &domain.HomePageFacts{TTFB: time.Second, Header: http.Header{"Server": {"nginx", "x"}}, Authenticated: true},
 	}
 }
 

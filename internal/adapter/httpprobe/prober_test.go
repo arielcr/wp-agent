@@ -367,3 +367,31 @@ func TestGetNetworkFailures(t *testing.T) {
 		assert.Contains(t, err.Error(), "isn't valid for")
 	})
 }
+
+func TestGetSaysWhetherTheRequestCarriedBasicAuth(t *testing.T) {
+	tests := []struct {
+		name string
+		auth *BasicAuth
+		want bool
+	}{
+		{"http_auth configured", &BasicAuth{Username: "u", Password: "p"}, true},
+		{"no http_auth", nil, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var sent atomic.Bool
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_, _, ok := r.BasicAuth()
+				sent.Store(ok)
+				w.WriteHeader(http.StatusOK)
+			}))
+			defer srv.Close()
+
+			res, err := New(mustParse(t, srv.URL), tt.auth, "ua").Get(context.Background(), "/")
+
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, res.Authenticated)
+			assert.Equal(t, sent.Load(), res.Authenticated, "the flag matches what the server received")
+		})
+	}
+}

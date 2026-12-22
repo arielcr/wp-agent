@@ -163,7 +163,7 @@ func (t *httpCheck) home(ctx context.Context) (agent.Result, error) {
 		ttfbs[i] = r.TTFB
 	}
 	last := good[len(good)-1]
-	page := domain.HomePageFacts{TTFB: median(ttfbs), Header: pickHeaders(last.Header)}
+	page := domain.HomePageFacts{TTFB: median(ttfbs), Header: pickHeaders(last.Header), Authenticated: last.Authenticated}
 
 	var b strings.Builder
 	label := fmt.Sprintf("Time to first byte (median of %d requests)", len(good))

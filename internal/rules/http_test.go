@@ -87,6 +87,34 @@ func TestPageCacheMiss(t *testing.T) {
 	})
 }
 
+// authedPage is the home page as seen by a request that carried Basic Auth.
+func authedPage(kv ...string) domain.Facts {
+	f := page(0, kv...)
+	f.HomePage.Authenticated = true
+	return f
+}
+
+// Host and CDN caches usually skip requests with an Authorization header, so a
+// miss for an authenticated request may be wp-agent's own doing.
+func TestPageCacheMissOfAnAuthenticatedRequest(t *testing.T) {
+	const missTitle = "Home page is not served from the cache"
+	const authTitle = "Home page missed the cache on an authenticated request"
+	runCases(t, "page-cache-miss", []ruleCase{
+		{"unauthenticated miss stays a warning", page(0, "X-Proxy-Cache", "MISS"), &want{
+			domain.SeverityWarning, missTitle, []string{"X-Proxy-Cache: MISS"}, []string{"Check the cache plugin"},
+		}},
+		{"authenticated miss is info", authedPage("X-Proxy-Cache", "MISS"), &want{
+			domain.SeverityInfo, authTitle,
+			[]string{"X-Proxy-Cache: MISS", "request was authenticated", "many caches skip", "may not happen for visitors"},
+			[]string{"without authentication", "logging out of the Basic Auth realm", "host's cache tools"},
+		}},
+		{"authenticated hit says nothing", authedPage("X-Proxy-Cache", "HIT"), nil},
+		{"authenticated, no cache header", authedPage(), &want{
+			domain.SeverityInfo, "No page cache is visible from outside", []string{"can't be seen from outside"}, nil,
+		}},
+	})
+}
+
 // cache-overlap can fire next to this finding, so its advice must not assume
 // that no page cache is set up.
 func TestPageCacheMissDoesNotAssumeNoCache(t *testing.T) {

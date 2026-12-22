@@ -57,6 +57,10 @@ type Response struct {
 	RefusedReason string
 	TTFB, Total   time.Duration
 	Header        http.Header
+	// Authenticated is true when the request that produced this response
+	// carried HTTP Basic Auth. It is false on a redirect that left the
+	// hosts the credentials may go to.
+	Authenticated bool
 }
 
 // Prober sends GET requests to the site. The host comes from the site's

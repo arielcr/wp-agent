@@ -337,3 +337,42 @@ func TestHTTPCheckMissingSecurityHeadersOnlyFor200(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotContains(t, res.Content, "Missing security headers")
 }
+
+// With http_auth configured the prober marks its requests as authenticated, and
+// the page-cache-miss rule needs to know whether the last one was.
+func TestHTTPCheckRecordsWhetherTheRequestWasAuthenticated(t *testing.T) {
+	tests := []struct {
+		name          string
+		authenticated bool
+	}{
+		{"http_auth configured", true},
+		{"no http_auth", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			res := okResponse(100, http.Header{"X-Proxy-Cache": {"MISS"}})
+			res.Authenticated = tt.authenticated
+			p := newFakeProber(t)
+			for range 3 {
+				p.Then("/", res, nil)
+			}
+
+			got, err := execHTTPCheck(t, p, `{}`)
+
+			require.NoError(t, err)
+			require.NotNil(t, got.Facts.HomePage)
+			assert.Equal(t, tt.authenticated, got.Facts.HomePage.Authenticated)
+		})
+	}
+}
+
+func TestHTTPCheckAuthenticatedFlagIsThatOfTheLastRequest(t *testing.T) {
+	authed, plain := okResponse(100, nil), okResponse(100, nil)
+	authed.Authenticated = true
+	p := newFakeProber(t).Then("/", authed, nil).Then("/", authed, nil).Then("/", plain, nil)
+
+	got, err := execHTTPCheck(t, p, `{}`)
+
+	require.NoError(t, err)
+	assert.False(t, got.Facts.HomePage.Authenticated, "the headers, and so the flag, come from the last response")
+}

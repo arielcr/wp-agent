@@ -363,6 +363,10 @@ func (f *HomeResponseFacts) clone() *HomeResponseFacts {
 type HomePageFacts struct {
 	TTFB   time.Duration
 	Header http.Header
+	// Authenticated is true when the last request carried HTTP Basic Auth
+	// from the site's http_auth. Host and CDN caches usually skip such
+	// requests, so a miss may be caused by the request itself.
+	Authenticated bool
 }
 
 func (f *HomePageFacts) clone() *HomePageFacts {

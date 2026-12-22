@@ -95,6 +95,16 @@ func pageCacheMiss(f domain.Facts) []domain.Finding {
 	}
 	if len(misses) > 0 {
 		slices.Sort(misses)
+		if f.HomePage.Authenticated {
+			// Host and CDN caches usually skip requests with an Authorization
+			// header, so wp-agent's own request may have caused the miss.
+			return []domain.Finding{finding(rulePageCacheMiss, domain.SeverityInfo,
+				"Home page missed the cache on an authenticated request",
+				"The last request to the home page missed: "+strings.Join(misses, "; ")+". That request was authenticated "+
+					"(HTTP Basic Auth from http_auth), and many caches skip such requests, so the miss may not happen for visitors.",
+				"Check the page without authentication, for example in a browser after logging out of the Basic Auth realm, "+
+					"or with the host's cache tools. Look at the cache plugin's settings only if it misses there too.")}
+		}
 		return []domain.Finding{finding(rulePageCacheMiss, domain.SeverityWarning,
 			"Home page is not served from the cache",
 			"The last request to the home page still missed: "+strings.Join(misses, "; ")+".",

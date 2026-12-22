@@ -117,7 +117,8 @@ func (p *Prober) fetch(ctx context.Context, u *url.URL) (tools.Response, error) 
 		return tools.Response{}, err
 	}
 	req.Header.Set("User-Agent", p.userAgent)
-	if p.auth != nil && p.sendsCredentials(u) {
+	authenticated := p.auth != nil && p.sendsCredentials(u)
+	if authenticated {
 		req.SetBasicAuth(p.auth.Username, p.auth.Password)
 	}
 
@@ -135,6 +136,8 @@ func (p *Prober) fetch(ctx context.Context, u *url.URL) (tools.Response, error) 
 		Status: resp.StatusCode,
 		TTFB:   t.ttfb(),
 		Header: resp.Header,
+
+		Authenticated: authenticated,
 	}, nil
 }
 
