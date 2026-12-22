@@ -62,8 +62,10 @@ func TestSiteInfo(t *testing.T) {
 			assert.True(t, strings.HasPrefix(site.WPCLIVersion, v), site.WPCLIVersion)
 			assert.Equal(t, "ipsum", site.Theme)
 			assert.Equal(t, "/var/www/html/wp-content", site.ContentDir)
-			assert.False(t, site.Multisite || site.Debug || site.DebugDisplay || site.DebugLog)
-			assert.Empty(t, site.DebugLogPath)
+			assert.False(t, site.Multisite)
+			assert.True(t, site.Debug && site.DebugLog, "the demo logs PHP errors")
+			assert.False(t, site.DebugDisplay, "and doesn't show them")
+			assert.Empty(t, site.DebugLogPath, "to the default file")
 			assert.Empty(t, res.Facts.Missing)
 
 			assert.Equal(t, [][]string{coreVersionArgv, cliInfoArgv, constantsArgv, activeThemeArgv}, argvs(r))
@@ -71,6 +73,8 @@ func TestSiteInfo(t *testing.T) {
 
 			assert.Contains(t, res.Content, "WordPress 7.2")
 			assert.Contains(t, res.Content, "Active theme: ipsum")
+			assert.Contains(t, res.Content, "WP_DEBUG is on.\n")
+			assert.Contains(t, res.Content, "WP_DEBUG_LOG is on and writes to the default file (wp-content/debug.log).\n")
 			assert.Contains(t, res.Content, "the version WP-CLI runs with")
 			assert.Contains(t, res.Content, "can differ from the web server's")
 			assert.NotContains(t, res.Content, "Only the main site")

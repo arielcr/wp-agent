@@ -32,6 +32,7 @@ func TestListThemes(t *testing.T) {
 			require.NotNil(t, f.Themes)
 			assert.False(t, f.Themes.MayBeBlocked)
 			assert.Equal(t, []domain.Extension{
+				{Name: "acme-theme", Status: "inactive", Version: "2.3.1"},
 				{Name: "ipsum", Status: "active", Version: "1.0"},
 				{Name: "twentytwentyfive", Status: "inactive", Version: "1.6"},
 				{Name: "twentytwentyfour", Status: "inactive", Version: "1.7"},
@@ -40,9 +41,10 @@ func TestListThemes(t *testing.T) {
 			assert.Equal(t, &domain.UpdateBlockFacts{}, f.ThemeBlocks)
 			assert.Nil(t, f.CodeLoad, "list_themes never sets CodeLoad")
 			assert.Empty(t, f.Missing)
-			assert.Equal(t, "4 themes", res.Summary)
-			assert.Contains(t, res.Content, "4 themes: 1 active, 3 inactive.")
+			assert.Equal(t, "5 themes", res.Summary)
+			assert.Contains(t, res.Content, "5 themes: 1 active, 4 inactive.")
 			assert.Contains(t, res.Content, "- ipsum 1.0 (active)")
+			assert.Contains(t, res.Content, "- acme-theme 2.3.1 (inactive)")
 		})
 	}
 }
@@ -86,7 +88,7 @@ func TestListThemesFatalRetriesWithoutTouchingCodeLoad(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, [][]string{cliInfoArgv, themeListArgv, themeListNoCodeArgv}, argvs(r))
 	assert.Nil(t, res.Facts.CodeLoad)
-	assert.Len(t, res.Facts.Themes.Items, 4)
+	assert.Len(t, res.Facts.Themes.Items, 5)
 	assert.Contains(t, res.Content, "The site's code crashes when WordPress loads")
 	assert.Contains(t, res.Content, "updates of commercial themes may be missing")
 }

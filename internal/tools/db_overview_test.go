@@ -106,7 +106,7 @@ func TestDBOverviewDecodesEveryFixture(t *testing.T) {
 
 			require.NoError(t, err)
 			require.Len(t, res.Facts.Tables.Items, 13)
-			assert.Equal(t, domain.Table{Name: "wp_options", Suffix: "options", Bytes: 3702784}, res.Facts.Tables.Items[0])
+			assert.Equal(t, domain.Table{Name: "wp_options", Suffix: "options", Bytes: 3670016}, res.Facts.Tables.Items[0])
 			assert.Contains(t, tableSuffixes(res.Facts.Tables), "woocommerce_sessions")
 			require.NotEmpty(t, res.Facts.Options.Autoloaded)
 			assert.Equal(t, "acme_cache_01", res.Facts.Options.Autoloaded[0].Name, "the largest first")

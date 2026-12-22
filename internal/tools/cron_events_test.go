@@ -74,9 +74,10 @@ func TestListCronEventsDecodesEveryFixture(t *testing.T) {
 			res, err := testSet(t, r).listCronEvents().Execute(context.Background(), nil)
 
 			require.NoError(t, err)
-			assert.Len(t, res.Facts.Cron.Events, 15)
-			assert.Equal(t, time.Date(2026, 12, 21, 18, 9, 41, 0, time.UTC), res.Facts.Cron.Events[0].NextRun)
+			assert.Len(t, res.Facts.Cron.Events, 16)
+			assert.Equal(t, time.Date(2026, 12, 22, 18, 34, 4, 0, time.UTC), res.Facts.Cron.Events[0].NextRun)
 			assert.Contains(t, res.Content, "- woocommerce_cleanup_sessions: 1 event")
+			assert.Contains(t, res.Content, "- acme_forms_check_update: 1 event", "acme-forms' own update check")
 		})
 	}
 }

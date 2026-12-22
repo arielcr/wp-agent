@@ -61,7 +61,8 @@ func TestConstantsAreCached(t *testing.T) {
 
 	c, err := s.constants(context.Background())
 	require.NoError(t, err)
-	assert.False(t, c.Get("WP_DEBUG").IsTrue())
+	assert.True(t, c.Get("WP_DEBUG").IsTrue())
+	assert.False(t, c.Get("WP_DEBUG_DISPLAY").IsTrue())
 	assert.Equal(t, "wp_", c.Get("table_prefix").String())
 	assert.Equal(t, "/var/www/html/wp-content", c.Get("WP_CONTENT_DIR").String())
 

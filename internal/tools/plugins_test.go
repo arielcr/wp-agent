@@ -23,11 +23,14 @@ var (
 	oldWPCLINoticePattern = "WP-CLI 2.10.0 can't detect blocked updates"
 )
 
+// pluginRunner answers list_plugins with the fixtures of a WP-CLI version. The
+// WordPress version is there for the requirements of a blocked update.
 func pluginRunner(t *testing.T, v string) *fakeRunner {
 	t.Helper()
 	return newFakeRunner(t).
 		Answer(cliInfoArgv, Output{Stdout: fixture(t, v, "cli_info.json")}).
-		Answer(pluginListArgv, Output{Stdout: fixture(t, v, "plugin_list.json")})
+		Answer(pluginListArgv, Output{Stdout: fixture(t, v, "plugin_list.json")}).
+		Answer(coreVersionArgv, Output{Stdout: fixture(t, v, "core_version.txt")})
 }
 
 func TestListPlugins(t *testing.T) {
@@ -38,7 +41,8 @@ func TestListPlugins(t *testing.T) {
 			res, err := testSet(t, r).listPlugins().Execute(context.Background(), nil)
 
 			require.NoError(t, err)
-			assert.Equal(t, [][]string{cliInfoArgv, pluginListArgv}, argvs(r))
+			assert.Equal(t, [][]string{cliInfoArgv, pluginListArgv, coreVersionArgv}, argvs(r),
+				"the blocked update names a WordPress version")
 			assert.Equal(t, 60*time.Second, r.Calls[1].Timeout)
 			assert.NotContains(t, r.Calls[1].Argv, "--skip-plugins", "site code is loaded")
 			assertNoSecrets(t, r)
@@ -50,22 +54,22 @@ func TestListPlugins(t *testing.T) {
 			assert.Contains(t, f.Plugins.Items, domain.Extension{Name: "akismet", Status: "inactive", Version: "5.0", UpdateVersion: "5.7.2"})
 			assert.Contains(t, f.Plugins.Items, domain.Extension{Name: "acme-forms", Status: "active", Version: "1.4.0"},
 				"a blocked update is not an installable one")
-			assert.Contains(t, f.Plugins.Items, domain.Extension{Name: "acme-demo-blocked-update", Status: "must-use"})
+			assert.Contains(t, f.Plugins.Items, domain.Extension{Name: "acme-gallery", Status: "active", Version: "3.1.2"})
 			assert.Contains(t, f.Plugins.Items, domain.Extension{Name: "advanced-cache.php", Status: "dropin"})
 			assert.Equal(t, &domain.UpdateBlockFacts{Items: []domain.UpdateBlock{
-				{Kind: "plugin", Name: "acme-forms", RequiresPHP: "99.0"},
-			}}, f.PluginBlocks)
+				{Kind: "plugin", Name: "acme-forms", RequiresPHP: "8.4"},
+			}}, f.PluginBlocks, "WordPress 7.2 meets the update's 6.5")
 			assert.Equal(t, &domain.CodeLoadFacts{}, f.CodeLoad)
 			assert.Empty(t, f.Missing)
 			assert.Empty(t, f.Notices)
 
-			assert.Equal(t, "5 plugins, 1 update, 1 blocked", res.Summary)
+			assert.Equal(t, "6 plugins, 1 update, 1 blocked", res.Summary)
 			lines := strings.Split(res.Content, "\n")
-			assert.Equal(t, "5 plugins: 3 active, 2 inactive. 1 update available, 1 update blocked. "+
-				"Also 1 must-use and 1 drop-in, not counted above.", lines[0])
-			assert.Contains(t, res.Content, "- acme-forms 1.4.0 (active): update 2.0.0 blocked: needs PHP 99.0")
+			assert.Equal(t, "6 plugins: 4 active, 2 inactive. 1 update available, 1 update blocked. "+
+				"Also 1 drop-in, not counted above.", lines[0])
+			assert.Contains(t, res.Content, "- acme-forms 1.4.0 (active): update 2.0.0 blocked: needs PHP 8.4\n")
 			assert.Contains(t, res.Content, "- akismet 5.0 (inactive): update 5.7.2 available")
-			assert.Contains(t, res.Content, "- acme-demo-blocked-update (must-use)")
+			assert.Contains(t, res.Content, "- acme-gallery 3.1.2 (active)\n")
 			assert.Contains(t, res.Content, "- advanced-cache.php (dropin)")
 		})
 	}
@@ -82,8 +86,8 @@ func TestListPluginsOrdersWhatNeedsAttentionFirst(t *testing.T) {
 	}
 	assert.Equal(t, []string{
 		"acme-forms", "akismet", // updates, in WP-CLI's order
-		"cache-enabler", "wp-super-cache", // active
-		"hello", "acme-demo-blocked-update", "advanced-cache.php", // the rest
+		"acme-gallery", "cache-enabler", "wp-super-cache", // active
+		"hello", "advanced-cache.php", // the rest
 	}, names)
 }
 
@@ -163,7 +167,7 @@ func TestListPluginsOldWPCLI(t *testing.T) {
 	assert.Contains(t, f.Notices[0], "`wp cli update`")
 	assert.Contains(t, f.Notices[0], "ask the host")
 	assert.Contains(t, res.Content, "some updates may not be installable")
-	assert.Equal(t, "5 plugins, 2 updates", res.Summary)
+	assert.Equal(t, "6 plugins, 2 updates", res.Summary)
 }
 
 func TestOldWPCLINoticeIsTheSameForPluginsAndThemes(t *testing.T) {
@@ -215,7 +219,7 @@ func TestListPluginsFatal(t *testing.T) {
 			res, err := testSet(t, r).listPlugins().Execute(context.Background(), nil)
 
 			require.NoError(t, err)
-			assert.Equal(t, [][]string{cliInfoArgv, pluginListArgv, pluginListNoCodeArgv}, argvs(r))
+			assert.Equal(t, [][]string{cliInfoArgv, pluginListArgv, pluginListNoCodeArgv}, argvs(r)[:3])
 			assert.Equal(t, 60*time.Second, r.Calls[2].Timeout)
 			require.NotNil(t, res.Facts.CodeLoad)
 			assert.Contains(t, res.Facts.CodeLoad.FatalError, "Call to undefined function acme_fatal_demo_missing_function()")
@@ -329,12 +333,13 @@ func TestListPluginsDoesNotRetryOtherErrors(t *testing.T) {
 func TestListPluginsStrictMode(t *testing.T) {
 	r := newFakeRunner(t).
 		Answer(cliInfoArgv, Output{Stdout: fixture(t, "3.0", "cli_info.json")}).
-		Answer(pluginListStrictArgv, Output{Stdout: fixture(t, "3.0", "plugin_list.json")})
+		Answer(pluginListStrictArgv, Output{Stdout: fixture(t, "3.0", "plugin_list.json")}).
+		Answer(coreVersionArgv, Output{Stdout: fixture(t, "3.0", "core_version.txt")})
 
 	res, err := strictSet(r).listPlugins().Execute(context.Background(), nil)
 
 	require.NoError(t, err)
-	assert.Equal(t, [][]string{cliInfoArgv, pluginListStrictArgv}, argvs(r))
+	assert.Equal(t, [][]string{cliInfoArgv, pluginListStrictArgv, coreVersionArgv}, argvs(r))
 	assert.Nil(t, res.Facts.CodeLoad)
 	assert.Equal(t, []domain.MissingFact{{
 		Kind: domain.FactCodeLoad, Failed: false, Reason: "turned off by --strict-read-only: site code is not loaded",
@@ -418,6 +423,8 @@ func TestListPluginsShowsUnknownUpdateStatus(t *testing.T) {
 	assert.Contains(t, res.Content, `- acme-odd 1.0 (active): update status "version higher than expected"`)
 	assert.Contains(t, res.Content, "- acme-none 1.0 (active)\n")
 	assert.NotContains(t, res.Content, "acme-mu (must-use): update")
+	assert.Equal(t, "2 plugins: 2 active. Also 1 must-use, not counted above.", strings.Split(res.Content, "\n")[0],
+		"the fixtures have no must-use plugin to count")
 	assert.Empty(t, res.Facts.Plugins.Items[0].UpdateVersion)
 }
 
