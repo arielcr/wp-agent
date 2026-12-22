@@ -89,12 +89,14 @@ This is the agreed format, and the README uses it. Progress goes to stderr and t
 
 The loop starts with the question and no facts. The model picks its tools. After each call, rules whose facts are complete run, and new findings are appended to that tool's result, with their rule-defined severity. A fact is written once per run, so repeating a call can't make a finding disappear.
 
-The report has the answer, the findings that came up, the model's observations, and a **Not evaluated** section listing every rule that lacked facts and which tool would provide them:
+The report has the answer, the findings that came up, the model's observations, and a **Not evaluated** section. The rules that lacked facts because no call gathered them are grouped by the tool that would provide them, one line per tool, and a last line points to `audit` for a full check. After a run that called every tool but `list_plugins` and `db_overview`:
 
 ```
 Not evaluated in this run
-  leftover-tables    needs list_plugins
-  page-cache-miss    needs http_check
+  needs list_plugins  code-load-failure, plugin-updates, blocked-update, cache-overlap,
+                      leftover-tables, leftover-options, orphaned-cron, inactive-plugins
+  needs db_overview   autoload-size, leftover-tables, leftover-options, many-transients
+  For a full check, run wp-agent audit: it runs the tools that every rule needs.
 ```
 
 The report of `ask` has the answer first, then the findings, in the style of `audit`'s report. Everything the model wrote is labeled as its own, and the answer says that it doesn't change any finding's severity. Its header counts the tool calls, since there is no baseline. `--fail-on` is accepted and ignored, so a command line can be shared with `audit`. A question is up to 4,000 characters:
@@ -118,8 +120,16 @@ WARNING   Autoloaded options are 2.5 MB                        [rule: autoload-s
                                 that prefix.
 
 Not evaluated in this run
-  page-cache-miss    needs http_check
-  leftover-tables    needs list_plugins
+  needs http_check          home-page-error, page-cache-miss, slow-ttfb, php-version-mismatch,
+                            security-headers
+  needs list_plugins        code-load-failure, plugin-updates, blocked-update, cache-overlap,
+                            leftover-tables, leftover-options, orphaned-cron, inactive-plugins
+  needs read_error_log      recent-fatal-errors, public-error-log
+  needs site_info           php-end-of-life, debug-display, php-version-mismatch
+  needs check_core_updates  core-update
+  needs list_themes         theme-updates, blocked-update
+  needs list_cron_events    orphaned-cron
+  For a full check, run wp-agent audit: it runs the tools that every rule needs.
 
 Investigation by the model
   Complete. claude-sonnet-5-5 took 3 turns and 9,800 tokens, plus 7,500 read from the cache.
@@ -127,10 +137,11 @@ Investigation by the model
 
 A finding is announced once, at the end of the result of the tool call that completed its facts, under a line that starts with "wp-agent's rules found". Site text can't forge that line: it is removed from tool output, as the last-step notice is. A finding is real only if `submit_report` accepts its ID, and the ID the model reads is the one it accepts. The rules' clock is read once per run, so a severity that depends on the date never changes after it was announced. Without an answer, the section says "The model gave no answer." and the exit code is 3.
 
-`audit` shows the same section, with the reason. Failures come first, each reason once with the rules it affects, so one problem, such as a wrong `path`, reads as one. There are two kinds of reason:
+`audit` shows the same section, without the last line. Failures come first, each reason once with the rules it affects, so one problem, such as a wrong `path`, reads as one. The rules with other reasons follow, one line each, then the rules grouped by tool. There are three kinds of reason:
 
 - **Failed:** the data exists but couldn't be read, for example after a timeout. This counts towards exit code 3.
 - **Not applicable:** there is nothing to judge, for example no error log was found or a check was turned off by a flag. This doesn't affect the exit code.
+- **Not gathered:** no call gathered the facts, as in `ask` when the model didn't call the tool. This doesn't affect the exit code.
 
 ### 3.3 The model's report
 
