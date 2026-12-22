@@ -37,7 +37,7 @@ type autoloadedOptionsParams struct {
 func (*listAutoloadedOptions) Name() string { return "list_autoloaded_options" }
 
 func (*listAutoloadedOptions) Description() string {
-	return "List the options WordPress loads on every request, largest first, with their size in bytes. " +
+	return "List the options WordPress loads on every request, largest first, with their size, such as 100 kB. " +
 		"It never shows their values. Use prefix to list only the options whose name starts with a text, " +
 		"such as a plugin's prefix: the result also gives the number and total size of all the options with that prefix, " +
 		"not only the ones listed. Transients that are autoloaded are included."

@@ -87,6 +87,8 @@ type Set struct {
 	info    *cliInfoData
 	consts  *wpConstants
 	options []optionEntry
+	// codeSearches counts the find_in_code calls of the run.
+	codeSearches int
 }
 
 // New returns the tools for a site.

@@ -17,7 +17,7 @@ import (
 const contentDir = "/var/www/html/wp-content"
 
 func grepArgv(text string) []string {
-	return []string{"grep", "-rnoF", "-e", text, "--", contentDir + "/plugins", contentDir + "/themes", contentDir + "/mu-plugins"}
+	return []string{"env", "LC_ALL=C", "grep", "-rnoF", "-e", text, "--", contentDir + "/plugins", contentDir + "/themes", contentDir + "/mu-plugins"}
 }
 
 func codeRunner(t *testing.T, text string, out Output) *fakeRunner {
@@ -52,8 +52,8 @@ func TestFindInCodeHostileTextStaysOneArgument(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, r.Calls, 2)
 			argv := r.Calls[1].Argv
-			assert.Len(t, argv, 8)
-			assert.Equal(t, []string{"-e", text, "--"}, argv[2:5], "the text is the argument of -e, before --")
+			assert.Len(t, argv, 10)
+			assert.Equal(t, []string{"-e", text, "--"}, argv[4:7], "the text is the argument of -e, before --")
 		})
 	}
 }
@@ -103,7 +103,7 @@ func TestFindInCodeMatches(t *testing.T) {
 		contentDir + "/plugins/acme-forms/assets/app.js:9:" + text,
 		contentDir + "/plugins/odd:name/x.php:12:" + text,
 		"Binary file " + contentDir + "/plugins/acme-forms/logo.png matches",
-		"grep: " + contentDir + "/plugins/acme-forms/logo.php: binary file matches",
+		"garbage without the text",
 		contentDir + "/plugins/acme-forms/noline.php:abc:" + text,
 		"",
 	}, "\n")
@@ -111,20 +111,20 @@ func TestFindInCodeMatches(t *testing.T) {
 	res, err := testSet(t, codeRunner(t, text, Output{Stdout: stdout})).findInCode().Execute(context.Background(), findParams(text))
 
 	require.NoError(t, err)
-	assert.Equal(t, "6 matches", res.Summary)
+	assert.Equal(t, "5 matches", res.Summary)
 	want := []string{
-		"6 matches in 4 components.",
-		"- plugins/acme-forms: plugins/acme-forms/acme-forms.php line 7",
+		"5 matches in 4 components.",
+		"- plugins/acme-forms: plugins/acme-forms/acme-forms.php line 7\n",
 		"- plugins/acme-forms: plugins/acme-forms/includes/b.php line 30",
 		"- plugins/odd:name: plugins/odd:name/x.php line 12",
 		"- themes/acme-theme: themes/acme-theme/functions.php line 214",
 		"- mu-plugins/acme-demo.php: mu-plugins/acme-demo.php line 3",
-		"3 lines of grep output did not fit the expected format and was ignored.",
+		"2 lines of grep output did not fit the expected format and was ignored.",
 	}
 	for _, w := range want {
 		assert.Contains(t, res.Content, w)
 	}
-	assert.Equal(t, 2, strings.Count(res.Content, "acme-forms.php line 7"), "two matches on a line are two matches")
+	assert.Equal(t, 1, strings.Count(res.Content, "acme-forms.php line 7"), "a file and line count once")
 	assert.NotContains(t, res.Content, "readme.txt")
 	assert.NotContains(t, res.Content, "app.js")
 	assert.NotContains(t, res.Content, contentDir, "paths are relative to the content directory")
@@ -194,7 +194,7 @@ func TestFindInCodeExitTwo(t *testing.T) {
 				Stderr: "grep: " + contentDir + "/mu-plugins: No such file or directory\n",
 			},
 			"",
-			[]string{"1 match in 1 component", "1 path could not be read"},
+			[]string{"1 match in 1 component", "1 path could not be read", "mu-plugins (missing)"},
 			"",
 		},
 		{
@@ -202,7 +202,7 @@ func TestFindInCodeExitTwo(t *testing.T) {
 			Output{ExitCode: 2, Stdout: match, Stderr: "grep: " + contentDir + "/plugins/x/a.php: Permission denied\n" +
 				"grep: " + contentDir + "/plugins/x/b: Permission denied\ngrep: " + contentDir + "/mu-plugins: No such file or directory"},
 			"",
-			[]string{"1 match", "3 paths could not be read"},
+			[]string{"1 match", "3 paths could not be read", "plugins/x/a.php (permission denied)", "plugins/x/b (permission denied)", "mu-plugins (missing)"},
 			"",
 		},
 		{
@@ -222,6 +222,14 @@ func TestFindInCodeExitTwo(t *testing.T) {
 		},
 		{"no error text", Output{ExitCode: 2, Stdout: match}, "grep exited with code 2 and printed no error.", nil, ""},
 		{"unknown exit code", Output{ExitCode: 3, Stderr: "boom"}, "grep exited with code 3: boom", nil, ""},
+		{
+			"a translated message fails: the locale makes the English ones reliable",
+			Output{
+				ExitCode: 2, Stdout: match,
+				Stderr: "grep: " + contentDir + "/mu-plugins: Datei oder Verzeichnis nicht gefunden\n",
+			},
+			"grep exited with code 2: grep: " + contentDir + "/mu-plugins: Datei oder Verzeichnis nicht gefunden", nil, "",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -256,7 +264,7 @@ func TestFindInCodeSpecialExitCodes(t *testing.T) {
 }
 
 func TestFindInCodeOutputOverTheLimit(t *testing.T) {
-	over := &domain.ToolError{Kind: domain.KindFailed, Message: "The command's output was larger than the limit of 4194304 bytes, so it was stopped."}
+	over := fmt.Errorf("%w: stopped", domain.ErrOutputLimit)
 	r := newFakeRunner(t).
 		Answer(constantsArgv, Output{Stdout: fixture(t, "3.0", "config_list.json")}).
 		Fail(grepArgv("needle"), over)
@@ -283,9 +291,163 @@ func TestFindInCodeOtherRunnerErrorsPassThrough(t *testing.T) {
 func TestFindInCodeUsesTheContentDirOfTheSite(t *testing.T) {
 	r := newFakeRunner(t).
 		Answer(constantsArgv, Output{Stdout: `[{"name":"WP_CONTENT_DIR","value":"/srv/acme/content/"}]`}).
-		Answer([]string{"grep", "-rnoF", "-e", "needle", "--", "/srv/acme/content/plugins", "/srv/acme/content/themes", "/srv/acme/content/mu-plugins"},
+		Answer([]string{"env", "LC_ALL=C", "grep", "-rnoF", "-e", "needle", "--", "/srv/acme/content/plugins", "/srv/acme/content/themes", "/srv/acme/content/mu-plugins"},
 			Output{Stdout: "/srv/acme/content/plugins/p/f.php:2:needle\n"})
 	res, err := testSet(t, r).findInCode().Execute(context.Background(), findParams("needle"))
 	require.NoError(t, err)
 	assert.Contains(t, res.Content, "plugins/p/f.php line 2")
+}
+
+func TestFindInCodeRunsGrepInTheCLocale(t *testing.T) {
+	r := codeRunner(t, "needle", Output{ExitCode: 1})
+	_, err := testSet(t, r).findInCode().Execute(context.Background(), findParams("needle"))
+	require.NoError(t, err)
+	assert.Equal(t, []string{"env", "LC_ALL=C", "grep"}, r.Calls[1].Argv[:3])
+}
+
+func TestFindInCodeBinaryNotices(t *testing.T) {
+	const text = "needle"
+	match := contentDir + "/plugins/acme-forms/a.php:3:needle\n"
+	missing := "grep: " + contentDir + "/mu-plugins: No such file or directory\n"
+	tests := []struct {
+		name string
+		out  Output
+		want []string
+		not  []string
+	}{
+		{
+			"exit 2: a missing path plus a binary .mo notice keeps the matches",
+			Output{
+				ExitCode: 2, Stdout: match,
+				Stderr: missing + "grep: " + contentDir + "/plugins/acme-forms/x.mo: binary file matches\n",
+			},
+			[]string{"1 match in 1 component", "mu-plugins (missing)"},
+			[]string{"x.mo", "line unknown"},
+		},
+		{
+			"exit 0: a stderr notice for a .php file is a match without a line",
+			Output{
+				ExitCode: 0,
+				Stderr:   "grep: " + contentDir + "/plugins/enc/enc.php: binary file matches\n",
+			},
+			[]string{"1 match in 1 component", "- plugins/enc: plugins/enc/enc.php line unknown (binary file)"},
+			nil,
+		},
+		{
+			"exit 2: a .php notice and a missing path",
+			Output{
+				ExitCode: 2, Stdout: match,
+				Stderr: missing + "grep: " + contentDir + "/themes/t/enc.php: binary file matches\n",
+			},
+			[]string{"2 matches in 2 components", "- themes/t: themes/t/enc.php line unknown (binary file)", "mu-plugins (missing)"},
+			nil,
+		},
+		{
+			"the old stdout format",
+			Output{ExitCode: 0, Stdout: match + "Binary file " + contentDir + "/plugins/enc/enc.php matches\nBinary file " + contentDir + "/plugins/p/logo.png matches\n"},
+			[]string{"2 matches in 2 components", "plugins/enc/enc.php line unknown (binary file)"},
+			[]string{"logo.png", "did not fit"},
+		},
+		{
+			"a file name that contains the notice text",
+			Output{
+				ExitCode: 0,
+				Stderr:   "grep: " + contentDir + "/plugins/p/a: binary file matches.php: binary file matches\n",
+			},
+			[]string{"1 match in 1 component", "plugins/p/a: binary file matches.php line unknown (binary file)"},
+			nil,
+		},
+		{
+			"only non-php notices mean no matches",
+			Output{
+				ExitCode: 0,
+				Stderr:   "grep: " + contentDir + "/plugins/p/logo.png: binary file matches\n",
+			},
+			[]string{"no matches in installed code"},
+			[]string{"logo.png"},
+		},
+		{
+			"the same binary file twice counts once",
+			Output{
+				ExitCode: 0,
+				Stdout:   "Binary file " + contentDir + "/plugins/enc/enc.php matches\n",
+				Stderr:   "grep: " + contentDir + "/plugins/enc/enc.php: binary file matches\n",
+			},
+			[]string{"1 match in 1 component"},
+			nil,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			res, err := testSet(t, codeRunner(t, text, tt.out)).findInCode().Execute(context.Background(), findParams(text))
+			require.NoError(t, err)
+			for _, w := range tt.want {
+				assert.Contains(t, res.Content, w)
+			}
+			for _, n := range tt.not {
+				assert.NotContains(t, res.Content, n)
+			}
+		})
+	}
+}
+
+func TestFindInCodeNamesAtMostFiveUnreadablePaths(t *testing.T) {
+	var stderr strings.Builder
+	for i := 1; i <= 7; i++ {
+		fmt.Fprintf(&stderr, "grep: %s/plugins/p%d: Permission denied\n", contentDir, i)
+	}
+	res, err := testSet(t, codeRunner(t, "needle", Output{ExitCode: 2, Stderr: stderr.String()})).
+		findInCode().Execute(context.Background(), findParams("needle"))
+	require.NoError(t, err)
+	assert.Contains(t, res.Content, "7 paths could not be read")
+	assert.Contains(t, res.Content, "plugins/p5 (permission denied)")
+	assert.NotContains(t, res.Content, "plugins/p6")
+	assert.Contains(t, res.Content, "and 2 more")
+	assert.NotContains(t, res.Content, contentDir)
+}
+
+func TestFindInCodeContentDirOfRootOrWithTrailingSlash(t *testing.T) {
+	for dir, prefix := range map[string]string{"/": "/", "/srv/acme/content/": "/srv/acme/content/"} {
+		r := newFakeRunner(t).
+			Answer(constantsArgv, Output{Stdout: `[{"name":"WP_CONTENT_DIR","value":"` + dir + `"}]`}).
+			Answer([]string{"env", "LC_ALL=C", "grep", "-rnoF", "-e", "needle", "--", prefix + "plugins", prefix + "themes", prefix + "mu-plugins"},
+				Output{Stdout: prefix + "plugins/p/f.php:2:needle\n"})
+		res, err := testSet(t, r).findInCode().Execute(context.Background(), findParams("needle"))
+		require.NoError(t, err, dir)
+		assert.Contains(t, res.Content, "- plugins/p: plugins/p/f.php line 2", dir)
+	}
+}
+
+func TestFindInCodeCapsSearchesPerRun(t *testing.T) {
+	r := codeRunner(t, "needle", Output{ExitCode: 1})
+	s := testSet(t, r)
+	for i := 1; i <= 20; i++ {
+		_, err := s.findInCode().Execute(context.Background(), findParams("needle"))
+		require.NoError(t, err, i)
+	}
+	grepCalls := r.Count(grepArgv("needle"))
+
+	_, err := s.findInCode().Execute(context.Background(), findParams("needle"))
+
+	require.Error(t, err)
+	assert.Equal(t, domain.KindDenied, domain.KindOf(err))
+	assert.Contains(t, err.Error(), "limit of 20 code searches")
+	assert.Equal(t, grepCalls, r.Count(grepArgv("needle")), "the 21st call runs nothing")
+}
+
+func TestFindInCodeInvalidCallsDoNotCountTowardsTheCap(t *testing.T) {
+	r := codeRunner(t, "needle", Output{ExitCode: 1})
+	s := testSet(t, r)
+	for range 30 {
+		_, err := s.findInCode().Execute(context.Background(), findParams("ab"))
+		require.Equal(t, domain.KindInvalidParams, domain.KindOf(err))
+	}
+	_, err := s.findInCode().Execute(context.Background(), findParams("needle"))
+	require.NoError(t, err)
+}
+
+func TestFindInCodeDescriptionAdmitsWhatItDoesNotSearch(t *testing.T) {
+	d := (&findInCode{}).Description()
+	assert.Contains(t, d, "Symlinked directories")
+	assert.Contains(t, d, "20 searches")
 }

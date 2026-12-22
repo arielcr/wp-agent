@@ -30,6 +30,12 @@ const (
 	maxCodeOutput     = 4 << 20
 
 	noCodeMatches = "no matches in installed code"
+	// maxCodeSearches is how many searches one run may make. Each answer says
+	// whether a text exists, so unlimited calls could rebuild a secret one
+	// character at a time.
+	maxCodeSearches = 20
+	// maxNamedPaths is how many unreadable paths a result names.
+	maxNamedPaths = 5
 )
 
 // findInCode is the find_in_code tool.
@@ -49,7 +55,9 @@ func (*findInCode) Description() string {
 	return "Search the PHP files of the installed plugins, themes and mu-plugins for a fixed text, such as an option prefix " +
 		"or a function name, to find out which code uses it. The text is plain, not a pattern. " +
 		"The result lists where it was found: the plugin or theme, the file and the line number. " +
-		"It never shows the code itself. No match means no installed code uses the text."
+		"It never shows the code itself. Symlinked directories inside plugins and themes are not followed, " +
+		"and paths that could not be read are named in the result, so no match means no match in the files it could read. " +
+		"A binary file that contains the text is reported without a line number. At most 20 searches per run."
 }
 
 func (*findInCode) Schema() json.RawMessage {
@@ -76,7 +84,7 @@ func (*findInCode) Permission() domain.Permission { return domain.PermissionRead
 type codeMatch struct {
 	component string // "plugins/acme-forms"
 	file      string // relative to the content directory
-	line      int
+	line      int    // 0 for a binary file, where grep reports no line
 }
 
 // Execute implements agent.Tool.
@@ -99,24 +107,34 @@ func (t *findInCode) Execute(ctx context.Context, raw json.RawMessage) (agent.Re
 		return agent.Result{}, invalidParams("parameter %q must not contain line breaks or NUL", "text")
 	}
 
+	if t.set.codeSearches >= maxCodeSearches {
+		return agent.Result{}, &domain.ToolError{
+			Kind:    domain.KindDenied,
+			Message: fmt.Sprintf("The limit of %d code searches for this run has been reached. Work with the results you have.", maxCodeSearches),
+		}
+	}
+	t.set.codeSearches++
+
 	dir, err := t.set.contentDir(ctx)
 	if err != nil {
 		return agent.Result{}, withStep("find the content directory", err)
 	}
 	dir = path.Clean(dir)
+	prefix := strings.TrimSuffix(dir, "/") + "/"
+	// The C locale keeps grep's messages in English, which are read below.
 	// The text is one argument after -e, so it is never read as an option.
 	// -o keeps the source lines on the server, and the .php filter and the
 	// limit are applied here because not every grep has --include.
 	out, err := t.set.runProgram(ctx, Command{
 		Argv: []string{
-			"grep", "-rnoF", "-e", p.Text, "--",
+			"env", "LC_ALL=C", "grep", "-rnoF", "-e", p.Text, "--",
 			path.Join(dir, "plugins"), path.Join(dir, "themes"), path.Join(dir, "mu-plugins"),
 		},
 		Timeout:   codeSearchTimeout,
 		MaxOutput: maxCodeOutput,
 	})
 	if err != nil {
-		if tooMuchOutput(err) {
+		if errors.Is(err, domain.ErrOutputLimit) {
 			return agent.Result{}, &domain.ToolError{
 				Kind:    domain.KindFailed,
 				Message: "The search found too many matches to read. Search for more specific text.",
@@ -125,18 +143,18 @@ func (t *findInCode) Execute(ctx context.Context, raw json.RawMessage) (agent.Re
 		return agent.Result{}, err
 	}
 
-	unreadable := 0
+	notices, unreadable, err := readStderr(out, prefix)
+	if err != nil {
+		return agent.Result{}, err
+	}
 	switch out.ExitCode {
-	case 0:
+	case 0, 2:
 	case 1:
 		return agent.Result{Content: noCodeMatches + ".\n", Summary: noCodeMatches}, nil
-	case 2:
-		n, err := tolerableErrors(out)
-		if err != nil {
-			return agent.Result{}, err
-		}
-		unreadable = n
 	default:
+		return agent.Result{}, grepFailure(out)
+	}
+	if out.ExitCode == 2 && len(unreadable) == 0 {
 		return agent.Result{}, grepFailure(out)
 	}
 	if int64(len(out.Stdout)) > maxCodeOutput {
@@ -146,37 +164,41 @@ func (t *findInCode) Execute(ctx context.Context, raw json.RawMessage) (agent.Re
 		}
 	}
 
-	matches, ignored := parseGrep(out.Stdout, dir, p.Text)
-	return findResult(matches, ignored, unreadable, limit), nil
+	matches, ignored := parseGrep(out.Stdout, prefix, p.Text)
+	matches = append(matches, binaryMatches(slices.Concat(notices, stdoutNotices(out.Stdout)), prefix)...)
+	return findResult(dedupe(matches), ignored, unreadable, limit), nil
 }
 
-// tooMuchOutput reports whether the runner stopped the command for printing
-// more than its limit.
-func tooMuchOutput(err error) bool {
-	var te *domain.ToolError
-	return errors.As(err, &te) && te.Kind == domain.KindFailed && strings.Contains(te.Message, "output was larger than the limit")
-}
-
-// tolerableErrors checks the stderr of a grep that exited with 2. Paths that
-// are missing (a site without mu-plugins) or can't be read leave the matches
-// of the others valid, so it returns how many such paths there were. Any other
-// error fails the tool.
-func tolerableErrors(out Output) (int, error) {
-	n := 0
+// readStderr reads what grep printed on stderr. A path that is missing (a
+// site without mu-plugins) or can't be read leaves the matches of the others
+// valid, so such paths are returned by name, relative to the content
+// directory. Notices about binary files come back as paths: GNU grep 3.5 and
+// later prints them here, older versions on stdout, BusyBox not at all. They
+// are not errors. Any other line fails the tool when grep exited with 2.
+func readStderr(out Output, prefix string) (notices, unreadable []string, err error) {
 	for _, line := range strings.Split(out.Stderr, "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" {
+		line = strings.TrimRight(line, "\r")
+		if strings.TrimSpace(line) == "" {
 			continue
 		}
-		if !strings.HasSuffix(line, "No such file or directory") && !strings.HasSuffix(line, "Permission denied") {
-			return 0, grepFailure(out)
+		body := strings.TrimPrefix(line, "grep: ")
+		if p, ok := strings.CutSuffix(body, ": binary file matches"); ok {
+			notices = append(notices, p)
+			continue
 		}
-		n++
+		matched := false
+		for suffix, reason := range map[string]string{": No such file or directory": "missing", ": Permission denied": "permission denied"} {
+			if p, ok := strings.CutSuffix(body, suffix); ok {
+				unreadable = append(unreadable, fmt.Sprintf("%s (%s)", strings.TrimPrefix(p, prefix), reason))
+				matched = true
+				break
+			}
+		}
+		if !matched && out.ExitCode == 2 {
+			return nil, nil, grepFailure(out)
+		}
 	}
-	if n == 0 {
-		return 0, grepFailure(out)
-	}
-	return n, nil
+	return notices, unreadable, nil
 }
 
 // grepFailure is the failed tool of a grep that did not search.
@@ -193,15 +215,73 @@ func grepFailure(out Output) error {
 	}
 }
 
+// binaryNotice returns the file of the stdout line "Binary file X matches",
+// which older GNU grep prints instead of the matches of a binary file.
+func binaryNotice(line string) (string, bool) {
+	rest, ok := strings.CutPrefix(line, "Binary file ")
+	if !ok {
+		return "", false
+	}
+	return strings.CutSuffix(rest, " matches")
+}
+
+func stdoutNotices(stdout string) []string {
+	var files []string
+	for _, l := range strings.Split(stdout, "\n") {
+		if f, ok := binaryNotice(l); ok {
+			files = append(files, f)
+		}
+	}
+	return files
+}
+
+// binaryMatches turns the binary files that contain the text into matches
+// without a line: a .php file with NUL bytes, such as an encoded plugin, is
+// code that uses the text. Other binary files are left out.
+func binaryMatches(files []string, prefix string) []codeMatch {
+	var matches []codeMatch
+	for _, f := range files {
+		if m, ok := newMatch(f, 0, prefix); ok {
+			matches = append(matches, m)
+		}
+	}
+	return matches
+}
+
+// newMatch describes a match in a .php file under a component of the content
+// directory.
+func newMatch(path string, line int, prefix string) (codeMatch, bool) {
+	file, ok := strings.CutPrefix(path, prefix)
+	if !ok || !strings.HasSuffix(file, ".php") {
+		return codeMatch{}, false
+	}
+	parts := strings.Split(file, "/")
+	if len(parts) < 2 || parts[1] == "" {
+		return codeMatch{}, false
+	}
+	return codeMatch{component: parts[0] + "/" + parts[1], file: file, line: line}, true
+}
+
+// dedupe sorts the matches and keeps one per file and line.
+func dedupe(matches []codeMatch) []codeMatch {
+	slices.SortFunc(matches, func(a, b codeMatch) int {
+		return cmp.Or(strings.Compare(a.file, b.file), cmp.Compare(a.line, b.line))
+	})
+	return slices.CompactFunc(matches, func(a, b codeMatch) bool { return a.file == b.file && a.line == b.line })
+}
+
 // parseGrep reads "path:line:text" lines, where text is the searched text. The
 // known ":"+text at the end comes off first and the line number is after the
-// last colon left, so a path with colons parses. Lines that do not fit, such
-// as notices about binary files, are counted in ignored. Only .php files in a
-// component of the content directory are kept.
-func parseGrep(stdout, dir, text string) (matches []codeMatch, ignored int) {
-	prefix := dir + "/"
+// last colon left, so a path with colons parses. Lines that do not fit are
+// counted in ignored; the binary-file notices are not, they are read apart.
+// Only .php files in a component of the content directory are kept. prefix is
+// the content directory with a trailing slash.
+func parseGrep(stdout, prefix, text string) (matches []codeMatch, ignored int) {
 	for _, l := range strings.Split(stdout, "\n") {
 		if l == "" {
+			continue
+		}
+		if _, ok := binaryNotice(l); ok {
 			continue
 		}
 		rest, ok := strings.CutSuffix(l, ":"+text)
@@ -216,23 +296,14 @@ func parseGrep(stdout, dir, text string) (matches []codeMatch, ignored int) {
 		}
 		n, err := strconv.Atoi(rest[i+1:])
 		file, underDir := strings.CutPrefix(rest[:i], prefix)
-		if err != nil || n < 1 || !underDir {
+		if err != nil || n < 1 || !underDir || len(strings.Split(file, "/")) < 2 {
 			ignored++
 			continue
 		}
-		parts := strings.Split(file, "/")
-		if len(parts) < 2 || parts[1] == "" {
-			ignored++
-			continue
+		if m, ok := newMatch(rest[:i], n, prefix); ok {
+			matches = append(matches, m)
 		}
-		if !strings.HasSuffix(file, ".php") {
-			continue
-		}
-		matches = append(matches, codeMatch{component: parts[0] + "/" + parts[1], file: file, line: n})
 	}
-	slices.SortFunc(matches, func(a, b codeMatch) int {
-		return cmp.Or(strings.Compare(a.file, b.file), cmp.Compare(a.line, b.line))
-	})
 	return matches, ignored
 }
 
@@ -245,7 +316,7 @@ func matchCount(n int) string {
 }
 
 // findResult describes the matches. It never includes the matched line.
-func findResult(matches []codeMatch, ignored, unreadable, limit int) agent.Result {
+func findResult(matches []codeMatch, ignored int, unreadable []string, limit int) agent.Result {
 	var b strings.Builder
 	var summary string
 	if len(matches) == 0 {
@@ -259,16 +330,24 @@ func findResult(matches []codeMatch, ignored, unreadable, limit int) agent.Resul
 		shown := matches[:min(len(matches), limit)]
 		fmt.Fprintf(&b, "%s in %s.\n", matchCount(len(matches)), format.Count(len(components), "component"))
 		for _, m := range shown {
-			fmt.Fprintf(&b, "- %s: %s line %d\n", m.component, m.file, m.line)
+			where := fmt.Sprintf("line %d", m.line)
+			if m.line == 0 {
+				where = "line unknown (binary file)"
+			}
+			fmt.Fprintf(&b, "- %s: %s %s\n", m.component, m.file, where)
 		}
 		if rest := len(matches) - len(shown); rest > 0 {
 			fmt.Fprintf(&b, "%d more not listed because of the limit.\n", rest)
 		}
 		summary = matchCount(len(matches))
 	}
-	if unreadable > 0 {
-		fmt.Fprintf(&b, "%s could not be read (missing or permission denied), so any code there was not searched.\n",
-			format.Count(unreadable, "path"))
+	if len(unreadable) > 0 {
+		named := unreadable[:min(len(unreadable), maxNamedPaths)]
+		list := strings.Join(named, ", ")
+		if rest := len(unreadable) - len(named); rest > 0 {
+			list += fmt.Sprintf(" and %d more", rest)
+		}
+		fmt.Fprintf(&b, "%s could not be read, so any code there was not searched: %s.\n", format.Count(len(unreadable), "path"), list)
 	}
 	if ignored > 0 {
 		fmt.Fprintf(&b, "%s of grep output did not fit the expected format and was ignored.\n", format.Count(ignored, "line"))

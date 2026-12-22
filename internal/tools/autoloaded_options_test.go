@@ -123,3 +123,7 @@ func TestInvestigationToolsFillNoFacts(t *testing.T) {
 	}
 	assert.Equal(t, []string{"list_autoloaded_options", "find_in_code"}, names)
 }
+
+func TestListAutoloadedOptionsDescriptionMatchesTheOutput(t *testing.T) {
+	assert.NotContains(t, (&listAutoloadedOptions{}).Description(), "in bytes")
+}

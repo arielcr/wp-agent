@@ -279,6 +279,7 @@ A narrowing parameter changes only what the model reads, never the facts. Otherw
 - `grep` with fixed strings only, limited to PHP files in `plugins`, `themes` and `mu-plugins`.
 - 3 to 200 characters, no line breaks, at most 50 results, 20-second timeout.
 - Returns the plugin or theme, file and line number, but not the line's content, since code can hold hardcoded keys. **(call)**
+- At most 20 searches per run, because each answer says whether a text exists and enough calls could rebuild a secret one character at a time. Symlinked directories inside plugins and themes are not followed, and a binary `.php` file that contains the text is reported without a line number.
 
 ## 6. Rules
 
