@@ -845,6 +845,78 @@ func TestCallerCancellation(t *testing.T) {
 	assert.True(t, errors.Is(err, context.Canceled))
 }
 
+// readLog is the one tool of TestHistoryBytesNeverChange.
+type readLog struct{ calls int }
+
+func (*readLog) Name() string        { return "read_error_log" }
+func (*readLog) Description() string { return "Read the PHP error log." }
+func (*readLog) Schema() json.RawMessage {
+	return json.RawMessage(`{"type":"object","properties":{"contains":{"type":"string"},"limit":{"type":"integer"}},"additionalProperties":false}`)
+}
+func (*readLog) Permission() domain.Permission { return domain.PermissionReadOnly }
+
+func (r *readLog) Execute(context.Context, json.RawMessage) (agent.Result, error) {
+	r.calls++
+	return agent.Result{Content: "PHP Fatal error in acme-forms/acme-forms.php", Summary: "1 entry"}, nil
+}
+
+// The real loop drives four requests: a thinking turn with a call, an empty
+// turn that is left out, a turn that falls back partway with a call, and a
+// last answer. Every request must repeat the system prompt, the tools and every
+// message of the request before it, byte for byte, or Claude rejects the
+// thinking blocks and the prompt cache misses.
+func TestHistoryBytesNeverChange(t *testing.T) {
+	api := newFakeAPI(t,
+		stream(t, "thinking_tool_call.sse"),
+		events(emptyTurn),
+		stream(t, "fallback_midstream.sse"),
+		stream(t, "text.sse"),
+	)
+	tool := &readLog{}
+	loop, err := agent.New(agent.Config{
+		Model:        api.model(Config{}),
+		Tools:        []agent.Tool{tool},
+		Approval:     domain.ApprovalReadOnly,
+		FinishPrompt: "Submit your report.",
+	})
+	require.NoError(t, err)
+
+	out := loop.Run(context.Background(), "You investigate WordPress findings.", "Investigate the findings.")
+	require.Empty(t, out.Reason)
+	require.Equal(t, 4, out.Iterations)
+	assert.Equal(t, 2, tool.calls)
+	assert.Equal(t, "Two page-cache plugins are active.", out.Text)
+
+	type body struct {
+		System   json.RawMessage   `json:"system"`
+		Tools    json.RawMessage   `json:"tools"`
+		Messages []json.RawMessage `json:"messages"`
+	}
+	bodies := make([]body, api.count())
+	lengths := make([]int, len(bodies))
+	for i := range bodies {
+		require.NoError(t, json.Unmarshal(api.request(i).body, &bodies[i]))
+		lengths[i] = len(bodies[i].Messages)
+	}
+	// The empty turn is left out, so the finish prompt follows the results.
+	assert.Equal(t, []int{1, 3, 4, 6}, lengths)
+
+	for n := 1; n < len(bodies); n++ {
+		prev, next := bodies[n-1], bodies[n]
+		assert.Equal(t, string(prev.System), string(next.System), "system of request %d", n+1)
+		assert.Equal(t, string(prev.Tools), string(next.Tools), "tools of request %d", n+1)
+		for i := range prev.Messages {
+			assert.Equal(t, string(prev.Messages[i]), string(next.Messages[i]), "request %d, message %d", n+1, i)
+		}
+	}
+	last := bodies[len(bodies)-1].Messages
+	assert.Contains(t, string(last[1]), `"signature":"EqQBCgIYAhIMexampleSignatureForTests0=="`)
+	assert.Contains(t, string(last[3]), `"text":"Submit your report."`)
+	assert.Contains(t, string(last[4]), `"type":"fallback"`)
+	assert.Contains(t, string(last[4]), `"signature":"EqQBfallbackModelSignature=="`)
+	assert.NotContains(t, string(last[4]), "toolu_01FirstModel", "the declined model's call is left out")
+}
+
 // The guard itself: a request to any other host fails before it is sent.
 func TestLoopbackOnlyTransport(t *testing.T) {
 	isolate(t)
