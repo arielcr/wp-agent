@@ -117,6 +117,10 @@ const (
 	StopToolUse   StopReason = "tool_use"
 	StopMaxTokens StopReason = "max_tokens"
 	StopRefusal   StopReason = "refusal"
+	// StopInvalid is an answer that can't be used, such as one that stopped
+	// for a reason the model adapter doesn't handle. It still counts towards
+	// the usage, and its calls never run.
+	StopInvalid StopReason = "invalid"
 )
 
 // Response is what the model returns.

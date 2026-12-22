@@ -289,16 +289,41 @@ func TestRequestModelAndEffort(t *testing.T) {
 }
 
 func TestToolSchemaRejected(t *testing.T) {
+	object := func(props string) string {
+		return `{"type":"object","properties":{` + props + `},"additionalProperties":false}`
+	}
 	tests := []struct {
 		name, schema, want string
 	}{
-		{"minimum", `{"type":"object","properties":{"limit":{"type":"integer","minimum":1}},"additionalProperties":false}`, `"minimum"`},
-		{"maximum", `{"type":"object","properties":{"limit":{"type":"integer","maximum":50}}}`, `"maximum"`},
-		{"minLength", `{"type":"object","properties":{"text":{"type":"string","minLength":3}}}`, `"minLength"`},
-		{"maxLength", `{"type":"object","properties":{"text":{"type":"string","maxLength":200}}}`, `"maxLength"`},
-		{"nested in items", `{"type":"object","properties":{"names":{"type":"array","items":{"type":"string","maxLength":5}}}}`, "properties.names.items"},
+		{"minimum", object(`"limit":{"type":"integer","minimum":1}`), `doesn't support "minimum"`},
+		{"maximum", object(`"limit":{"type":"integer","maximum":50}`), `doesn't support "maximum"`},
+		{"exclusiveMinimum", object(`"limit":{"type":"number","exclusiveMinimum":0}`), `doesn't support "exclusiveMinimum"`},
+		{"multipleOf", object(`"limit":{"type":"integer","multipleOf":5}`), `doesn't support "multipleOf"`},
+		{"minLength", object(`"text":{"type":"string","minLength":3}`), `accepts "minLength" but doesn't enforce it`},
+		{"maxLength", object(`"text":{"type":"string","maxLength":200}`), `accepts "maxLength" but doesn't enforce it`},
+		{"nested in items", object(`"names":{"type":"array","items":{"type":"string","maxLength":5}}`), "properties.names.items"},
+		{"maxItems", object(`"names":{"type":"array","items":{"type":"string"},"maxItems":3}`), `doesn't support "maxItems"`},
+		{"uniqueItems", object(`"names":{"type":"array","items":{"type":"string"},"uniqueItems":true}`), `doesn't support "uniqueItems"`},
+		{"prefixItems", object(`"pair":{"type":"array","prefixItems":[{"type":"string"}]}`), `doesn't support "prefixItems"`},
+		{"contains", object(`"names":{"type":"array","contains":{"type":"string"}}`), `doesn't support "contains"`},
+		{"minItems above 1", object(`"names":{"type":"array","items":{"type":"string"},"minItems":2}`), `"minItems"`},
+		{"oneOf", object(`"v":{"oneOf":[{"type":"string"},{"type":"integer"}]}`), `doesn't support "oneOf"`},
+		{"not", object(`"v":{"not":{"type":"string"}}`), `doesn't support "not"`},
 		{"other additionalProperties", `{"type":"object","properties":{},"additionalProperties":true}`, "additionalProperties"},
-		{"nested object without additionalProperties", `{"type":"object","properties":{"opts":{"type":"object","properties":{}}}}`, "properties.opts"},
+		{"nested object without additionalProperties", object(`"opts":{"type":"object","properties":{}}`), "properties.opts"},
+		{"anyOf next to type", object(`"v":{"type":"string","anyOf":[{"type":"string"},{"type":"null"}]}`), `"anyOf" next to "type"`},
+		{"anyOf next to properties", `{"type":"object","properties":{},"additionalProperties":false,"anyOf":[{"type":"object","properties":{},"additionalProperties":false}]}`, `"anyOf" next to`},
+		{"allOf with conflicting types", object(`"v":{"allOf":[{"type":"string"},{"type":"integer"}]}`), `"allOf" with conflicting types`},
+		{"allOf of two with a $ref", `{"type":"object","properties":{"v":{"allOf":[{"$ref":"#/$defs/s"},{"type":"string"}]}},"additionalProperties":false,"$defs":{"s":{"type":"string"}}}`, `"allOf"`},
+		{"allOf of two with an anyOf", object(`"v":{"allOf":[{"anyOf":[{"type":"string"}]},{"type":"string"}]}`), `"allOf"`},
+		{"complex enum", object(`"v":{"enum":["a",{"b":1}]}`), `"enum"`},
+		{"complex const", object(`"v":{"const":[1,2]}`), `"const"`},
+		{"external $ref", object(`"v":{"$ref":"https://example.com/schema.json"}`), "external"},
+		{"recursive $defs", `{"type":"object","properties":{"tree":{"$ref":"#/$defs/node"}},"additionalProperties":false,` +
+			`"$defs":{"node":{"type":"object","properties":{"children":{"type":"array","items":{"$ref":"#/$defs/node"}}},"additionalProperties":false}}}`, "recursive"},
+		{"recursive through two definitions", `{"type":"object","properties":{"a":{"$ref":"#/definitions/a"}},"additionalProperties":false,` +
+			`"definitions":{"a":{"anyOf":[{"$ref":"#/definitions/b"},{"type":"null"}]},"b":{"anyOf":[{"$ref":"#/definitions/a"},{"type":"null"}]}}}`, "recursive"},
+		{"reference to the root", object(`"child":{"$ref":"#"}`), "recursive"},
 		{"not an object", `{"type":"string"}`, `"object"`},
 		{"no schema", ``, "schema"},
 		{"broken JSON", `{"type":`, "schema"},
@@ -311,9 +336,37 @@ func TestToolSchemaRejected(t *testing.T) {
 				Messages: []agent.Message{userText("Hi")},
 			})
 			require.Error(t, err)
+			t.Logf("error: %v", err)
 			assert.Contains(t, err.Error(), "acme_tool")
 			assert.Contains(t, err.Error(), tt.want)
 			assert.Zero(t, api.count(), "nothing is sent")
+		})
+	}
+}
+
+func TestToolSchemaAccepted(t *testing.T) {
+	object := func(props string) string {
+		return `{"type":"object","properties":{` + props + `},"additionalProperties":false}`
+	}
+	tests := []struct{ name, schema string }{
+		{"a property called minimum", object(`"minimum":{"type":"string"}`)},
+		{"anyOf next to annotations", object(`"v":{"title":"V","description":"d","anyOf":[{"type":"string"},{"type":"null"}]}`)},
+		{"allOf of one $ref", `{"type":"object","properties":{"v":{"allOf":[{"$ref":"#/$defs/s"}]}},"additionalProperties":false,"$defs":{"s":{"type":"string"}}}`},
+		{"allOf of agreeing schemas", object(`"v":{"allOf":[{"type":"string"},{"type":"string","format":"date"}]}`)},
+		{"a chain of definitions", `{"type":"object","properties":{"a":{"$ref":"#/$defs/a"}},"additionalProperties":false,` +
+			`"$defs":{"a":{"type":"array","items":{"$ref":"#/$defs/b"}},"b":{"type":"string","pattern":"^[a-z]+$"}}}`},
+		{"minItems of 1", object(`"names":{"type":"array","items":{"type":"string"},"minItems":1}`)},
+		{"plain enum and const", object(`"v":{"enum":["a",1,true,null]},"w":{"const":"x"}`)},
+		{"top-level additionalProperties left out", `{"type":"object","properties":{"v":{"type":"string"}}}`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			api := newFakeAPI(t, stream(t, "text.sse"))
+			_, err := api.model(Config{}).Next(context.Background(), agent.Request{
+				Tools:    []agent.ToolSpec{{Name: "acme_tool", Description: "d", Schema: json.RawMessage(tt.schema)}},
+				Messages: []agent.Message{userText("Hi")},
+			})
+			require.NoError(t, err)
 		})
 	}
 }
@@ -346,16 +399,85 @@ func TestToolSchemaKeepsOtherKeywords(t *testing.T) {
 	}`, string(body.Tools[0].InputSchema))
 }
 
-func TestToolSchemaKeywordAsPropertyName(t *testing.T) {
-	api := newFakeAPI(t, stream(t, "text.sse"))
-	_, err := api.model(Config{}).Next(context.Background(), agent.Request{
-		Tools: []agent.ToolSpec{{
-			Name: "acme_tool", Description: "d",
-			Schema: json.RawMessage(`{"type":"object","properties":{"minimum":{"type":"string"}},"additionalProperties":false}`),
-		}},
-		Messages: []agent.Message{userText("Hi")},
-	})
-	require.NoError(t, err, "a property may be called minimum")
+// paramsSchema is an object schema with optional string parameters and
+// required parameters of a union type.
+func paramsSchema(optional, unions int) string {
+	props := map[string]any{}
+	var required []string
+	for i := range optional {
+		props[fmt.Sprintf("opt%d", i)] = map[string]any{"type": "string"}
+	}
+	for i := range unions {
+		name := fmt.Sprintf("union%d", i)
+		props[name] = map[string]any{"type": []string{"string", "null"}}
+		required = append(required, name)
+	}
+	schema := map[string]any{"type": "object", "properties": props, "additionalProperties": false}
+	if len(required) > 0 {
+		schema["required"] = required
+	}
+	b, _ := json.Marshal(schema)
+	return string(b)
+}
+
+// toolSpecs names one tool for each schema.
+func toolSpecs(schemas ...string) []agent.ToolSpec {
+	specs := make([]agent.ToolSpec, 0, len(schemas))
+	for i, s := range schemas {
+		specs = append(specs, agent.ToolSpec{Name: fmt.Sprintf("acme_tool_%02d", i), Description: "d", Schema: json.RawMessage(s)})
+	}
+	return specs
+}
+
+func TestStrictSchemaLimits(t *testing.T) {
+	repeat := func(n int, schema string) []string {
+		out := make([]string, n)
+		for i := range out {
+			out[i] = schema
+		}
+		return out
+	}
+	empty := paramsSchema(0, 0)
+	nested := `{"type":"object","properties":{` +
+		`"opts":{"type":"object","properties":{"a":{"type":"string"},"b":{"type":"string"}},"additionalProperties":false},` +
+		`"either":{"anyOf":[{"type":"string"},{"type":"null"}]}},"required":["opts","either"],"additionalProperties":false}`
+	tests := []struct {
+		name    string
+		schemas []string
+		want    string
+	}{
+		{"20 strict tools", repeat(20, empty), ""},
+		{"21 strict tools", repeat(21, empty), "21 strict tools"},
+		{"24 optional parameters", []string{paramsSchema(12, 0), paramsSchema(12, 0)}, ""},
+		{"25 optional parameters", []string{paramsSchema(12, 0), paramsSchema(13, 0)}, "25 optional parameters"},
+		// 23 optional at the top, plus 2 inside a nested object.
+		{"nested optional parameters count", []string{paramsSchema(23, 0), nested}, "25 optional parameters"},
+		{"16 union parameters", []string{paramsSchema(0, 8), paramsSchema(0, 8)}, ""},
+		{"17 union parameters", []string{paramsSchema(0, 8), paramsSchema(0, 9)}, "17 parameters with union types"},
+		// 16 type arrays, plus one anyOf.
+		{"anyOf counts as a union", []string{paramsSchema(0, 16), nested}, "17 parameters with union types"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var replies []reply
+			if tt.want == "" {
+				replies = append(replies, stream(t, "text.sse"))
+			}
+			api := newFakeAPI(t, replies...)
+			_, err := api.model(Config{}).Next(context.Background(), agent.Request{
+				Tools: toolSpecs(tt.schemas...), Messages: []agent.Message{userText("Hi")},
+			})
+			if tt.want == "" {
+				require.NoError(t, err)
+				assert.Equal(t, 1, api.count())
+				return
+			}
+			require.Error(t, err)
+			t.Logf("error: %v", err)
+			assert.Contains(t, err.Error(), tt.want)
+			assert.Zero(t, api.count(), "nothing is sent")
+		})
+	}
 }
 
 func TestResponse(t *testing.T) {
@@ -589,8 +711,8 @@ func TestStreamErrorEvent(t *testing.T) {
 	assert.Equal(t, 1, api.count(), "the SDK doesn't retry an error inside a stream")
 }
 
-func TestIncompleteStream(t *testing.T) {
-	const start = `event: message_start
+// cutToolTurn starts a turn with one tool call, for streams that end badly.
+const cutToolTurn = `event: message_start
 data: {"type":"message_start","message":{"id":"msg_01Cut","type":"message","role":"assistant","model":"claude-sonnet-5-5","content":[],"stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":90,"output_tokens":1}}}
 
 event: content_block_start
@@ -600,27 +722,35 @@ event: content_block_stop
 data: {"type":"content_block_stop","index":0}
 
 `
-	tests := []struct {
-		name, body, want string
-	}{
-		{"no message_stop", start + `event: message_delta
+
+func TestStreamWithoutMessageStop(t *testing.T) {
+	api := newFakeAPI(t, events(cutToolTurn+`event: message_delta
 data: {"type":"message_delta","delta":{"stop_reason":"tool_use","stop_sequence":null},"usage":{"output_tokens":9}}
 
-`, "ended early"},
-		{"unknown stop reason", start + `event: message_delta
-data: {"type":"message_delta","delta":{"stop_reason":"schema_enforcement_failed","stop_sequence":null},"usage":{"output_tokens":9}}
+`))
+	_, err := api.model(Config{}).Next(context.Background(), agent.Request{Messages: []agent.Message{userText("Hi")}})
+	require.Error(t, err, "its tool calls must not run")
+	assert.Contains(t, err.Error(), "ended early")
+}
+
+// An answer that stopped for a reason the loop can't act on is billed, so
+// it comes back with its usage, and none of its calls.
+func TestUnhandledStopReason(t *testing.T) {
+	for _, reason := range []string{"schema_enforcement_failed", "pause_turn", "stop_sequence"} {
+		t.Run(reason, func(t *testing.T) {
+			api := newFakeAPI(t, events(cutToolTurn+`event: message_delta
+data: {"type":"message_delta","delta":{"stop_reason":"`+reason+`","stop_sequence":null},"usage":{"output_tokens":9}}
 
 event: message_stop
 data: {"type":"message_stop"}
 
-`, "schema_enforcement_failed"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			api := newFakeAPI(t, events(tt.body))
-			_, err := api.model(Config{}).Next(context.Background(), agent.Request{Messages: []agent.Message{userText("Hi")}})
-			require.Error(t, err, "its tool calls must not run")
-			assert.Contains(t, err.Error(), tt.want)
+`))
+			got, err := api.model(Config{}).Next(context.Background(), agent.Request{Messages: []agent.Message{userText("Hi")}})
+			require.NoError(t, err)
+			assert.Equal(t, agent.StopInvalid, got.Stop)
+			assert.Empty(t, got.Message.Calls, "its calls must not run")
+			assert.Equal(t, domain.Usage{Input: 90, Output: 9}, got.Usage)
+			assert.Equal(t, "claude-sonnet-5-5", got.Model)
 		})
 	}
 }

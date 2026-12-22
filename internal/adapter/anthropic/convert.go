@@ -2,12 +2,10 @@ package anthropic
 
 import (
 	"bytes"
-	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
-	"strconv"
 	"strings"
 
 	sdk "github.com/anthropics/anthropic-sdk-go/v2"
@@ -73,9 +71,13 @@ func toolParams(specs []agent.ToolSpec) ([]sdk.BetaToolUnionParam, error) {
 	if len(specs) == 0 {
 		return nil, nil
 	}
+	if len(specs) > maxStrictTools {
+		return nil, fmt.Errorf("anthropic: %d strict tools: strict tool use allows at most %d in a request", len(specs), maxStrictTools)
+	}
+	var counts schemaCounts
 	tools := make([]sdk.BetaToolUnionParam, 0, len(specs))
 	for _, spec := range specs {
-		schema, err := inputSchema(spec.Schema)
+		schema, err := inputSchema(spec.Schema, &counts)
 		if err != nil {
 			return nil, fmt.Errorf("anthropic: tool %q: %w", spec.Name, err)
 		}
@@ -85,145 +87,10 @@ func toolParams(specs []agent.ToolSpec) ([]sdk.BetaToolUnionParam, error) {
 		}
 		tools = append(tools, sdk.BetaToolUnionParam{OfTool: &tool})
 	}
+	if err := counts.check(); err != nil {
+		return nil, err
+	}
 	return tools, nil
-}
-
-// inputSchema converts a tool's JSON Schema for strict tool use. It adds
-// "additionalProperties": false at the top when the schema leaves it out, and
-// refuses what strict tool use doesn't accept rather than sending it. The
-// properties go out as written, key order included, so the tools are the same
-// bytes on every request and the cached prefix holds.
-func inputSchema(raw json.RawMessage) (sdk.BetaToolInputSchemaParam, error) {
-	var tree map[string]any
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.UseNumber()
-	if err := dec.Decode(&tree); err != nil {
-		return sdk.BetaToolInputSchemaParam{}, fmt.Errorf("the schema is not a JSON object: %w", err)
-	}
-	if tree == nil {
-		return sdk.BetaToolInputSchemaParam{}, errors.New("the schema is not a JSON object")
-	}
-	if tree["type"] != "object" {
-		return sdk.BetaToolInputSchemaParam{}, errors.New(`the schema's "type" must be "object"`)
-	}
-	if _, ok := tree["additionalProperties"]; !ok {
-		tree["additionalProperties"] = false
-	}
-	if err := checkStrict(tree, ""); err != nil {
-		return sdk.BetaToolInputSchemaParam{}, err
-	}
-
-	var top map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &top); err != nil {
-		return sdk.BetaToolInputSchemaParam{}, fmt.Errorf("the schema is not a JSON object: %w", err)
-	}
-	schema := sdk.BetaToolInputSchemaParam{ExtraFields: map[string]any{"additionalProperties": false}}
-	for key, value := range top {
-		switch key {
-		case "type", "additionalProperties":
-		case "properties":
-			schema.Properties = value
-		case "required":
-			if err := json.Unmarshal(value, &schema.Required); err != nil {
-				return sdk.BetaToolInputSchemaParam{}, fmt.Errorf(`the schema's "required" must be a list of names: %w`, err)
-			}
-		default:
-			schema.ExtraFields[key] = value
-		}
-	}
-	return schema, nil
-}
-
-// unsupportedKeywords are the JSON Schema keywords that strict tool use
-// rejects with a 400, or accepts without enforcing (minLength and maxLength),
-// as https://platform.claude.com/docs/en/build-with-claude/structured-outputs/schema-rules
-// lists them. Tools check such limits themselves, and a schema shouldn't
-// promise what the API doesn't hold the model to.
-var unsupportedKeywords = []string{
-	"minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "multipleOf",
-	"minLength", "maxLength", "maxItems", "uniqueItems", "oneOf", "not",
-}
-
-// checkStrict walks a schema and its subschemas for what strict tool use
-// doesn't accept. path names the subschema in errors.
-func checkStrict(node map[string]any, path string) error {
-	where := cmp.Or(path, "the schema")
-	for _, key := range unsupportedKeywords {
-		if _, ok := node[key]; ok {
-			return fmt.Errorf("%s: strict tool use doesn't support %q", where, key)
-		}
-	}
-	if n, ok := node["minItems"]; ok && n != json.Number("0") && n != json.Number("1") {
-		return fmt.Errorf(`%s: strict tool use supports "minItems" of 0 or 1 only`, where)
-	}
-	extra, ok := node["additionalProperties"]
-	if (ok && extra != false) || (!ok && isObject(node)) {
-		return fmt.Errorf(`%s: strict tool use needs "additionalProperties": false on every object`, where)
-	}
-
-	for _, key := range []string{"properties", "$defs", "definitions"} {
-		children, ok := node[key]
-		if !ok {
-			continue
-		}
-		named, ok := children.(map[string]any)
-		if !ok {
-			return fmt.Errorf("%s: %q must be an object", where, key)
-		}
-		names := make([]string, 0, len(named))
-		for name := range named {
-			names = append(names, name)
-		}
-		slices.Sort(names)
-		for _, name := range names {
-			if err := checkChild(named[name], join(path, key, name)); err != nil {
-				return err
-			}
-		}
-	}
-	if items, ok := node["items"]; ok {
-		if err := checkChild(items, join(path, "items")); err != nil {
-			return err
-		}
-	}
-	for _, key := range []string{"anyOf", "allOf"} {
-		list, ok := node[key].([]any)
-		if _, present := node[key]; present && !ok {
-			return fmt.Errorf("%s: %q must be a list", where, key)
-		}
-		for i, child := range list {
-			if err := checkChild(child, join(path, key, strconv.Itoa(i))); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
-}
-
-func checkChild(child any, path string) error {
-	schema, ok := child.(map[string]any)
-	if !ok {
-		return fmt.Errorf("%s: must be a schema object", path)
-	}
-	return checkStrict(schema, path)
-}
-
-// isObject reports whether a schema's type is, or includes, "object".
-func isObject(node map[string]any) bool {
-	switch t := node["type"].(type) {
-	case string:
-		return t == "object"
-	case []any:
-		return slices.Contains(t, any("object"))
-	}
-	return false
-}
-
-func join(path string, parts ...string) string {
-	if path == "" {
-		return strings.Join(parts, ".")
-	}
-	return path + "." + strings.Join(parts, ".")
 }
 
 // messageParams converts the history. An assistant message without content is
@@ -316,12 +183,9 @@ func assistantContent(msg agent.Message) ([]sdk.BetaContentBlockParamUnion, erro
 
 // response converts a complete answer. Tool calls are returned only when the
 // model stopped to call tools: after any other stop the last call can be cut
-// off.
-func response(msg sdk.BetaMessage) (agent.Response, error) {
-	stop, err := stopReason(msg.StopReason)
-	if err != nil {
-		return agent.Response{}, err
-	}
+// off, or, after schema_enforcement_failed, not match its schema.
+func response(msg sdk.BetaMessage) agent.Response {
+	stop := stopReason(msg.StopReason)
 	blocks := sendBack(msg.Content)
 	content := make([]sdk.BetaContentBlockParamUnion, 0, len(blocks))
 	out := agent.Message{Role: agent.RoleAssistant}
@@ -341,26 +205,27 @@ func response(msg sdk.BetaMessage) (agent.Response, error) {
 	out.Provider = turn{content: content}
 	// Accumulate names the model of the last fallback block, the one that
 	// answered.
-	return agent.Response{Message: out, Stop: stop, Usage: usage(msg.Usage), Model: msg.Model}, nil
+	return agent.Response{Message: out, Stop: stop, Usage: usage(msg.Usage), Model: msg.Model}
 }
 
 // stopReason maps the API's stop reason.
-func stopReason(r sdk.BetaStopReason) (agent.StopReason, error) {
+func stopReason(r sdk.BetaStopReason) agent.StopReason {
 	switch r {
 	case sdk.BetaStopReasonEndTurn:
-		return agent.StopEndTurn, nil
+		return agent.StopEndTurn
 	case sdk.BetaStopReasonToolUse:
-		return agent.StopToolUse, nil
+		return agent.StopToolUse
 	case sdk.BetaStopReasonMaxTokens, sdk.BetaStopReasonModelContextWindowExceeded:
 		// Both cut the answer short.
-		return agent.StopMaxTokens, nil
+		return agent.StopMaxTokens
 	case sdk.BetaStopReasonRefusal:
-		return agent.StopRefusal, nil
+		return agent.StopRefusal
 	default:
-		// Such as schema_enforcement_failed, whose calls must not run, or
-		// pause_turn and stop_sequence, which come from features this adapter
-		// doesn't use.
-		return "", fmt.Errorf("anthropic: the model stopped for a reason this adapter doesn't handle: %q", r)
+		// Such as schema_enforcement_failed on a model later than Claude 5.5,
+		// whose calls must not run, or pause_turn and stop_sequence, which come
+		// from features this adapter doesn't use. The answer is billed, so it
+		// comes back with its usage and ends the run.
+		return agent.StopInvalid
 	}
 }
 

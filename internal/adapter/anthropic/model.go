@@ -72,8 +72,9 @@ func New(cfg Config) *Model {
 }
 
 // Next implements agent.Model. It sends the request, waits for the whole
-// answer and converts it. An answer that ended for a reason the loop can't
-// act on, or that ended early, is an error, so its tool calls never run.
+// answer and converts it. An answer that stopped for a reason the loop can't
+// act on comes back as agent.StopInvalid, with its usage and without calls. A
+// stream that ended early is an error, so its tool calls never run.
 func (m *Model) Next(ctx context.Context, req agent.Request) (agent.Response, error) {
 	params, err := m.params(req)
 	if err != nil {
@@ -85,7 +86,7 @@ func (m *Model) Next(ctx context.Context, req agent.Request) (agent.Response, er
 	if err != nil {
 		return agent.Response{}, m.describe(ctx, callCtx, err)
 	}
-	return response(msg)
+	return response(msg), nil
 }
 
 // stream sends the request and accumulates the events into one message.

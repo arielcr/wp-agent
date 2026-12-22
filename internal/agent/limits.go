@@ -18,6 +18,7 @@ const (
 	reasonInterrupted = "interrupted"
 	reasonRefused     = "model refused"
 	reasonOutputLimit = "output limit"
+	reasonInvalid     = "unusable model answer"
 	reasonConnLost    = "connection lost"
 	reasonModelError  = "model error: "
 )
@@ -97,6 +98,8 @@ func endingStop(s StopReason) string {
 		return reasonRefused
 	case StopMaxTokens:
 		return reasonOutputLimit
+	case StopInvalid:
+		return reasonInvalid
 	default:
 		return ""
 	}

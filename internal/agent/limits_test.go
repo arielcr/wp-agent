@@ -426,7 +426,7 @@ func TestToolTimeoutDoesNotEndRun(t *testing.T) {
 	assert.Empty(t, out.Reason)
 }
 
-func TestRefusalAndOutputLimitEndRun(t *testing.T) {
+func TestEndingStopsEndRun(t *testing.T) {
 	tests := []struct {
 		name string
 		stop StopReason
@@ -434,6 +434,7 @@ func TestRefusalAndOutputLimitEndRun(t *testing.T) {
 	}{
 		{name: "refusal", stop: StopRefusal, want: "model refused"},
 		{name: "max tokens", stop: StopMaxTokens, want: "output limit"},
+		{name: "unusable answer", stop: StopInvalid, want: "unusable model answer"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
