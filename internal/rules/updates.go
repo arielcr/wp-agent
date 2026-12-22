@@ -164,8 +164,7 @@ func blockedUpdates(f domain.Facts) []domain.Finding {
 			needs = append(needs, "WordPress "+b.RequiresWP)
 			steps = append(steps, "update WordPress to "+b.RequiresWP+" or later")
 		}
-		detail := fmt.Sprintf("The %s %s has an update that this site can't install.", b.Kind, b.Name)
-		rec := "Check the " + b.Kind + "'s changelog for the reason. Until then it stays on its current version and misses the fixes."
+		detail, rec := unexplainedBlock(b)
 		if len(needs) > 0 {
 			detail = fmt.Sprintf("The %s %s has an update that needs %s, which this site doesn't meet.", b.Kind, b.Name, strings.Join(needs, " and "))
 			first := strings.Join(steps, " and ")
@@ -180,4 +179,26 @@ func blockedUpdates(f domain.Facts) []domain.Finding {
 			fmt.Sprintf("Update for %s %s is blocked", b.Kind, b.Name), detail, rec))
 	}
 	return out
+}
+
+// unexplainedBlock words a block that names no unmet requirement: WP-CLI marked
+// the update unavailable and the site meets every requirement it printed.
+// WP-CLI's list doesn't give the reason, so the text says what its source
+// shows. A plugin is marked unavailable when the update check holds its update
+// back: because of the WordPress version, which the requirements would show, or
+// because it is a premium plugin whose license doesn't cover the update. A
+// theme is marked unavailable only for a PHP or WordPress requirement.
+func unexplainedBlock(b domain.UpdateBlock) (detail, rec string) {
+	const stays = " Until then it stays on its current version and misses the fixes."
+	if b.Kind == "theme" {
+		return fmt.Sprintf("The theme %s has an update that WP-CLI marks unavailable. WP-CLI does that for a theme "+
+				"only when the update needs a newer PHP or WordPress than the site runs, but the site meets "+
+				"every requirement WP-CLI printed, so this check can't tell what blocks it.", b.Name),
+			"Check the requirements of the update on the theme's changelog or the developer's site, then update the theme." + stays
+	}
+	return fmt.Sprintf("The %s %s has an update that WP-CLI marks unavailable, and the site meets every requirement WP-CLI printed. "+
+			"WP-CLI doesn't say why. The usual cause is a premium plugin whose license isn't active here or "+
+			"doesn't cover this update, so the vendor's update check doesn't offer it to this site.", b.Kind, b.Name),
+		"Check that the plugin's license is active and covers this site, or update it from the vendor's site. " +
+			"If it isn't a premium plugin, check its changelog for the reason." + stays
 }

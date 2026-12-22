@@ -163,12 +163,73 @@ func TestBlockedUpdate(t *testing.T) {
 		}))
 		require.Len(t, got, 2)
 		assert.Equal(t, "blocked-update/theme:acme-child", got[0].ID)
-		assert.Contains(t, got[0].Detail, "can't install")
+		assert.Contains(t, got[0].Detail, "PHP or WordPress")
 		assert.Equal(t, "blocked-update/theme:acme-theme", got[1].ID)
 		assert.Contains(t, got[1].Detail, "needs PHP 8.3 and WordPress 7.0")
 		assert.True(t, strings.HasPrefix(got[1].Recommendation,
 			"Ask the host for PHP 8.3 or later and update WordPress to 7.0 or later, then update the theme."), got[1].Recommendation)
 	})
+}
+
+// A block without a requirement is one that WP-CLI marked unavailable while the
+// site meets every requirement it printed. WP-CLI's list doesn't give the
+// reason, so the finding says what is known and covers the likely causes.
+func TestBlockedUpdateWithMetRequirements(t *testing.T) {
+	tests := []struct {
+		name   string
+		facts  domain.Facts
+		id     string
+		detail []string
+		advice []string
+		absent []string
+	}{
+		{
+			name: "plugin: usually a premium license",
+			facts: domain.Facts{
+				PluginBlocks: &domain.UpdateBlockFacts{Items: []domain.UpdateBlock{{Kind: "plugin", Name: "acme-pro"}}},
+				ThemeBlocks:  &domain.UpdateBlockFacts{},
+			},
+			id: "blocked-update/acme-pro",
+			detail: []string{
+				"The plugin acme-pro has an update that WP-CLI marks unavailable",
+				"meets every requirement WP-CLI printed", "doesn't say why", "premium plugin", "license",
+			},
+			advice: []string{"license is active", "update it from the vendor's site", "changelog"},
+			absent: []string{"Check the plugin's changelog for the reason"},
+		},
+		{
+			name: "theme: WP-CLI only blocks a theme for a requirement",
+			facts: domain.Facts{
+				PluginBlocks: &domain.UpdateBlockFacts{},
+				ThemeBlocks:  &domain.UpdateBlockFacts{Items: []domain.UpdateBlock{{Kind: "theme", Name: "acme-theme"}}},
+			},
+			id: "blocked-update/theme:acme-theme",
+			detail: []string{
+				"The theme acme-theme has an update that WP-CLI marks unavailable",
+				"only when the update needs a newer PHP or WordPress", "can't tell",
+			},
+			advice: []string{"requirements of the update", "developer's site"},
+			absent: []string{"license"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := run(t, "blocked-update", tt.facts)
+
+			require.Len(t, got, 1)
+			assert.Equal(t, tt.id, got[0].ID)
+			assert.Equal(t, domain.SeverityWarning, got[0].Severity)
+			for _, want := range tt.detail {
+				assert.Contains(t, got[0].Detail, want)
+			}
+			for _, want := range tt.advice {
+				assert.Contains(t, got[0].Recommendation, want)
+			}
+			for _, no := range tt.absent {
+				assert.NotContains(t, got[0].Detail+got[0].Recommendation, no)
+			}
+		})
+	}
 }
 
 func TestBlockedUpdateIDsOfAPluginAndATheme(t *testing.T) {

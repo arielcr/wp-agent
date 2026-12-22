@@ -141,3 +141,22 @@ func TestListThemesFailsWhenCLIInfoFails(t *testing.T) {
 	require.Error(t, err)
 	assert.Equal(t, domain.KindConnectionLost, domain.KindOf(err))
 }
+
+// WP-CLI marks a theme update unavailable only for a PHP or WordPress
+// requirement (ParseThemeNameInput, 2.12 and 3.0), so a theme whose printed
+// requirements are met is an edge case, such as a version string WP-CLI
+// compares differently. It is still reported as blocked, with no requirement.
+func TestListThemesBlockWithMetRequirements(t *testing.T) {
+	list := `[{"name":"acme-theme","status":"active","update":"unavailable","version":"1.0","update_version":"2.0","auto_update":"off","requires":"6.0","requires_php":"7.4"}]`
+	for _, v := range []string{"3.0", "2.12"} {
+		t.Run(v, func(t *testing.T) {
+			r := themeRunner(t, v).Answer(themeListArgv, Output{Stdout: list}).
+				Answer(coreVersionArgv, Output{Stdout: "7.2\n"})
+
+			res, err := testSet(t, r).listThemes().Execute(context.Background(), nil)
+
+			require.NoError(t, err)
+			assert.Equal(t, []domain.UpdateBlock{{Kind: "theme", Name: "acme-theme"}}, res.Facts.ThemeBlocks.Items)
+		})
+	}
+}

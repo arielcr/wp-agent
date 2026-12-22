@@ -475,3 +475,41 @@ func TestListPluginsUnknownWPCLIVersion(t *testing.T) {
 	assert.NotContains(t, res.Facts.Notices[0], "not-a-version")
 	assert.Contains(t, res.Facts.Notices[0], "`wp cli update`")
 }
+
+// WP-CLI marks the update of a premium plugin unavailable when the update
+// check holds it back, for example when its license is not active, even if the
+// site meets every requirement (WP-CLI 2.12 and 3.0, Plugin_Command: a plugin
+// in no_update with a newer version). WP-CLI 2.10 has no such state: it prints
+// "update": "none", so the list can't show the update at all.
+func TestListPluginsPremiumUpdateHeldBack(t *testing.T) {
+	// The fixtures' WP-CLI runs PHP 8.3.38 and WordPress is 7.2, so the
+	// plugin's requirements are met.
+	held := `[{"name":"acme-pro","status":"active","update":"unavailable","version":"2.1.0","update_version":"2.2.0","auto_update":"off","requires":"6.0","requires_php":"7.4"}]`
+	none := `[{"name":"acme-pro","status":"active","update":"none","version":"2.1.0","update_version":"","auto_update":"off"}]`
+	tests := []struct {
+		version, list string
+		wantBlocks    []domain.UpdateBlock
+		wantMayBe     bool
+	}{
+		{"3.0", held, []domain.UpdateBlock{{Kind: "plugin", Name: "acme-pro"}}, false},
+		{"2.12", held, []domain.UpdateBlock{{Kind: "plugin", Name: "acme-pro"}}, false},
+		{"2.10", none, nil, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.version, func(t *testing.T) {
+			r := pluginRunner(t, tt.version).Answer(pluginListArgv, Output{Stdout: tt.list}).
+				Answer(coreVersionArgv, Output{Stdout: "7.2\n"})
+
+			res, err := testSet(t, r).listPlugins().Execute(context.Background(), nil)
+
+			require.NoError(t, err)
+			assert.Equal(t, tt.wantMayBe, res.Facts.Plugins.MayBeBlocked)
+			if tt.wantMayBe {
+				assert.Nil(t, res.Facts.PluginBlocks, "WP-CLI 2.10 can't tell, so blocked updates are not evaluated")
+				return
+			}
+			assert.Equal(t, tt.wantBlocks, res.Facts.PluginBlocks.Items, "the met requirements are not part of the block")
+			assert.Contains(t, res.Content, "- acme-pro 2.1.0 (active): update 2.2.0 blocked: the site meets the requirements WP-CLI printed (PHP 7.4 and WordPress 6.0)")
+		})
+	}
+}
