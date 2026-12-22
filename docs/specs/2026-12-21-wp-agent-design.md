@@ -97,6 +97,36 @@ Not evaluated in this run
   page-cache-miss    needs http_check
 ```
 
+The report of `ask` has the answer first, then the findings, in the style of `audit`'s report. Everything the model wrote is labeled as its own, and the answer says that it doesn't change any finding's severity. Its header counts the tool calls, since there is no baseline. `--fail-on` is accepted and ignored, so a command line can be shared with `audit`. A question is up to 4,000 characters:
+
+```
+Question about demo (http://localhost:8080)
+2026-12-21 18:40 UTC. 2 tool calls, 1 finding: 1 warning.
+
+  Why is the database so heavy?
+
+Answer from the model (doesn't change any finding's severity)
+  Most of the autoloaded data belongs to a cache plugin that is gone.
+
+Findings from the rules
+
+WARNING   Autoloaded options are 2.5 MB                        [rule: autoload-size]
+          WordPress loads autoloaded options on every request. They add up to 2.5 MB, over the 800
+          kB that Site Health warns about.
+          Next: Find which plugin owns the largest options.
+          Cause, per the model: 1.9 MB of it is acme_cache_* options, and no installed code uses
+                                that prefix.
+
+Not evaluated in this run
+  page-cache-miss    needs http_check
+  leftover-tables    needs list_plugins
+
+Investigation by the model
+  Complete. claude-sonnet-5-5 took 3 turns and 9,800 tokens, plus 7,500 read from the cache.
+```
+
+A finding is announced once, at the end of the result of the tool call that completed its facts, under a line that starts with "wp-agent's rules found". Site text can't forge that line: it is removed from tool output, as the last-step notice is. A finding is real only if `submit_report` accepts its ID, and the ID the model reads is the one it accepts. The rules' clock is read once per run, so a severity that depends on the date never changes after it was announced. Without an answer, the section says "The model gave no answer." and the exit code is 3.
+
 `audit` shows the same section, with the reason. Failures come first, each reason once with the rules it affects, so one problem, such as a wrong `path`, reads as one. There are two kinds of reason:
 
 - **Failed:** the data exists but couldn't be read, for example after a timeout. This counts towards exit code 3.
