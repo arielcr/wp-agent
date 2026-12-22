@@ -20,6 +20,12 @@ import (
 	"github.com/arielcr/wp-agent/internal/tools"
 )
 
+// outputLimitError is the *domain.ToolError of a command that printed too
+// much. It also matches domain.ErrOutputLimit, without changing its message.
+type outputLimitError struct{ *domain.ToolError }
+
+func (e *outputLimitError) Unwrap() []error { return []error{e.ToolError, domain.ErrOutputLimit} }
+
 // waitDelay is how long Run waits for the output pipes after the program
 // ended or was killed. A grandchild that inherited a pipe would otherwise
 // block Run until it exits.
@@ -55,10 +61,10 @@ func Run(ctx context.Context, name string, args, env []string, deadline time.Dur
 	// context cases apply only when the run failed.
 	switch {
 	case exceeded.Load():
-		return tools.Output{}, &domain.ToolError{
+		return tools.Output{}, &outputLimitError{&domain.ToolError{
 			Kind:    domain.KindFailed,
 			Message: fmt.Sprintf("The command's output was larger than the limit of %d bytes, so it was stopped.", maxOutput),
-		}
+		}}
 	case err != nil && ctx.Err() != nil:
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			return tools.Output{}, &domain.ToolError{Kind: domain.KindTimeout, Message: "The command was stopped because the audit ran out of time.", Err: ctx.Err()}

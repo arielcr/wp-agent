@@ -98,6 +98,7 @@ func TestRunOutputOverLimitStopsProgram(t *testing.T) {
 			require.Error(t, err)
 			assert.Equal(t, domain.KindFailed, domain.KindOf(err))
 			assert.Contains(t, err.Error(), "larger than the limit of 1000 bytes")
+			assert.ErrorIs(t, err, domain.ErrOutputLimit)
 			assert.Less(t, time.Since(start), 5*time.Second)
 		})
 	}

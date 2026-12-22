@@ -262,6 +262,7 @@ func TestRunOutputOverLimitFails(t *testing.T) {
 	require.Error(t, err)
 	assert.Equal(t, domain.KindFailed, domain.KindOf(err))
 	assert.Contains(t, err.Error(), "larger than the limit")
+	assert.ErrorIs(t, err, domain.ErrOutputLimit)
 }
 
 func TestInvalidContainerNames(t *testing.T) {

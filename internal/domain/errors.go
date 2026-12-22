@@ -20,6 +20,11 @@ const (
 	KindFailed         ErrorKind = "failed"
 )
 
+// ErrOutputLimit is in the chain of the error of a command that was stopped
+// because its output passed the limit. The error is also a *ToolError of kind
+// failed, so the model sees its message.
+var ErrOutputLimit = errors.New("output limit exceeded")
+
 // ToolError is a tool failure with a kind the model can act on.
 type ToolError struct {
 	Kind    ErrorKind
