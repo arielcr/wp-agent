@@ -1,0 +1,80 @@
+# Safety
+
+wp-agent connects to a live site and hands what it reads to a language model, so it is built to change nothing, to run nothing the model chose, and to keep the model away from what decides a finding.
+
+## What the model can and can't do
+
+The model can only call wp-agent's own tools, and each tool checks its parameters before anything runs. No tool runs a command that the model wrote, and the model can't set a severity or the exit code.
+
+| Tool | What the model controls | Limits |
+|---|---|---|
+| `site_info`, `check_core_updates`, `list_plugins`, `list_themes`, `db_overview`, `list_cron_events` | Nothing: no parameters | Fixed WP-CLI commands with `--format=json` |
+| `read_error_log` | `contains`, `limit` | Reads at most the last 2 MB of the log. The filter is applied on your machine and never reaches the server |
+| `http_check` | `path` | The scheme and host come from the config. Query strings, fragments and `/wp-cron.php` are refused, and redirects are followed only within the site |
+| `list_autoloaded_options` | `prefix`, `limit` | Option names and sizes, never their values |
+| `find_in_code` | `text`, `limit` | A fixed-string search of the PHP files in `plugins`, `themes` and `mu-plugins`: 3 to 200 characters, at most 50 matches, 20 seconds, and 20 searches per run. It returns files and line numbers, never the code |
+| `submit_report` | The summary, explanations and observations | No severity field. An unknown finding ID is returned as an error for the model to correct |
+
+- **Findings are final before the model starts.** The rules evaluate the checks' facts first. Nothing the model does afterwards changes a finding, its severity or the exit code of `audit`.
+- **Site content is untrusted.** Logs, option names and pages can contain text that reads like instructions. The model gets site data inside a block marked as untrusted, and the two lines wp-agent itself adds to tool results, the one that announces new findings and the last-step notice, are removed from site output so they can't be forged.
+- **Arguments are quoted in one place.** Tools hand over argument lists. Over SSH, one function quotes every argument for a POSIX shell, and it is tested with hostile inputs, a round trip through a real `sh` and a fuzz test. Over Docker there is no shell at all.
+- **No mutating tool exists in v0.1.0.** The planned `update_plugin` tool and its approval modes are on the [roadmap](../README.md#roadmap).
+
+## What "read-only" means
+
+wp-agent doesn't change content, configuration or code. There are two exceptions:
+
+1. **Update data.** Listing plugins, themes and core updates refreshes the update data that WordPress caches in its database, as the dashboard does.
+2. **Site code runs.** WP-CLI loads WordPress, and listing plugins and themes also loads the plugins and the active theme, because commercial plugins only report their updates when loaded. Every other WP-CLI call skips them (`--skip-plugins --skip-themes`). Loaded code does whatever it does on any page load, which can include writing its own options.
+
+`--strict-read-only` keeps both to a minimum: there is no update refresh, plugins and the theme aren't loaded, and the core update check is skipped, because WP-CLI can't run it without refreshing. The report says that update data may be stale and lists what wasn't evaluated. WordPress itself and its must-use plugins still load, because WP-CLI can't skip them.
+
+The HTTP checks are ordinary page views: the home page is requested three times, and the model can request other pages of the site. They run the site's code, and that can include WP-Cron on a site where it isn't disabled. `--strict-read-only` doesn't change that.
+
+Some things wp-agent never does: it never uses `wp eval`, never passes `--allow-root`, and reads `wp-config.php` only through `wp config list --strict` with a fixed list of harmless constants. Database credentials, keys and salts are never requested.
+
+## What is sent to the LLM provider
+
+With `--no-llm`, nothing is sent to anyone.
+
+Otherwise the provider, Anthropic, receives wp-agent's own instructions and tool definitions, and:
+
+- the site's name and URL, from your config;
+- the output of the checks, after sanitizing;
+- the rules' findings, and the rules that weren't evaluated, with the reasons;
+- your site notes, if the site has any, and your question in `ask`;
+- the sanitized output of every tool the model calls during the investigation.
+
+Sanitizing happens in one place, before anything reaches the model, the `--verbose` log or the report. It masks secret constants and array entries, `name=value` secrets, credentials in URLs, `Authorization` and cookie headers, common API key and token formats, and email addresses. It removes control characters, and it limits sizes and says what was cut.
+
+Sanitizing is pattern-based, so it can't catch what it doesn't recognize. If a site's logs hold something you can't send to a third party, use `--no-llm`.
+
+## What stays on your machine
+
+- **The config file never holds a secret.** Basic-auth passwords come from environment variables that the file names.
+- **ssh and docker don't get your secrets.** They run without any `ANTHROPIC_*` or `WP_AGENT_*` variable and without the variables named in `http_auth`, so a `SendEnv` in your SSH configuration can't pass them to the host.
+- **Basic-auth credentials go only to the site's own host.** A redirect that leaves the site is reported, not followed.
+- **wp-agent writes no files of its own,** except a private temporary directory for the SSH connection's socket, which it removes at the end of the run. The report goes to standard output.
+
+## Cost
+
+Measured on the demo site with `claude-sonnet-5-5` at the default effort `high`, at December 2026 prices: $2 per million input tokens, $10 per million output, $2.50 per million cache writes and $0.10 per million cache reads.
+
+| Run | Turns | Billable tokens | Read from the cache | Cost |
+|---|---|---|---|---|
+| The audit in the [sample report](sample-report.md) | 3 | 13,420: input 8, output 2,756, cache writes 10,656 | 17,301 | about $0.056 |
+| An earlier audit at the same effort | 3 | 6,571: input 8, output 3,613, cache writes 2,950 | 25,503 | about $0.046 |
+| `ask "Why is the site slow?"` | 4 | 10,317: input 10, output 1,444, cache writes 8,863 | 21,345 | about $0.039 |
+| `ask` about the error log | 5 | 7,754: input 12, output 2,847, cache writes 4,895 | 29,437 | about $0.044 |
+
+The last three ran on an earlier version of the demo site, before its planted problems were tied to real files. So on the demo, an audit costs about $0.05 and a question about $0.04. A real site has more to read, so its cost will vary.
+
+### Limits
+
+Three limits bound a run: `max_iterations`, `max_tokens` and `timeout`, in the config's `limits` section, or with `--max-iterations` and `--timeout`. When a limit is close, with one turn left, 90% of the tokens used or 10% of the time left, the model is told to submit its report. If a run still ends early, the report keeps every rule finding and says the investigation is incomplete, and why.
+
+`max_tokens` counts input, output and cache writes, but not cache reads. It is checked before each call: once it is used up, or less than 1,024 tokens of it are left, no call is made. A call may write only what is left of it, and at most 32,000 tokens. A call's new input, the tool results and history written to the cache, is known only after the call, so a run can still pass `max_tokens` by that much.
+
+### Declined requests
+
+Safety filters can decline security-related content, and an audit full of error logs is exactly that. When a filter declines a request, another Claude model may answer it inside the same call, and it is billed at its own price. Both attempts count towards `max_tokens`, and each may write what was left of it, so such a call can pass it by more. If that one declines too, the investigation is marked incomplete.

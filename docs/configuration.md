@@ -1,0 +1,113 @@
+# Configuration
+
+wp-agent reads one YAML file. It lists your sites, the Claude model and the limits of a run. It never holds a secret: passwords come from environment variables whose names you give in the file.
+
+[`config.example.yaml`](../config.example.yaml) is a complete, commented example with a site reached over SSH and the demo site.
+
+## Where the file is
+
+| | Path |
+|---|---|
+| Default | `$XDG_CONFIG_HOME/wp-agent/config.yaml` when `XDG_CONFIG_HOME` is an absolute path, otherwise `~/.config/wp-agent/config.yaml`. The same on every system, macOS and Windows included |
+| With `--config` | The file you name. It replaces the default file |
+
+To start from the example:
+
+```sh
+mkdir -p ~/.config/wp-agent
+cp config.example.yaml ~/.config/wp-agent/config.yaml
+chmod 600 ~/.config/wp-agent/config.yaml
+```
+
+There is one file per run. A project file (`./.wp-agent.yaml`) and `WP_AGENT_*` settings are on the [roadmap](../README.md#roadmap), not in v0.1.0.
+
+### What wp-agent checks before it reads the file
+
+The file chooses programs and files on your servers, so on Unix wp-agent refuses:
+
+- a file that its group or others can write to. The error gives the fix, such as `chmod go-w ~/.config/wp-agent/config.yaml`;
+- a file in a directory that others can write to, unless the directory has the sticky bit;
+- anything but a regular file, such as a named pipe.
+
+A symlinked config is followed, so dotfile setups work. The checks apply to the real file, and to the directories of both the link and the file. Notes are found next to the real file.
+
+The YAML is read strictly: an unknown key, a second document or a file over 1 MB is an error, and a syntax error names its line. The values are checked together, so every problem with them is reported at once.
+
+## `model`
+
+| Key | Default | Meaning |
+|---|---|---|
+| `name` | `claude-sonnet-5-5` | The Claude model that investigates and answers. Other model IDs, such as `claude-opus-5-5`, are accepted but untested: see [Known limitations](../README.md#known-limitations) |
+| `effort` | `high` | How hard the model thinks: `low`, `medium`, `high`, `xhigh` or `max` |
+
+The default effort is `high` because at `medium` the model tended to submit its report after one round of tools. `--model` overrides `name` for one run.
+
+## `limits`
+
+| Key | Default | Meaning |
+|---|---|---|
+| `max_iterations` | `20` | Most model turns, at least 2: one to investigate and one to submit the report. `--max-iterations` overrides it |
+| `max_tokens` | `200000` | Tokens the model may use: input, output and cache writes, but not cache reads. See [Cost](safety.md#cost) for how it is checked |
+| `timeout` | `10m` | Total time, as a duration such as `90s` or `10m`. It counts from when the connection is open, so the checks are included. The investigation needs at least 1 minute of it after the checks, or it is skipped. `--timeout` overrides it |
+
+Every limit must be greater than 0.
+
+## `sites`
+
+Each key under `sites` is a site's name, the value of `--site`. A name starts with a letter or digit and may then have letters, digits, `.`, `_` and `-`. `--site` can be left out when the file has only one site.
+
+| Key | Required | Meaning |
+|---|---|---|
+| `url` | yes | The site's address, `http` or `https`, without credentials, a query or a fragment. HTTP checks always go to this host. A site in a subdirectory, such as `https://example.com/blog`, works: a check of `/about/` requests `/blog/about/` |
+| `transport` | yes | `ssh` or `docker` |
+| `ssh.host` | with `ssh` | An alias from `~/.ssh/config`, or `user@host`. See [Connecting over SSH](#connecting-over-ssh) |
+| `docker.container` | with `docker` | The name of a running container that has WP-CLI and the site's files |
+| `path` | yes | The WordPress directory on the server, as an absolute path with forward slashes, such as `/var/www/html` |
+| `notes` | no | A file of context for the model, such as what the site does or what changed recently. Its path is relative to the config file's directory and must stay inside it. Up to 16 KB of UTF-8 text. It is read only when a model runs, and sent to it: see [What is sent](safety.md#what-is-sent-to-the-llm-provider) |
+| `wp_path` | no | Where WP-CLI is installed on the server, such as `/usr/local/bin/wp`. Without it, `wp` is found through the remote `PATH`, which non-interactive SSH sessions often shorten |
+| `error_log` | no | The PHP error log on the server, as an absolute path. Without it, `read_error_log` tries the path in `WP_DEBUG_LOG`, `debug.log` in the content directory, then `php_errorlog` and `error_log` in the WordPress directory. The first log with content wins |
+| `http_auth.username_env`, `http_auth.password_env` | no | For a site behind HTTP basic auth: the names of two environment variables that hold the user and the password. Never the values |
+
+## Credentials
+
+### Claude
+
+`audit` without `--no-llm`, and `ask`, need Claude API credentials. wp-agent uses the Anthropic Go SDK's own credential chain, in this order:
+
+1. `ANTHROPIC_API_KEY`, or `ANTHROPIC_AUTH_TOKEN`;
+2. the profile that `ANTHROPIC_PROFILE` names;
+3. workload identity federation variables;
+4. the profile that `ant auth login` saved.
+
+wp-agent checks that one of them is there before it connects. It never reads or prints the credential itself. Without one, the run stops with exit code 2, and `audit` suggests `--no-llm`.
+
+### A site behind HTTP basic auth
+
+Put the names of two variables in the site's `http_auth`, and set those variables when you run wp-agent:
+
+```yaml
+    http_auth:
+      username_env: STAGING_USER
+      password_env: STAGING_PASSWORD
+```
+
+A variable that is unset or empty is an error that names the variable, never a value. The credentials go only to the site's own host: a redirect that leaves it is reported and not followed.
+
+### What ssh and docker get
+
+ssh and docker run with your environment, minus every `ANTHROPIC_*` and `WP_AGENT_*` variable and the variables named in the site's `http_auth`. A `SendEnv` in your SSH configuration can't send them to the host.
+
+## Connecting over SSH
+
+- wp-agent uses the system `ssh` program, so your `~/.ssh/config`, agent, jump hosts and `known_hosts` apply. It never prompts for a password (`BatchMode`).
+- It opens one shared connection per run (`ControlMaster`) and reuses it for every command. It closes it at the end. A run that is killed can leave that connection open for up to 15 minutes.
+- Every command passes `ForwardAgent=no`, `ClearAllForwardings=yes` and `RemoteCommand=none`, so the host gets no access to your agent or ports, and your configuration can't replace the command.
+- `ssh.host` may contain only ASCII letters and digits, with `. _ - :` in the host and `. _ - + @` in the user, and neither part may start with `-`. Other names need an alias in `~/.ssh/config`.
+- A host reached through `ProxyJump` may prompt when the connection opens.
+- `--timeout` counts from when the connection is open, so it doesn't include connecting.
+- The account's login shell must be POSIX-compatible, such as sh, bash or zsh. wp-agent tests it when it connects and refuses to go on otherwise, as with fish or csh. A login banner printed on every command is fine: wp-agent reads the output from after it.
+- Connect as the site's owner. wp-agent never passes `--allow-root` to WP-CLI, because it would run the site's code as root.
+
+## Docker
+
+With `transport: docker`, every command runs through `docker exec` in the named container, as an argument list with no shell in between. It suits the demo site and local development. The container needs WP-CLI and the site's files at `path`, and the HTTP checks still go to `url`.

@@ -22,6 +22,7 @@ First public version.
 - Output sanitizing: secrets masked, control characters removed, sizes limited.
 - A Docker demo site with planted problems that happen on real sites, each with real files behind it. The README's sample output comes from it.
 - GitHub Actions for lint, tests and an end-to-end audit of the demo.
+- Documentation: a README with a terminal recording of the demo audit, made with VHS from `docs/demo.tape` (`make demo-gif`), guides in `docs/` to configuration, safety and how it works, and `CONTRIBUTING.md`.
 
 ### Not yet built
 
