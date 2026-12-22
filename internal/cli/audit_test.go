@@ -205,6 +205,38 @@ func TestAuditStrictReadOnly(t *testing.T) {
 	assert.Contains(t, stderr, "  ✓ list_plugins")
 }
 
+// TestAuditStrictReadOnlyRefusesAnUnknownWPCLI checks that --strict-read-only
+// loads no WordPress when the WP-CLI version can't be read, since it can't
+// tell whether WP-CLI takes --context=cli, and that each check that would
+// have loaded it is a failed check, not one that wasn't tried.
+func TestAuditStrictReadOnlyRefusesAnUnknownWPCLI(t *testing.T) {
+	s := newStubSite(t)
+	s.write("cli-info", `{"wp_cli_version":"custom-build","php_version":"8.3.38"}`)
+
+	code, stdout, stderr := runCLI(t.Context(), "audit", "--no-llm", "--config", s.config, "--strict-read-only", "--fail-on", "none")
+	t.Logf("%s\n%s", stderr, stdout)
+
+	assert.Equal(t, 3, code, "a check that failed makes the audit incomplete")
+	b, err := os.ReadFile(filepath.Join(s.dir, "wp-calls"))
+	require.NoError(t, err)
+	for _, sub := range []string{"cli info", "core version", "config list"} {
+		assert.Contains(t, string(b), sub, "what runs before WordPress loads still runs")
+	}
+	for _, sub := range []string{"theme list", "plugin list", "option list", "db size", "cron event list"} {
+		assert.NotContains(t, string(b), sub, "nothing that loads WordPress runs")
+	}
+	const reason = "can't tell whether it supports --context=cli, and --strict-read-only doesn't load WordPress without it"
+	report := strings.Join(strings.Fields(stdout), " ")
+	assert.Contains(t, report, "Not evaluated in this run")
+	assert.Contains(t, report, "FAILED")
+	assert.Contains(t, report, reason)
+	for _, tool := range []string{"site_info", "list_plugins", "list_themes", "db_overview", "list_cron_events"} {
+		assert.Contains(t, stderr, "  ✗ "+tool, "the check failed")
+		assert.NotContains(t, stdout, "needs "+tool, "the check was tried, so its facts failed")
+	}
+	assert.Contains(t, stderr, "  ○ check_core_updates  turned off by --strict-read-only\n", "it is off, not failed")
+}
+
 func TestAuditVerbose(t *testing.T) {
 	s := newStubSite(t)
 	s.write("fail-core", "Error: \x1b[31mpassword=hunter2-secret was refused\n")

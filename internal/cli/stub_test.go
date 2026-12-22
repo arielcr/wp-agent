@@ -41,9 +41,10 @@ exec sh -c "$cmd"
 
 const wpScript = `#!/bin/sh
 f='FIXTURES'
+echo "$*" >> 'DIR/wp-calls'
 case "$*" in
   *"core version"*) cat "$f/core_version.txt" ;;
-  *"cli info"*) cat "$f/cli_info.json" ;;
+  *"cli info"*) if [ -f 'DIR/cli-info' ]; then cat 'DIR/cli-info'; else cat "$f/cli_info.json"; fi ;;
   *"config list"*) cat "$f/config_list.json" ;;
   *"theme list --status=active"*) cat "$f/theme_list_active.json" ;;
   *"theme list"*) cat "$f/theme_list.json" ;;

@@ -165,10 +165,11 @@ const minCLIContextVersion = "2.6"
 
 // unknownContextError says why --strict-read-only loads no WordPress when the
 // WP-CLI version can't be read: without --context=cli, WP-CLI 3.0 would log in
-// an administrator.
+// an administrator. It is a failure, so the audit marks the tool's facts as
+// failed: denied would mean that the call read nothing and could be made again.
 func unknownContextError() error {
 	return &domain.ToolError{
-		Kind: domain.KindDenied,
+		Kind: domain.KindFailed,
 		Message: "The WP-CLI version can't be read, so wp-agent can't tell whether it supports --context=cli, " +
 			"and --strict-read-only doesn't load WordPress without it.",
 	}

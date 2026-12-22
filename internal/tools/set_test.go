@@ -439,6 +439,11 @@ func TestCommandsThatLoadWordPressRunInTheCLIContext(t *testing.T) {
 					assert.Contains(t, strings.Join(reasons, "\n"),
 						"can't tell whether it supports --context=cli, and --strict-read-only doesn't load WordPress without it",
 						"%s says why it failed", name)
+					if run.err != nil {
+						// The audit marks the facts of a tool as failed for this
+						// kind, and not for denied ones.
+						assert.Equal(t, domain.KindFailed, domain.KindOf(run.err), name)
+					}
 				}
 				return
 			}
