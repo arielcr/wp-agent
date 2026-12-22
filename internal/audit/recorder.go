@@ -81,6 +81,8 @@ func (t *recordedTool) Execute(ctx context.Context, params json.RawMessage) (age
 	facts.Missing = make([]domain.MissingFact, len(res.Facts.Missing))
 	for i, m := range res.Facts.Missing {
 		m.Reason = sanitize.Text(m.Reason)
+		// Only the audit names the tool that a fact nobody gathered needs.
+		m.Tool = ""
 		facts.Missing[i] = m
 	}
 	t.rec.facts.Merge(facts)

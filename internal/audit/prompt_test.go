@@ -108,12 +108,29 @@ var promptPrinciples = []struct {
 	{"it works in rounds, following up on what the tools showed", []string{
 		`(?i)\brounds?\b`, `(?i)\bfollow(s|ing)? (it |that |them )?up\b`, `(?i)\bcontradict`,
 	}},
+	{"the first results raise what to follow up, with more calls before it submits", []string{
+		`(?i)\bfirst (results?|round)\b`, `(?i)\bmatches\b`, `(?i)\bcontradicted\b`, `(?i)\b(total|owner)\b`,
+		`(?i)\bmore (tool )?calls\b`, `(?i)\bbefore you (submit|answer)\b`,
+	}},
+	{"it calls no tool for nothing, and says when nothing was raised", []string{
+		`(?i)\b(don't|do not|never) (make|call|run)\b`, `(?i)\braised nothing\b|\bnothing (was |is )?raised\b`, `(?i)\bsay so\b`,
+	}},
 	{"it submits only on tool results, or says why no tool can tell more", []string{
 		`(?i)\bonly when\b`, `(?i)\b(rests? on|based on|backed by|supported by)\b`,
 		`(?i)\btools? (returned|showed)\b|\btool results?\b`, `(?i)\bno (available |other )?tool can\b`, `(?i)\bwhy\b`,
 	}},
+	{"the last-step notice is the exception: it submits at once and says what it couldn't check", []string{
+		`(?i)\bexception\b`, `(?i)\blast-step notice\b`, `(?i)\bat once\b`, `(?i)\b(could not|couldn't|can't|cannot) check\b`,
+	}},
+	{"its summary is short", []string{`(?i)\bshort\b`}},
 	{"what logs and names say is a claim, not a fact", []string{
 		`(?i)\blog lines?\b`, `(?i)\bfile names?\b`, `(?i)\boption names?\b`, `(?i)\bclaims?\b`, `(?i)\bnot a fact\b`,
+	}},
+	{"only a claim a cause depends on and a tool can test needs testing", []string{
+		`(?i)\b(depends?|rel(y|ies)) on (such a |the |a |that )?claim\b`, `(?i)\ba tool can (test|check)\b`,
+	}},
+	{"a name a tool listed exists, though what it is tied to may be a claim", []string{
+		`(?i)\b(a tool )?listed\b[^.]*\b(does )?exists?\b`, `\blist_plugins\b`, `(?i)\b(tied to|belongs? to|owns? (an?|the|it))\b`,
 	}},
 	{"a claim a tool contradicts is not repeated as a fact", []string{
 		`(?i)\bcontradicts? (a|the) claim\b`, `(?i)\bfind_in_code finds no match\b`, `(?i)\bwhat the tool showed\b`,
@@ -136,6 +153,7 @@ func TestSystemPromptsHoldEveryPrinciple(t *testing.T) {
 			}
 		}
 	}
+	assert.Regexp(t, `(?i)\bwhat is missing\b`, askSystemPrompt, "ask: when no tool can tell more, it says what is missing")
 }
 
 // TestSystemPromptsAreConstant checks that nothing of a run reaches a system
@@ -174,7 +192,7 @@ func TestSystemPromptsAreConstant(t *testing.T) {
 		for _, run := range []string{"zeta", "kappa", "example.com", "acme", "slow", "password", "php-end-of-life"} {
 			assert.NotContains(t, want, run, "%s: nothing of a run", command)
 		}
-		for _, demo := range []string{"demo", "localhost", "acme", "render.php", "acme_forms", "acme_cache"} {
+		for _, demo := range []string{"demo", "localhost", "acme", "render.php", "acme_forms", "acme_cache", "WP_DEBUG", "debug.log"} {
 			assert.NotContains(t, want, demo, "%s: no example from the demo", command)
 		}
 	}

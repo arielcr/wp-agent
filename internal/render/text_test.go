@@ -167,6 +167,38 @@ func askReport() domain.Report {
 	return r
 }
 
+// askUntriedReport is an ask after one call, of db_overview, as on the demo:
+// the other rules are grouped by the seven tools that nobody called, and the
+// longest label, "needs check_core_updates", sets the column that the long
+// lists wrap under.
+func askUntriedReport() domain.Report {
+	r := askReport()
+	r.Checks = 1
+	r.Findings, r.Observations = r.Findings[:1], nil
+	r.NotEvaluated = []domain.Skipped{
+		untried("home-page-error", domain.FactHomeResponse, "http_check"),
+		untried("code-load-failure", domain.FactCodeLoad, "list_plugins"),
+		untried("recent-fatal-errors", domain.FactErrorLog, "read_error_log"),
+		untried("php-end-of-life", domain.FactSite, "site_info"),
+		untried("core-update", domain.FactCoreUpdates, "check_core_updates"),
+		untried("plugin-updates", domain.FactPlugins, "list_plugins"),
+		untried("theme-updates", domain.FactThemes, "list_themes"),
+		untried("blocked-update", domain.FactPluginBlocks, "list_plugins", "list_themes"),
+		untried("public-error-log", domain.FactErrorLog, "read_error_log"),
+		untried("debug-display", domain.FactSite, "site_info"),
+		untried("cache-overlap", domain.FactPlugins, "list_plugins"),
+		untried("page-cache-miss", domain.FactHomePage, "http_check"),
+		untried("leftover-tables", domain.FactPlugins, "list_plugins"),
+		untried("leftover-options", domain.FactPlugins, "list_plugins"),
+		untried("orphaned-cron", domain.FactCron, "list_cron_events", "list_plugins"),
+		untried("inactive-plugins", domain.FactPlugins, "list_plugins"),
+		untried("slow-ttfb", domain.FactHomePage, "http_check"),
+		untried("php-version-mismatch", domain.FactSite, "site_info", "http_check"),
+		untried("security-headers", domain.FactHomePage, "http_check", "http_check"),
+	}
+	return r
+}
+
 // askNoAnswerReport is an ask that ended without an answer.
 func askNoAnswerReport() domain.Report {
 	r := askReport()
@@ -246,6 +278,7 @@ func TestTextGolden(t *testing.T) {
 		{"investigation-forged", forgedReport(), false},
 		{"ask", askReport(), false},
 		{"ask-no-answer", askNoAnswerReport(), false},
+		{"ask-untried", askUntriedReport(), false},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -355,6 +388,21 @@ Not evaluated in this run
 	}{
 		{"ask", "ask", skipped, list + hint},
 		{"audit", "audit", skipped, list},
+		// The longest label sets the column, and its own list wraps under it,
+		// up to the full width.
+		{"a long label next to a long list", "audit", []domain.Skipped{
+			untried("core-update", domain.FactCoreUpdates, "check_core_updates"),
+			untried("core-update-minor", domain.FactCoreUpdates, "check_core_updates"),
+			untried("core-update-major", domain.FactCoreUpdates, "check_core_updates"),
+			untried("core-update-security", domain.FactCoreUpdates, "check_core_updates"),
+			untried("core-update-translations", domain.FactCoreUpdates, "check_core_updates"),
+			untried("slow-ttfb", domain.FactHomePage, "http_check"),
+		}, `
+Not evaluated in this run
+  needs check_core_updates  core-update, core-update-minor, core-update-major, core-update-security,
+                            core-update-translations
+  needs http_check          slow-ttfb
+`},
 		{"ask, every tool tried", "ask", skipped[1:3], `
 Not evaluated in this run
   FAILED  The command did not finish within 30s and was stopped.
@@ -383,6 +431,7 @@ func TestTextLayout(t *testing.T) {
 	for name, r := range map[string]domain.Report{
 		"full": fullReport(), "failed": failedReport(), "clean": baseReport(),
 		"investigated": investigatedReport(), "incomplete": incompleteReport(), "forged": forgedReport(),
+		"ask": askReport(), "ask-untried": askUntriedReport(),
 	} {
 		t.Run(name, func(t *testing.T) {
 			plain := text(t, r, false)

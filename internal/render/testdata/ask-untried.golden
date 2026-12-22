@@ -1,0 +1,34 @@
+Question about demo (http://localhost:8080)
+2026-12-21 18:40 UTC. 1 tool call, 1 finding: 1 warning.
+
+  Why is the site slow?
+  It started last week.
+
+Answer from the model (doesn't change any finding's severity)
+  The autoloaded options are the likeliest cause: 2.5 MB load on every request.
+  - acme_cache_ options: 1.9 MB, used by no installed code
+
+Findings from the rules
+
+WARNING   Autoloaded options are 2.5 MB                        [rule: autoload-size]
+          WordPress loads autoloaded options on every request. They add up to 2.5 MB, over the 800
+          kB that Site Health warns about.
+          Next: Find which plugin owns the largest options.
+          Cause, per the model: 1.9 MB of it is acme_cache_* options, left behind by a removed
+                                plugin.
+          Advice, per the model: Back up the database, then delete them.
+
+Not evaluated in this run
+  needs http_check          home-page-error, page-cache-miss, slow-ttfb, php-version-mismatch,
+                            security-headers
+  needs list_plugins        code-load-failure, plugin-updates, blocked-update, cache-overlap,
+                            leftover-tables, leftover-options, orphaned-cron, inactive-plugins
+  needs read_error_log      recent-fatal-errors, public-error-log
+  needs site_info           php-end-of-life, debug-display, php-version-mismatch
+  needs check_core_updates  core-update
+  needs list_themes         theme-updates, blocked-update
+  needs list_cron_events    orphaned-cron
+  For a full check, run wp-agent audit: it runs the tools that every rule needs.
+
+Investigation by the model
+  Complete. claude-sonnet-5-5 took 4 turns and 26,500 tokens, plus 30,000 read from the cache.

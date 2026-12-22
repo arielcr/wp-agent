@@ -90,6 +90,20 @@ func TestRecorderKeepsAToolsOwnReasons(t *testing.T) {
 	assert.Equal(t, []domain.MissingFact{own}, rec.facts.Missing)
 }
 
+// TestRecorderClearsTheToolOfReturnedFacts checks that only the audit names
+// the tool a missing fact needs: a tool can't put a name in that field, and
+// its fact is listed with its own reason.
+func TestRecorderClearsTheToolOfReturnedFacts(t *testing.T) {
+	rec := newRecorder()
+	returned := domain.MissingFact{Kind: domain.FactErrorLog, Reason: "no error log found", Tool: "http_check"}
+
+	_, err := rec.wrap(&fakeTool{name: "read_error_log", result: agent.Result{Facts: domain.Facts{Missing: []domain.MissingFact{returned}}}}).
+		Execute(t.Context(), nil)
+
+	require.NoError(t, err)
+	assert.Equal(t, []domain.MissingFact{{Kind: domain.FactErrorLog, Reason: "no error log found"}}, rec.facts.Missing)
+}
+
 func TestRecorderExplainsAnInterruption(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	tool := &fakeTool{name: "site_info", err: fmt.Errorf("running docker: %w", context.Canceled), hook: func(context.Context) { cancel() }}

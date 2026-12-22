@@ -315,11 +315,12 @@ const auditHint = "For a full check, run wp-agent audit: it runs the tools that 
 
 // notEvaluated lists the rules that were not evaluated. Failures come first,
 // one per reason with the rules it affects, because one problem, such as a
-// wrong path, often stops many rules. A rule is listed under its first failure
-// only: one is enough to explain why it was not evaluated. Then come the rules
-// with other reasons, such as a check turned off by a flag. Last come the
-// rules that lacked facts no tool tried to gather, one line per tool that
-// provides them, and in an ask a pointer to audit, which runs them all.
+// wrong path, often stops many rules. Of a rule's failed facts, only the first
+// is listed: one is enough to explain the failure. Its facts that didn't fail
+// are listed too, below. Then come the rules with other reasons, such as a
+// check turned off by a flag, one line each. Last come the facts that no call
+// gathered, one line per tool that provides them, with the rules that need
+// them, and in an ask a pointer to audit, whose checks gather them all.
 func (p *printer) notEvaluated(skipped []domain.Skipped, ask bool) {
 	if len(skipped) == 0 {
 		return
