@@ -8,6 +8,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 - `wp-agent --help` opens with the tagline, "An AI agent for WordPress sites, written in Go.", and says what `audit` and `ask` do.
 
+### Fixed
+
+- An investigation whose last answer was cut at the output cap that the token budget had shrunk ends with "token budget", not "output limit".
+
 ## [0.1.0] - 2026-12-22
 
 First public version.

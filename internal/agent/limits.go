@@ -123,11 +123,21 @@ func modelErrorReason(ctx context.Context, err error) string {
 // endingStop returns the reason a model stop ends the run, or an empty string
 // when the stop is an ordinary one. An unusable answer names the provider's
 // own stop reason, when there is one.
-func endingStop(resp Response) string {
+//
+// outputCap is the request's MaxOutputTokens: what was left of the token
+// budget, or zero without one. An answer that stopped at it was cut by the
+// budget, so the reason is the budget's. One that stopped short of it hit the
+// model adapter's own, lower cap: the answer was too long. After a fallback,
+// the output of both attempts counts, so it can pass the cap: the budget is
+// spent then too.
+func endingStop(resp Response, outputCap int64) string {
 	switch resp.Stop {
 	case StopRefusal:
 		return reasonRefused
 	case StopMaxTokens:
+		if outputCap > 0 && resp.Usage.Output >= outputCap {
+			return reasonTokens
+		}
 		return reasonOutputLimit
 	case StopInvalid:
 		if resp.StopDetail != "" {

@@ -601,6 +601,57 @@ func TestEndingStopsEndRun(t *testing.T) {
 	}
 }
 
+// TestRunSaysWhatCutTheAnswer checks the reason of an answer that stopped at
+// its output cap. When the loop had shrunk the cap to what was left of the
+// token budget, the budget cut it. Otherwise the model adapter's own cap did,
+// 32,000 tokens for Claude: the answer was simply too long.
+func TestRunSaysWhatCutTheAnswer(t *testing.T) {
+	tests := []struct {
+		name   string
+		budget int64
+		// before is the billable usage of the turn before the cut one, if any.
+		before int64
+		// output is what the cut answer wrote.
+		output  int64
+		wantCap int64
+		want    string
+	}{
+		{name: "cut at the reduced cap", budget: 100_000, before: 95_000, output: 5_000, wantCap: 5_000, want: "token budget"},
+		{name: "cut at the reduced cap of the first call", budget: 20_000, output: 20_000, wantCap: 20_000, want: "token budget"},
+		{
+			// After a fallback, the output of both attempts counts, and each
+			// could write what was left: the budget is spent either way.
+			name: "past the reduced cap after a fallback", budget: 100_000, before: 95_000, output: 9_000, wantCap: 5_000,
+			want: "token budget",
+		},
+		{name: "cut at the normal 32,000 cap", budget: 200_000, before: 10_000, output: 32_000, wantCap: 190_000, want: "output limit"},
+		{name: "cut at the normal cap without a budget", output: 32_000, want: "output limit"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tool := &fakeTool{name: "t", result: Result{Content: "data"}}
+			var responses []Response
+			if tt.before > 0 {
+				responses = append(responses, withUsage(callResponse(call("1", "t")), domain.Usage{Input: tt.before}))
+			}
+			cut := withUsage(callResponse(call("2", "t")), domain.Usage{Output: tt.output})
+			cut.Message.Text = "partial"
+			cut.Stop = StopMaxTokens
+			responses = append(responses, cut)
+			model := &scriptedModel{t: t, responses: responses}
+			l := newLoopWith(t, Config{Model: model, Tools: []Tool{tool}, Limits: Limits{MaxTokens: tt.budget}})
+
+			out := l.Run(context.Background(), "sys", "audit")
+
+			require.Len(t, model.requests, len(responses))
+			assert.Equal(t, tt.wantCap, model.requests[len(responses)-1].MaxOutputTokens)
+			assert.Equal(t, tt.want, out.Reason)
+			assert.Len(t, tool.params, len(responses)-1, "the cut answer's calls must not run")
+			assert.False(t, out.Done)
+		})
+	}
+}
+
 func TestModelErrorEndsRun(t *testing.T) {
 	tool := &fakeTool{name: "t"}
 	n := 0

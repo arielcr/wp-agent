@@ -145,7 +145,7 @@ func (l *Loop) Run(ctx context.Context, system, first string) Outcome {
 		r.history = append(r.history, resp.Message)
 
 		// A refused or truncated turn may hold partial calls: never run them.
-		if reason := endingStop(resp); reason != "" {
+		if reason := endingStop(resp, maxOutput); reason != "" {
 			r.out.Reason = reason
 			return r.out
 		}
