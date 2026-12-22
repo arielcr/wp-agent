@@ -11,6 +11,7 @@ All notable changes to this project are documented here. The format follows [Kee
 ### Fixed
 
 - An investigation whose last answer was cut at the output cap that the token budget had shrunk ends with "token budget", not "output limit".
+- The config refuses `limits.max_tokens` under 1024, which would let the investigation make no model call at all.
 
 ## [0.1.0] - 2026-12-22
 

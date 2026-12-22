@@ -15,6 +15,11 @@ import (
 	"github.com/arielcr/wp-agent/internal/domain"
 )
 
+// minMaxTokens is the smallest token budget that allows a model call: the
+// loop doesn't make one with less than 1,024 tokens of the budget left, the
+// least that a short report needs.
+const minMaxTokens = 1024
+
 var (
 	siteNameRe  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 	containerRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]*$`)
@@ -43,8 +48,9 @@ func (f file) validate() []string {
 	if *f.Limits.MaxIterations < 2 {
 		add("limits.max_iterations must be at least 2, so the model has a turn to submit its report, not %d", *f.Limits.MaxIterations)
 	}
-	if *f.Limits.MaxTokens <= 0 {
-		add("limits.max_tokens must be greater than 0, not %d", *f.Limits.MaxTokens)
+	if *f.Limits.MaxTokens < minMaxTokens {
+		add("limits.max_tokens must be at least %d, not %d: each model call needs room for %d tokens of output, so with less no call is made",
+			minMaxTokens, *f.Limits.MaxTokens, minMaxTokens)
 	}
 	if d, err := time.ParseDuration(*f.Limits.Timeout); err != nil {
 		add("limits.timeout is %q, but it must be a duration such as 90s or 10m", *f.Limits.Timeout)

@@ -12,8 +12,8 @@ model:
   name: claude-sonnet-5-5   # claude-opus-5-5 is available too
   effort: high              # low, medium, high, xhigh or max
 
-# Bounds for one run. max_iterations must be at least 2, and the others
-# greater than 0.
+# Bounds for one run. max_iterations must be at least 2, max_tokens at least
+# 1024 (with less, no model call is made) and timeout greater than 0.
 #
 # max_tokens counts input, output and cache writes, but not cache reads. It is
 # checked before each call, and a call may write only what is left of it. A
@@ -21,7 +21,7 @@ model:
 # only after the call, so a run can still pass max_tokens by that much.
 limits:
   max_iterations: 20        # model turns, at least 2
-  max_tokens: 200000        # tokens the model may use
+  max_tokens: 200000        # tokens the model may use, at least 1024
   timeout: 10m              # total time, such as 90s or 10m
 
 sites:

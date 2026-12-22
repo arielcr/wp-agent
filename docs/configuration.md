@@ -47,10 +47,10 @@ The default effort is `high` because at `medium` the model tended to submit its 
 | Key | Default | Meaning |
 |---|---|---|
 | `max_iterations` | `20` | Most model turns, at least 2: one to investigate and one to submit the report. `--max-iterations` overrides it |
-| `max_tokens` | `200000` | Tokens the model may use: input, output and cache writes, but not cache reads. See [Cost](safety.md#cost) for how it is checked |
+| `max_tokens` | `200000` | Tokens the model may use, at least 1024: input, output and cache writes, but not cache reads. See [Cost](safety.md#cost) for how it is checked |
 | `timeout` | `10m` | Total time, as a duration such as `90s` or `10m`. It counts from when the connection is open, so the checks are included. The investigation needs at least 1 minute of it after the checks, or it is skipped. `--timeout` overrides it |
 
-Every limit must be greater than 0.
+`max_tokens` must be at least 1024 because each model call needs room for 1,024 tokens of output, so with less no call is made. `timeout` must be greater than 0.
 
 ## `sites`
 
