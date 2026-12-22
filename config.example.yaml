@@ -18,7 +18,9 @@ model:
 # max_tokens counts input, output and cache writes, but not cache reads. It is
 # checked before each call, and a call may write only what is left of it. A
 # call's new input (tool results and history written to the cache) is known
-# only after the call, so a run can still pass max_tokens by that much.
+# only after the call, so a run can still pass max_tokens by that much. A
+# declined request that another model answers reads the whole conversation as
+# new input, so it can pass max_tokens by up to that: see docs/safety.md.
 limits:
   max_iterations: 20        # model turns, at least 2
   max_tokens: 200000        # tokens the model may use, at least 1024
