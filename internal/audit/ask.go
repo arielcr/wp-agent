@@ -113,7 +113,7 @@ func (a *Auditor) runAsk(ctx context.Context, k *asker, question string, r *doma
 	}
 	loop, err := agent.New(agent.Config{
 		Model: a.cfg.Model, Tools: wrapped, Limits: a.cfg.Limits, FinishPrompt: askFinishPrompt,
-		// ask never offers a mutating tool, whatever the approval mode.
+		// No tool is mutating yet, and --approval comes with the first one.
 		Approval: domain.ApprovalReadOnly,
 		Logger:   a.log,
 		OnTool: func(e agent.ToolEvent) {

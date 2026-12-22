@@ -133,10 +133,13 @@ The demo is a local WordPress site in Docker with known problems planted in it. 
 ```
 git clone https://github.com/arielcr/wp-agent
 cd wp-agent
+chmod go-w config.example.yaml
 make demo-up
 go build -o bin/wp-agent ./cmd/wp-agent
 bin/wp-agent audit --no-llm --site demo --config config.example.yaml
 ```
+
+The `chmod` is there because wp-agent refuses a config file that its group or others can write to (see [Configuration](#configuration)), and with some umask settings the clone creates the file that way.
 
 `make demo-up` starts WordPress, MariaDB and WP-CLI, then plants the problems. The first run takes a minute or two. The images and the cache plugins are pinned, so you should see the same kinds of findings as in the sample above. The akismet update (5.7.2) comes from wordpress.org at run time, so that line can differ. The demo listens on `127.0.0.1:8080` only.
 
@@ -174,8 +177,8 @@ The config file chooses programs and files on your servers, so on Unix wp-agent 
 |---|---|
 | `model.name`, `model.effort` | The Claude model (default `claude-sonnet-5-5`) and its effort: `low`, `medium` (default), `high`, `xhigh` or `max` |
 | `limits.max_iterations` | Most model turns, at least 2 (default 20) |
-| `limits.max_tokens` | Tokens the model may use, not counting input read from the prompt cache (default 200,000) |
-| `limits.timeout` | Total time, counted from when the connection is open, baseline included (default 10m) |
+| `limits.max_tokens` | Tokens the model may use, not counting input read from the prompt cache (default 200,000). See [Cost](#cost) for how it is checked |
+| `limits.timeout` | Total time, counted from when the connection is open, baseline included (default 10m). The investigation needs at least 1 minute of it after the checks, or it is skipped |
 | `sites.<name>.url` | The site's address. HTTP checks always go to this host |
 | `sites.<name>.transport` | `ssh` (with `ssh.host`) or `docker` (with `docker.container`) |
 | `sites.<name>.path` | The WordPress directory on the server |
@@ -183,7 +186,7 @@ The config file chooses programs and files on your servers, so on Unix wp-agent 
 | `sites.<name>.wp_path`, `error_log` | Optional: where WP-CLI is installed, and the PHP error log |
 | `sites.<name>.http_auth` | Optional: names of environment variables with the basic-auth user and password |
 
-Every limit must be greater than 0. The flags `--model`, `--max-iterations` and `--timeout` override the file.
+`max_iterations` must be at least 2, and the other limits greater than 0. The flags `--model`, `--max-iterations` and `--timeout` override the file.
 
 ## Credentials
 
@@ -208,6 +211,7 @@ With `--no-llm`, nothing is sent to anyone.
 
 Otherwise the provider (Anthropic) receives:
 
+- the site's name and URL, from your config;
 - the output of the checks, after sanitizing: credentials, tokens and email addresses are masked, control characters are removed and sizes are limited;
 - the rules' findings;
 - your site notes, if the site has any, and your question in `ask`;
@@ -221,7 +225,9 @@ A real audit of the demo site with `claude-sonnet-5-5` took 2 turns and 8,877 bi
 
 Three limits bound a run: `max_iterations`, `max_tokens` and `timeout`, in the config's `limits` section or with `--max-iterations` and `--timeout`. When a limit is close, the model is told to submit its report. If a run still ends early, the report keeps every rule finding and says the investigation is incomplete.
 
-When a safety filter declines a request, another Claude model may answer it inside the same call, and it is billed at its own price. If that one declines too, the investigation is marked incomplete.
+`max_tokens` counts input, output and cache writes, but not cache reads. It is checked before each call: once it is used up, or less than 1,024 tokens of it are left, no call is made. A call may write only what is left of it, and at most 32,000 tokens. A call's new input, the tool results and history written to the cache, is known only after the call, so a run can still pass `max_tokens` by that much.
+
+When a safety filter declines a request, another Claude model may answer it inside the same call, and it is billed at its own price. Both attempts count towards `max_tokens`, and each may write what was left of it, so such a call can pass it by more. If that one declines too, the investigation is marked incomplete.
 
 ## SSH notes
 
@@ -270,6 +276,7 @@ The design's roadmap line lists what comes after these: MCP server mode, Gemini 
 
 - **Windows is untested.** Windows OpenSSH has no connection sharing, so wp-agent opens one connection per command there. That path is covered only by tests that pretend to be Windows. It has never run on a real Windows machine.
 - **OpenSSH 7.x is untested.** wp-agent is written for OpenSSH 7.6 or later and has been tried only with newer versions. It doesn't check the version: it only adds a hint when ssh refuses an option.
+- **Only `claude-sonnet-5-5` has been run.** It made the sample above: one real audit, of the demo site. `--model` and `model.name` accept other model IDs, but those are untested. Whatever the model, the adapter always asks for server-side fallbacks and checks the tool schemas against Claude 5.5's limits for strict tool use.
 
 ## Development
 

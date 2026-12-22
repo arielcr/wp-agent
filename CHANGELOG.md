@@ -4,7 +4,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
-## [0.1.0]
+## [0.1.0] - Unreleased
 
 First public version.
 
@@ -16,7 +16,7 @@ First public version.
 - Connections over the system `ssh` (one shared connection per run) and over `docker exec`.
 - Tools: `site_info`, `check_core_updates`, `list_plugins`, `list_themes`, `db_overview`, `list_cron_events`, `read_error_log`, `http_check`, `list_autoloaded_options`, `find_in_code` and `submit_report`.
 - `--strict-read-only`, which skips the update refresh and the loading of plugins and the theme.
-- Limits on iterations, tokens and time, in the config or with flags.
+- Limits on iterations, tokens and time, in the config. Iterations and time also have flags.
 - Output sanitizing: secrets masked, control characters removed, sizes limited.
 - A Docker demo site with planted problems, which the README's sample output comes from.
 - GitHub Actions for lint, tests and an end-to-end audit of the demo.

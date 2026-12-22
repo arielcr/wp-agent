@@ -10,7 +10,13 @@ model:
   name: claude-sonnet-5-5   # claude-opus-5-5 is available too
   effort: medium            # low, medium, high, xhigh or max
 
-# Bounds for one run. Every value must be greater than 0.
+# Bounds for one run. max_iterations must be at least 2, and the others
+# greater than 0.
+#
+# max_tokens counts input, output and cache writes, but not cache reads. It is
+# checked before each call, and a call may write only what is left of it. A
+# call's new input (tool results and history written to the cache) is known
+# only after the call, so a run can still pass max_tokens by that much.
 limits:
   max_iterations: 20        # model turns, at least 2
   max_tokens: 200000        # tokens the model may use

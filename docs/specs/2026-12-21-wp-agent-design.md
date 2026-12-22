@@ -142,7 +142,7 @@ The model finishes by calling `submit_report`:
 | `explanations[]` | `finding_id`, `cause`, `recommendation` |
 | `observations[]` | `title`, `detail`, `evidence` (what it saw and with which tool) |
 
-There is no severity field. An unknown `finding_id` returns an error the model can correct. If the model ends its turn without calling the tool, it is asked once to do so. If it still doesn't, its text becomes the summary. The provider's "force this tool" option isn't used, because current Claude models reject it.
+There is no severity field. An unknown `finding_id` returns an error the model can correct. If the model ends its turn without calling the tool, it is asked once to do so. If it still doesn't, the text it ended its turn with before it was asked becomes the summary, or its reply when that text was empty. The provider's "force this tool" option isn't used, because current Claude models reject it.
 
 If the API fails, refuses or runs out of budget, the report still has every rule finding and says the investigation is incomplete and why.
 
@@ -161,7 +161,7 @@ Only rule findings count. A failed or incomplete investigation never changes the
 
 - `audit`, `ask`, `init`, `version`.
 - `--site` (optional when only one site is configured), `--output text|json`, `--fail-on`, `--no-llm`, `--strict-read-only`, `--approval`, `--non-interactive`, `--model`, `--max-iterations`, `--timeout`, `--config`, `--verbose`.
-- `--verbose` logs every loop iteration with `log/slog`: tool, parameters, duration, result size, tokens.
+- `--verbose` logs every loop iteration with `log/slog`: tool, parameters, duration, result size, and input, output and cache tokens.
 - JSON output carries `schema_version`, findings, observations, unevaluated rules, investigation status and token usage.
 - `init` asks for the first site interactively, tests the connection and writes the global config. It never asks for or stores a secret.
 
@@ -248,10 +248,11 @@ type Rule struct {
 ### 4.2 The loop
 
 - Runs until a result has `Done`, or it reaches the iteration limit (default 20), the token budget (default 200,000, not counting input read from the prompt cache) or the total timeout (default 10 minutes, counted from when the connection is open, baseline included). All are configurable. **(call)**
-- Every limit keeps room for one last turn. When any of them is close, the tool result itself tells the model to submit now, so its explanations aren't lost.
+- When a limit is close, the tool result itself tells the model to submit now, so its explanations aren't lost: with one turn left, 90% of the token budget used or 10% of the time left. The iteration limit and the timeout always keep room for that last turn. The token budget keeps it only when at least 1,024 tokens of it are left, because one turn can use the rest at once.
+- The token budget is firm. It is checked before each call: once billable usage reaches it, or less than 1,024 tokens of it are left, no call is made and the investigation is incomplete with the reason "token budget". A call may write only what is left of the budget, and at most 32,000 tokens. Its new input, the tool results and history written to the cache, is known only after the call, so the last call can still take the run past the budget by that much. A request that a safety filter declines and another model answers is billed for both attempts, each with that output cap.
 - Tool calls run one at a time. Shared hosts limit processes, and ordered logs are easier to follow. **(call)**
 - Tool failures go back to the model as structured errors with a `kind`: `invalid_params`, `unknown_tool`, `timeout`, `killed_by_host`, `connection_lost`, `site_fatal` (PHP fatal error), `denied`, `failed`. They never crash the loop. A panic inside a tool is contained the same way: the tool fails with kind `failed` and a message that asks to report the bug, its facts are marked failed, the panic's type and the stack trace go to the verbose log (never its value, which can hold site data) and the run continues. In the baseline that counts towards exit code 3. During the investigation it shows in the report, but the exit code is already final. `connection_lost` ends the investigation, because every later call would fail too. Once the run's time is up or it is interrupted, only the errors that this caused say so. The others, such as invalid parameters, keep their message.
-- Cancelling the context (Ctrl-C) stops the running tool, closes the connection and prints what is known so far.
+- Cancelling the context (Ctrl-C) stops the running tool, closes the connection and prints what is known so far. The rest of the turn still runs with the ended context, as it does when the time runs out: site tools stop at once, so every call gets a result, and a `submit_report` in it still counts.
 - History is append-only. Claude models tie their thinking blocks to the exact conversation, and append-only history keeps the prompt cache valid.
 - An assistant turn carries the provider's original content as an opaque value that only its adapter reads. This keeps the loop provider-neutral without losing what a provider needs back.
 

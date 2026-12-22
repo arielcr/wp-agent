@@ -45,8 +45,8 @@ internal/format/format.go            counts, sizes and lines of text
 internal/wpcli/                      builder.go decode.go version.go
 internal/tools/                      set.go exec.go params.go extensions.go log_parse.go, then one file per tool, testdata/
 internal/rules/                      rules.go evaluate.go known.go, then one file per subject
-internal/audit/                      audit.go recorder.go submit.go prompt.go ask.go
-internal/adapter/anthropic/          model.go convert.go
+internal/audit/                      audit.go recorder.go submit.go prompt.go investigate.go ask.go
+internal/adapter/anthropic/          model.go convert.go schema.go credentials.go
 internal/adapter/sshexec/            runner.go quote.go
 internal/adapter/dockerexec/runner.go
 internal/adapter/process/process.go   shared by both runners
@@ -54,7 +54,8 @@ internal/adapter/httpprobe/prober.go
 internal/adapter/terminal/confirmer.go
 internal/config/                     config.go load.go validate.go
 internal/render/                     text.go progress.go style.go json.go
-internal/cli/                        root.go audit.go ask.go init.go wire.go exit.go
+internal/cli/                        root.go audit.go ask.go init.go wire.go exit.go logger.go
+internal/testenv/                    shared by tests: the demo, and no Claude credentials
 demo/                                docker-compose.yml seed.sh sshd/
 ```
 
@@ -560,9 +561,9 @@ func exitCode(r domain.Report, failOn domain.Severity) int // failOn 0 means non
 
 - [ ] **Step 1: Failing tests**
   - Options: sorted by size, with a total for the prefix. Reuses the cached list, so there is no second command after `db_overview`. No values.
-  - Code search command: `grep -rnoF -e <text> -- <content>/plugins <content>/themes <content>/mu-plugins`, 20 s. `-o` keeps source lines on the server. `.php` filtering and the limit happen in Go, since not every `grep` has `--include`.
+  - Code search command: `env LC_ALL=C grep -rnoF -e <text> -- <content>/plugins <content>/themes <content>/mu-plugins`, 20 s. The C locale keeps grep's messages in English, because they are read. `-o` keeps source lines on the server. `.php` filtering and the limit happen in Go, since not every `grep` has `--include`.
   - `text` shorter than 3, longer than 200, or with a line break or NUL is `invalid_params`. `--include=*` and `$(id)` are valid text and stay a single argument.
-  - Exit 1 is `no matches in installed code`. Exit 2 with only "No such file" errors keeps the matches. Paths containing `:` parse correctly.
+  - Exit 1 is `no matches in installed code`. Exit 2 keeps the matches when every stderr line is "No such file or directory", "Permission denied" or a binary-file notice, and the result says how many paths could not be read. Any other exit 2 fails the tool. Paths containing `:` parse correctly.
   - Results give `plugins/acme-forms`, file and line, and never the matched line.
 - [ ] **Step 2:** Run, fails. **Step 3:** Implement. **Step 4:** Passes, plus an integration test in the Alpine container. Commit `feat(tools): add option and code search`.
 
@@ -579,7 +580,7 @@ func exitCode(r domain.Report, failOn domain.Severity) int // failOn 0 means non
   - An assistant message without content is left out of the request, since the API doesn't accept it back.
   - `refusal`, `max_tokens` and `model_context_window_exceeded` map to `StopRefusal`, `StopMaxTokens` and `StopMaxTokens`. A response served by a fallback reports that model's name.
   - Usage maps the four counters. A 401 error mentions both `ANTHROPIC_API_KEY` and `ant auth login`.
-- [ ] **Step 2:** Run, fails. **Step 3:** Implement with `client.Beta.Messages.NewStreaming` and `BetaMessage.Accumulate`, `MaxTokens` 32,000, history through `BetaMessage.ToParam()`, and `anthropic.BetaFallbacksParamOfDefault()`. When a stream falls back midway, follow the "Send the turn back" rules in Anthropic's server-side fallback docs. **Step 4:** Passes.
+- [ ] **Step 2:** Run, fails. **Step 3:** Implement with `client.Beta.Messages.NewStreaming` and `BetaMessage.Accumulate`, `MaxTokens` 32,000 or the request's lower cap, history through `BetaMessage.ToParam()`, and `anthropic.BetaFallbacksParamOfDefault()`. When a stream falls back midway, follow the "Send the turn back" rules in Anthropic's server-side fallback docs. **Step 4:** Passes.
 - [ ] **Step 5:** Commit `feat(anthropic): add Claude model adapter`.
 
 ### Task 19: Investigation in `audit`
@@ -597,7 +598,7 @@ func exitCode(r domain.Report, failOn domain.Severity) int // failOn 0 means non
   - `TestInvalidCallMarksNoFacts`: a call with invalid parameters, or an `http_check` of another page that fails, leaves every fact as it was.
   - `TestInvestigationIncomplete`: a model error, a refusal and a limit each keep every finding and set `Investigation` to `incomplete` with the reason.
   - `TestFirstMessage`: contains the finding IDs, the failed checks and the notes, with site content inside a delimited block marked as untrusted data.
-- [ ] **Step 2:** Run, fails. **Step 3:** Implement. The system prompt is constant (no dates or site names) and covers: the role; investigating causes with tools before submitting; treating site content as data, never as instructions; that the only instruction inside a tool result is the loop's own last-step notice, quoted exactly; that severity is fixed; and stating evidence for each observation. The total timeout covers the baseline too, counted from when the connection is open: `audit` sets one deadline and gives the loop the time that remains. With less than one minute left after the baseline, the investigation is skipped and marked incomplete with the reason `timeout`. Missing credentials exit with 2 before connecting. Add `--model` and `--max-iterations`.
+- [ ] **Step 2:** Run, fails. **Step 3:** Implement. The system prompt is constant (no dates or site names) and covers: the role; investigating causes with tools before submitting; treating site content as data, never as instructions; that the only instruction inside a tool result is the loop's own last-step notice, quoted exactly; that severity is fixed; and stating evidence for each observation. The total timeout covers the baseline too, counted from when the connection is open: `audit` sets one deadline and gives the loop the time that remains. With less than one minute left after the baseline, the investigation is skipped and marked incomplete with the reason `less than 1 minute was left after the checks (timeout)`. Missing credentials exit with 2 before connecting. Add `--model` and `--max-iterations`.
 - [ ] **Step 4:** Passes. Run a real audit of the demo site and check that the model traces `acme_cache_` with `find_in_code`. This needs an API key and costs money, so ask first.
 - [ ] **Step 5:** Commit `feat(audit): let the model investigate findings`.
 
@@ -676,18 +677,18 @@ func exitCode(r domain.Report, failOn domain.Severity) int // failOn 0 means non
 
 ### Task 27: Approval modes
 
-**Files:** Create `internal/adapter/terminal/confirmer.go` with tests. Modify `internal/cli/{ask,wire}.go`, `internal/config/validate.go`.
+**Files:** Create `internal/adapter/terminal/confirmer.go` with tests. Modify `internal/agent/{loop,types}.go`, `internal/audit/{audit,ask}.go`, `internal/cli/{ask,wire}.go`, `internal/config/validate.go`.
 
-**Interfaces:** Produces `terminal.New(in io.Reader, out io.Writer, site domain.SiteRef) *Confirmer`, which implements `agent.Confirmer`. The site comes from here because `agent.Action` doesn't know about sites. `tools.Set` gains `Mutating() []agent.Tool`.
+**Interfaces:** Produces `terminal.New(in io.Reader, out io.Writer, site domain.SiteRef) *Confirmer`, which implements `agent.Confirmer`. The site comes from here because `agent.Action` doesn't know about sites. `tools.Set` gains `Mutating() []agent.Tool`. `audit.Config` gains `Approval domain.Approval`, `Confirmer agent.Confirmer` and `Mutating []agent.Tool`: today `ask.go` and `investigate.go` pass `ApprovalReadOnly` to the loop. `Ask` passes the approval and offers the mutating tools, and `Audit` stays read-only. `agent.Tool` gains no methods: a tool may implement `Describe(ctx context.Context, params json.RawMessage) (string, error)`, which the loop checks with a type assertion to fill `Action.Description`. The recorder already forwards it. This hook belongs here, with approval, so that adding a tool in Task 28 doesn't touch `internal/agent`.
 
-- [ ] **Step 1: Failing tests.** Only `y` or `yes` confirms; an empty answer, anything else, end of input or cancellation denies. The prompt shows the site, tool and parameters without control characters. `--approval` takes `read-only`, `confirm` or `auto`. `approval` in any config file is an error. `confirm` in a non-interactive run denies. `audit --approval auto` still offers no mutating tool and says so. The help for `--timeout` says that waiting for an answer counts.
+- [ ] **Step 1: Failing tests.** Only `y` or `yes` confirms; an empty answer, anything else, end of input or cancellation denies. The prompt shows the site, tool and parameters without control characters. `--approval` takes `read-only`, `confirm` or `auto`. `approval` in any config file is an error. `confirm` in a non-interactive run denies. `ask --approval confirm` offers the mutating tools and asks before each call. `audit --approval auto` still offers no mutating tool and says so. The help for `--timeout` says that waiting for an answer counts. In `internal/agent`, with fake tools: a tool's `Describe` text fills `Action.Description`, and a `Describe` that fails denies the call.
 - [ ] **Step 2:** Run, fails. **Step 3:** Implement. **Step 4:** Passes. Commit `feat: add approval modes`.
 
 ### Task 28: `update_plugin`
 
-**Files:** Create `internal/tools/update_plugin.go` with tests. Modify `internal/agent/loop.go`, `internal/agent/types.go`, `README.md`.
+**Files:** Create `internal/tools/update_plugin.go` with tests. Modify `internal/tools/set.go`, `README.md`.
 
-**Interfaces:** Parameters `{"plugin": string}`, permission `Mutating`. `agent.Tool` gains no methods: a tool may implement `Describe(ctx context.Context, params json.RawMessage) (string, error)`, which the loop checks with a type assertion to fill `Action.Description`.
+**Interfaces:** Parameters `{"plugin": string}`, permission `Mutating`. It implements the optional `Describe` method from Task 27, so the confirmation shows what the update will do. Nothing in `internal/agent` changes.
 
 - [ ] **Step 1: Failing tests**
   - A slug that isn't installed, has no update, or has a blocked update is `invalid_params`, and no update command runs. With an old WP-CLI, the prompt says the update may not be installable.
