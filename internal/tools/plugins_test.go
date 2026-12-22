@@ -14,12 +14,12 @@ import (
 )
 
 var (
-	pluginListArgv        = acme.Args(true, "plugin", "list")
-	pluginListNoCodeArgv  = acme.Args(false, "plugin", "list")
-	pluginListStrictArgv  = acme.Args(false, "plugin", "list", "--skip-update-check")
-	themeListArgv         = acme.Args(true, "theme", "list")
-	themeListNoCodeArgv   = acme.Args(false, "theme", "list")
-	themeListStrictArgv   = acme.Args(false, "theme", "list", "--skip-update-check")
+	pluginListArgv        = acmeCLI.Args(true, "plugin", "list")
+	pluginListNoCodeArgv  = acmeCLI.Args(false, "plugin", "list")
+	pluginListStrictArgv  = acmeCLI.Args(false, "plugin", "list", "--skip-update-check")
+	themeListArgv         = acmeCLI.Args(true, "theme", "list")
+	themeListNoCodeArgv   = acmeCLI.Args(false, "theme", "list")
+	themeListStrictArgv   = acmeCLI.Args(false, "theme", "list", "--skip-update-check")
 	oldWPCLINoticePattern = "WP-CLI 2.10.0 can't detect blocked updates"
 )
 
@@ -221,7 +221,9 @@ func TestListPluginsWPCLIVersionBoundary(t *testing.T) {
 	}{{"2.11.9", true}, {"2.12.0", false}, {"not-a-version", true}} {
 		t.Run(tt.version, func(t *testing.T) {
 			info := fmt.Sprintf(`{"wp_cli_version":%q,"php_version":"8.3.1"}`, tt.version)
-			r := pluginRunner(t, "3.0").Answer(cliInfoArgv, Output{Stdout: info})
+			// A version that can't be read gets no --context.
+			r := pluginRunner(t, "3.0").Answer(cliInfoArgv, Output{Stdout: info}).
+				Answer(acme.Args(true, "plugin", "list"), Output{Stdout: fixture(t, "3.0", "plugin_list.json")})
 			res, err := testSet(t, r).listPlugins().Execute(context.Background(), nil)
 			require.NoError(t, err)
 			assert.Equal(t, tt.old, res.Facts.Plugins.MayBeBlocked)
@@ -464,7 +466,9 @@ func TestListPluginsShowsUnknownUpdateStatus(t *testing.T) {
 
 func TestListPluginsUnknownWPCLIVersion(t *testing.T) {
 	info := `{"wp_cli_version":"not-a-version","php_version":"8.3.1"}`
-	r := pluginRunner(t, "3.0").Answer(cliInfoArgv, Output{Stdout: info})
+	// A version that can't be read gets no --context.
+	r := pluginRunner(t, "3.0").Answer(cliInfoArgv, Output{Stdout: info}).
+		Answer(acme.Args(true, "plugin", "list"), Output{Stdout: fixture(t, "3.0", "plugin_list.json")})
 
 	res, err := testSet(t, r).listPlugins().Execute(context.Background(), nil)
 

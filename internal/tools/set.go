@@ -160,6 +160,23 @@ func (s *Set) cliInfo(ctx context.Context) (cliInfoData, error) {
 	return info, nil
 }
 
+// minCLIContextVersion is the first WP-CLI that takes --context.
+const minCLIContextVersion = "2.6"
+
+// wp returns the builder for the WP-CLI commands that load WordPress. They
+// run in WP-CLI's cli context when WP-CLI takes --context, which "wp cli
+// info" tells. Only "cli info", "core version" and "config list" run before
+// WordPress loads, so they can use s.env.WP.
+func (s *Set) wp(ctx context.Context) (wpcli.Builder, error) {
+	info, err := s.cliInfo(ctx)
+	if err != nil {
+		return wpcli.Builder{}, withStep("read the WP-CLI information", err)
+	}
+	b := s.env.WP
+	b.CLIContext = wpcli.AtLeast(info.WPCLIVersion, minCLIContextVersion)
+	return b, nil
+}
+
 // coreVersion returns the WordPress version that "wp core version" prints. The
 // first success is kept.
 func (s *Set) coreVersion(ctx context.Context) (string, error) {

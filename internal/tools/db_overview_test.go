@@ -14,14 +14,14 @@ import (
 )
 
 var (
-	dbSizeArgv    = acme.Args(false, "db", "size", "--tables", "--all-tables-with-prefix")
-	optionListArg = acme.Args(false, "option", "list", "--fields=option_name,size_bytes,autoload")
-	transientsArg = acme.Args(false, "option", "list", "--transients", "--fields=option_name,size_bytes,autoload")
+	dbSizeArgv    = acmeCLI.Args(false, "db", "size", "--tables", "--all-tables-with-prefix")
+	optionListArg = acmeCLI.Args(false, "option", "list", "--fields=option_name,size_bytes,autoload")
+	transientsArg = acmeCLI.Args(false, "option", "list", "--transients", "--fields=option_name,size_bytes,autoload")
 )
 
 func dbRunner(t *testing.T, tables, options string) *fakeRunner {
 	t.Helper()
-	return newFakeRunner(t).
+	return wpRunner(t).
 		Answer(constantsArgv, Output{Stdout: fixture(t, "3.0", "config_list.json")}).
 		Answer(dbSizeArgv, Output{Stdout: tables}).
 		Answer(optionListArg, Output{Stdout: options}).
@@ -48,9 +48,9 @@ func TestDBOverview(t *testing.T) {
 	res, err := testSet(t, r).dbOverview().Execute(context.Background(), nil)
 
 	require.NoError(t, err)
-	assert.Equal(t, [][]string{constantsArgv, dbSizeArgv, optionListArg, transientsArg}, argvs(r))
-	assert.Equal(t, 32<<20, int(r.Calls[2].MaxOutput))
+	assert.Equal(t, [][]string{constantsArgv, cliInfoArgv, dbSizeArgv, optionListArg, transientsArg}, argvs(r))
 	assert.Equal(t, 32<<20, int(r.Calls[3].MaxOutput))
+	assert.Equal(t, 32<<20, int(r.Calls[4].MaxOutput))
 	f := res.Facts
 	assert.Equal(t, []domain.Table{
 		{Name: "wp_options", Suffix: "options", Bytes: 3702784},
@@ -186,7 +186,7 @@ func TestOptionListIsCached(t *testing.T) {
 }
 
 func TestOptionListFailureIsNotCached(t *testing.T) {
-	r := newFakeRunner(t).Answer(optionListArg, Output{ExitCode: 1, Stderr: "Error: nope"}).Answer(transientsArg, Output{Stdout: `[]`})
+	r := wpRunner(t).Answer(optionListArg, Output{ExitCode: 1, Stderr: "Error: nope"}).Answer(transientsArg, Output{Stdout: `[]`})
 	s := testSet(t, r)
 
 	_, err := s.optionList(context.Background())

@@ -284,6 +284,138 @@ func TestBadJSONFailsEveryCaller(t *testing.T) {
 	}
 }
 
+// anyWPRunner answers every WP-CLI command with the 3.0 fixtures, chosen by
+// subcommand, and "wp cli info" with the WP-CLI version under test, or with
+// an error when the version is empty. It records the commands.
+type anyWPRunner struct {
+	t       *testing.T
+	version string
+	calls   [][]string
+}
+
+func (r *anyWPRunner) Run(_ context.Context, c Command) (Output, error) {
+	r.calls = append(r.calls, c.Argv)
+	sub := subcommand(c.Argv)
+	if sub == "cli info" {
+		if r.version == "" {
+			return Output{ExitCode: 1, Stderr: "Error: no"}, nil
+		}
+		return Output{Stdout: fmt.Sprintf(`{"wp_cli_version":%q,"php_version":"8.3.38"}`, r.version)}, nil
+	}
+	for _, fx := range []struct{ prefix, file string }{
+		{"core version", "core_version.txt"},
+		{"config list", "config_list.json"},
+		{"core check-update", "core_check_update.json"},
+		{"plugin list", "plugin_list.json"},
+		{"db size", "db_size.json"},
+		{"cron event list", "cron_event_list.json"},
+	} {
+		if strings.HasPrefix(sub, fx.prefix) {
+			return Output{Stdout: fixture(r.t, "3.0", fx.file)}, nil
+		}
+	}
+	switch {
+	case sub == "theme list" && slices.Contains(c.Argv, "--status=active"):
+		return Output{Stdout: fixture(r.t, "3.0", "theme_list_active.json")}, nil
+	case sub == "theme list":
+		return Output{Stdout: fixture(r.t, "3.0", "theme_list.json")}, nil
+	case sub == "option list" && slices.Contains(c.Argv, "--transients"):
+		return Output{Stdout: fixture(r.t, "3.0", "option_list_transients.json")}, nil
+	case sub == "option list":
+		return Output{Stdout: fixture(r.t, "3.0", "option_list.json")}, nil
+	}
+	r.t.Errorf("unexpected command: %q", c.Argv)
+	return Output{ExitCode: 1}, nil
+}
+
+// beforeWordPress are the WP-CLI commands that run before WordPress loads, so
+// that no context applies to them.
+func beforeWordPress(argv []string) bool {
+	sub := subcommand(argv)
+	return sub == "cli info" || sub == "core version" || strings.HasPrefix(sub, "config list")
+}
+
+// wpCLITools are the tools whose commands are WP-CLI's, with their parameters.
+var wpCLITools = map[string]json.RawMessage{
+	"site_info": nil, "check_core_updates": nil, "list_plugins": nil, "list_themes": nil,
+	"db_overview": nil, "list_cron_events": nil, "list_autoloaded_options": json.RawMessage(`{"prefix":"acme_"}`),
+}
+
+// TestCommandsThatLoadWordPressRunInTheCLIContext checks that WordPress always
+// loads as for a command-line run. WP-CLI 3.0's default context runs plugin
+// and theme commands as the first administrator: that writes a login session
+// to wp_usermeta, which two commands at once can leave behind, and it loads
+// wp-admin, whose hooks refresh stale update data even under
+// --strict-read-only. WP-CLI before 2.6 has only the cli context, and would
+// read the flag as a filter of its lists, so it gets no flag, and neither
+// does a version that can't be read.
+func TestCommandsThatLoadWordPressRunInTheCLIContext(t *testing.T) {
+	tests := []struct {
+		version string
+		want    bool
+	}{{"3.0.1", true}, {"2.6.0", true}, {"2.5.0", false}, {"not-a-version", false}}
+	for _, tt := range tests {
+		for _, strict := range []bool{false, true} {
+			t.Run(fmt.Sprintf("WP-CLI %s, strict %t", tt.version, strict), func(t *testing.T) {
+				r := &anyWPRunner{t: t, version: tt.version}
+				set := New(Env{Runner: r, WP: acme, StrictReadOnly: strict})
+				ran := 0
+				for _, tool := range slices.Concat(set.Baseline(), set.Investigation()) {
+					params, ok := wpCLITools[tool.Name()]
+					if !ok {
+						continue
+					}
+					_, err := tool.Execute(context.Background(), params)
+					require.NoError(t, err, tool.Name())
+					ran++
+				}
+				require.Len(t, wpCLITools, ran)
+
+				loaded := 0
+				for _, argv := range r.calls {
+					if beforeWordPress(argv) {
+						continue
+					}
+					loaded++
+					if tt.want {
+						assert.Contains(t, argv, "--context=cli", subcommand(argv))
+					} else {
+						assert.NotContains(t, argv, "--context=cli", subcommand(argv))
+					}
+				}
+				assert.Positive(t, loaded)
+			})
+		}
+	}
+}
+
+// TestNoWordPressCommandWithoutTheWPCLIVersion checks that a tool that loads
+// WordPress fails, rather than guess whether WP-CLI takes --context, when
+// "wp cli info" fails.
+func TestNoWordPressCommandWithoutTheWPCLIVersion(t *testing.T) {
+	for name, params := range wpCLITools {
+		t.Run(name, func(t *testing.T) {
+			r := &anyWPRunner{t: t}
+			set := New(Env{Runner: r, WP: acme})
+			for _, tool := range slices.Concat(set.Baseline(), set.Investigation()) {
+				if tool.Name() != name {
+					continue
+				}
+				res, err := tool.Execute(context.Background(), params)
+				if err == nil {
+					require.NotEmpty(t, res.Facts.Missing, "the tool says what it couldn't read")
+					for _, m := range res.Facts.Missing {
+						assert.True(t, m.Failed, m.Kind)
+					}
+				}
+			}
+			for _, argv := range r.calls {
+				assert.True(t, beforeWordPress(argv), "%q ran without the WP-CLI version", argv)
+			}
+		})
+	}
+}
+
 // subcommand returns the words of a WP-CLI command line that aren't flags.
 func subcommand(argv []string) string {
 	var words []string

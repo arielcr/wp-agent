@@ -21,6 +21,19 @@ func TestArgs(t *testing.T) {
 	assert.Equal(t, "--format=json", loaded[len(loaded)-1])
 }
 
+func TestArgsCLIContext(t *testing.T) {
+	b := wpcli.Builder{Bin: "wp", Path: "/srv/site", CLIContext: true}
+	assert.Equal(t, []string{
+		"wp", "--path=/srv/site", "--no-color", "--context=cli", "--skip-plugins", "--skip-themes",
+		"cron", "event", "list", "--format=json",
+	}, b.Args(false, "cron", "event", "list"))
+	assert.Equal(t, []string{"wp", "--path=/srv/site", "--no-color", "--context=cli", "plugin", "list", "--format=json"},
+		b.Args(true, "plugin", "list"))
+
+	b.CLIContext = false
+	assert.NotContains(t, b.Args(true, "plugin", "list"), "--context=cli")
+}
+
 func TestArgsDefaultBin(t *testing.T) {
 	b := wpcli.Builder{Path: "/srv/site"}
 	assert.Equal(t, "wp", b.Args(false, "cli", "info")[0])

@@ -32,6 +32,13 @@ func newFakeRunner(t *testing.T) *fakeRunner {
 	return &fakeRunner{t: t, answers: map[string]fakeAnswer{}}
 }
 
+// wpRunner is a fakeRunner that answers "wp cli info", which every command
+// that loads WordPress needs first, with the output of WP-CLI 3.0.
+func wpRunner(t *testing.T) *fakeRunner {
+	t.Helper()
+	return newFakeRunner(t).Answer(cliInfoArgv, Output{Stdout: fixture(t, "3.0", "cli_info.json")})
+}
+
 func fakeKey(argv []string) string { return strings.Join(argv, "\x00") }
 
 // Answer makes the runner reply with out whenever argv is run.

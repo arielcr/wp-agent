@@ -54,7 +54,11 @@ func (t *coreUpdates) Execute(ctx context.Context, raw json.RawMessage) (agent.R
 		}, nil
 	}
 
-	out, err := s.run(ctx, Command{Argv: s.env.WP.Args(false, "core", "check-update")})
+	wp, err := s.wp(ctx)
+	if err != nil {
+		return agent.Result{}, err
+	}
+	out, err := s.run(ctx, Command{Argv: wp.Args(false, "core", "check-update")})
 	if err != nil {
 		return agent.Result{}, err
 	}

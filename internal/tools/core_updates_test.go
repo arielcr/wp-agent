@@ -10,7 +10,7 @@ import (
 	"github.com/arielcr/wp-agent/internal/domain"
 )
 
-var coreCheckArgv = acme.Args(false, "core", "check-update")
+var coreCheckArgv = acmeCLI.Args(false, "core", "check-update")
 
 // coreUpdatesJSON is what "wp core check-update --format=json" prints when
 // updates exist. The captured fixtures are from an up-to-date site.
@@ -55,7 +55,7 @@ func TestCheckCoreUpdates(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			r := newFakeRunner(t).Answer(coreCheckArgv, Output{Stdout: tt.out})
+			r := wpRunner(t).Answer(coreCheckArgv, Output{Stdout: tt.out})
 
 			res, err := testSet(t, r).coreUpdates().Execute(context.Background(), nil)
 
@@ -65,7 +65,7 @@ func TestCheckCoreUpdates(t *testing.T) {
 			assert.Empty(t, res.Facts.Missing)
 			assert.Contains(t, res.Content, tt.wantContent)
 			assert.Equal(t, tt.wantSummary, res.Summary)
-			assert.Equal(t, [][]string{coreCheckArgv}, argvs(r))
+			assert.Equal(t, [][]string{cliInfoArgv, coreCheckArgv}, argvs(r))
 		})
 	}
 }
@@ -73,7 +73,7 @@ func TestCheckCoreUpdates(t *testing.T) {
 func TestCheckCoreUpdatesFixtures(t *testing.T) {
 	for _, v := range wpVersions {
 		t.Run(v, func(t *testing.T) {
-			r := newFakeRunner(t).Answer(coreCheckArgv, Output{Stdout: fixture(t, v, "core_check_update.json")})
+			r := wpRunner(t).Answer(coreCheckArgv, Output{Stdout: fixture(t, v, "core_check_update.json")})
 			res, err := testSet(t, r).coreUpdates().Execute(context.Background(), nil)
 			require.NoError(t, err)
 			assert.Empty(t, res.Facts.CoreUpdates.Updates)
@@ -83,7 +83,7 @@ func TestCheckCoreUpdatesFixtures(t *testing.T) {
 
 func TestCheckCoreUpdatesErrors(t *testing.T) {
 	t.Run("command failure", func(t *testing.T) {
-		r := newFakeRunner(t).Answer(coreCheckArgv, Output{ExitCode: 1, Stderr: "Error: no network"})
+		r := wpRunner(t).Answer(coreCheckArgv, Output{ExitCode: 1, Stderr: "Error: no network"})
 		res, err := testSet(t, r).coreUpdates().Execute(context.Background(), nil)
 		require.Error(t, err)
 		assert.Nil(t, res.Facts.CoreUpdates)
@@ -105,7 +105,7 @@ func TestCheckCoreUpdatesErrors(t *testing.T) {
 		{"Success in a longer line", "Note: Success: WordPress is at the latest version.\n", `first line: "Note: Success`},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			r := newFakeRunner(t).Answer(coreCheckArgv, Output{Stdout: tt.out})
+			r := wpRunner(t).Answer(coreCheckArgv, Output{Stdout: tt.out})
 			res, err := testSet(t, r).coreUpdates().Execute(context.Background(), nil)
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), tt.want)

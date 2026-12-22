@@ -49,7 +49,11 @@ func (t *listCronEvents) Execute(ctx context.Context, raw json.RawMessage) (agen
 		return agent.Result{}, err
 	}
 	s := t.set
-	out, err := s.run(ctx, Command{Argv: s.env.WP.Args(false, "cron", "event", "list", "--fields=hook,next_run_gmt,recurrence")})
+	wp, err := s.wp(ctx)
+	if err != nil {
+		return agent.Result{}, err
+	}
+	out, err := s.run(ctx, Command{Argv: wp.Args(false, "cron", "event", "list", "--fields=hook,next_run_gmt,recurrence")})
 	if err != nil {
 		return agent.Result{}, err
 	}

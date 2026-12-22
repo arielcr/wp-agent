@@ -104,7 +104,7 @@ func TestListAutoloadedOptionsAcceptsTheLimits(t *testing.T) {
 }
 
 func TestListAutoloadedOptionsFailsWhenTheListCannotBeRead(t *testing.T) {
-	r := newFakeRunner(t).Answer(optionListArg, Output{ExitCode: 1, Stderr: "Error: nope"})
+	r := wpRunner(t).Answer(optionListArg, Output{ExitCode: 1, Stderr: "Error: nope"})
 	_, err := testSet(t, r).listAutoloadedOptions().Execute(context.Background(), nil)
 	require.Error(t, err)
 	assert.Equal(t, domain.KindFailed, domain.KindOf(err))

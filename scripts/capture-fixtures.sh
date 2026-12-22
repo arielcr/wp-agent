@@ -78,26 +78,29 @@ capture_version() {
   local common=(--path="$site" --no-color)
   local skip=(--skip-plugins --skip-themes)
   local json=(--format=json)
+  # wp-agent runs every command that loads WordPress in WP-CLI's cli context,
+  # which all the versions captured here take.
+  local context=(--context=cli)
 
   run_wp 33 "$site" "${wp[@]}" core version "${common[@]}" "${skip[@]}" >"$d/core_version.txt"
   run_wp 33 "$site" "${wp[@]}" cli info "${json[@]}" "${common[@]}" |
     sed 's/"system_os":"[^"]*"/"system_os":""/' >"$d/cli_info.json"
   run_wp 33 "$site" "${wp[@]}" config list WP_DEBUG WP_DEBUG_LOG WP_DEBUG_DISPLAY WP_CONTENT_DIR MULTISITE table_prefix --strict "${json[@]}" "${common[@]}" "${skip[@]}" >"$d/config_list.json"
-  run_wp 33 "$site" "${wp[@]}" theme list --status=active --skip-update-check "${json[@]}" "${common[@]}" "${skip[@]}" >"$d/theme_list_active.json"
-  run_wp 33 "$site" "${wp[@]}" core check-update "${json[@]}" "${common[@]}" "${skip[@]}" >"$d/core_check_update.json"
-  run_wp 33 "$site" "${wp[@]}" plugin list "${json[@]}" "${common[@]}" >"$d/plugin_list.json"
-  run_wp 33 "$site" "${wp[@]}" theme list "${json[@]}" "${common[@]}" >"$d/theme_list.json"
-  run_wp 33 "$site" "${wp[@]}" db size --tables --all-tables-with-prefix "${json[@]}" "${common[@]}" "${skip[@]}" >"$d/db_size.json"
-  run_wp 33 "$site" "${wp[@]}" option list --fields=option_name,size_bytes,autoload "${json[@]}" "${common[@]}" "${skip[@]}" >"$d/option_list.json"
-  run_wp 33 "$site" "${wp[@]}" option list --transients --fields=option_name,size_bytes,autoload "${json[@]}" "${common[@]}" "${skip[@]}" >"$d/option_list_transients.json"
-  run_wp 33 "$site" "${wp[@]}" cron event list "${json[@]}" "${common[@]}" "${skip[@]}" >"$d/cron_event_list.json"
+  run_wp 33 "$site" "${wp[@]}" theme list --status=active --skip-update-check "${json[@]}" "${context[@]}" "${common[@]}" "${skip[@]}" >"$d/theme_list_active.json"
+  run_wp 33 "$site" "${wp[@]}" core check-update "${json[@]}" "${context[@]}" "${common[@]}" "${skip[@]}" >"$d/core_check_update.json"
+  run_wp 33 "$site" "${wp[@]}" plugin list "${json[@]}" "${context[@]}" "${common[@]}" >"$d/plugin_list.json"
+  run_wp 33 "$site" "${wp[@]}" theme list "${json[@]}" "${context[@]}" "${common[@]}" >"$d/theme_list.json"
+  run_wp 33 "$site" "${wp[@]}" db size --tables --all-tables-with-prefix "${json[@]}" "${context[@]}" "${common[@]}" "${skip[@]}" >"$d/db_size.json"
+  run_wp 33 "$site" "${wp[@]}" option list --fields=option_name,size_bytes,autoload "${json[@]}" "${context[@]}" "${common[@]}" "${skip[@]}" >"$d/option_list.json"
+  run_wp 33 "$site" "${wp[@]}" option list --transients --fields=option_name,size_bytes,autoload "${json[@]}" "${context[@]}" "${common[@]}" "${skip[@]}" >"$d/option_list_transients.json"
+  run_wp 33 "$site" "${wp[@]}" cron event list "${json[@]}" "${context[@]}" "${common[@]}" "${skip[@]}" >"$d/cron_event_list.json"
 
   # Errors: no WordPress here, run as root, and a plugin with a PHP fatal error.
-  result 33 /tmp "${wp[@]}" plugin list "${json[@]}" --no-color "${skip[@]}" >"$d/error_not_wordpress.txt"
-  result 0 "$site" "${wp[@]}" plugin list --path="$site" "${json[@]}" --no-color "${skip[@]}" >"$d/error_root.txt"
+  result 33 /tmp "${wp[@]}" plugin list "${json[@]}" "${context[@]}" --no-color "${skip[@]}" >"$d/error_not_wordpress.txt"
+  result 0 "$site" "${wp[@]}" plugin list --path="$site" "${json[@]}" "${context[@]}" --no-color "${skip[@]}" >"$d/error_root.txt"
   # A PHP fatal error, loaded only by this WP-CLI process through --require,
   # so the site itself is never touched.
-  result 33 "$site" "${wp[@]}" --require=/tmp/acme-fatal-demo.php plugin list --path="$site" "${json[@]}" --no-color >"$d/error_fatal.txt"
+  result 33 "$site" "${wp[@]}" --require=/tmp/acme-fatal-demo.php plugin list --path="$site" "${json[@]}" "${context[@]}" --no-color >"$d/error_fatal.txt"
 }
 
 capture_version wpcli-3.0 wp

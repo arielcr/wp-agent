@@ -91,7 +91,11 @@ func (t *siteInfo) Execute(ctx context.Context, raw json.RawMessage) (agent.Resu
 // activeTheme returns the name of the active theme, or "" if there is none.
 // The command never checks for updates.
 func (t *siteInfo) activeTheme(ctx context.Context) (string, error) {
-	argv := t.set.env.WP.Args(false, "theme", "list", "--status=active", "--skip-update-check")
+	wp, err := t.set.wp(ctx)
+	if err != nil {
+		return "", err
+	}
+	argv := wp.Args(false, "theme", "list", "--status=active", "--skip-update-check")
 	out, err := t.set.run(ctx, Command{Argv: argv})
 	if err != nil {
 		return "", err

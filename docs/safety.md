@@ -25,7 +25,7 @@ The model can only call wp-agent's own tools, and each tool checks its parameter
 wp-agent doesn't change content, configuration or code. There are two exceptions:
 
 1. **Update data.** Listing plugins, themes and core updates refreshes the update data that WordPress caches in its database, as the dashboard does.
-2. **Site code runs.** WP-CLI loads WordPress, and listing plugins and themes also loads the plugins and the active theme, because commercial plugins only report their updates when loaded. Every other WP-CLI call skips them (`--skip-plugins --skip-themes`). Loaded code does whatever it does on any page load, which can include writing its own options.
+2. **Site code runs.** WP-CLI loads WordPress, and listing plugins and themes also loads the plugins and the active theme, because commercial plugins only report their updates when loaded. Every other WP-CLI call skips them (`--skip-plugins --skip-themes`). Loaded code does whatever it does on any page load, which can include writing its own options. WordPress loads as for any command-line run, with no user logged in (`--context=cli`): by default, WP-CLI 3.0 runs plugin and theme commands as an administrator, which writes a login session to the database and loads `wp-admin`. So a commercial plugin that checks for updates only in `wp-admin` doesn't report them.
 
 `--strict-read-only` keeps both to a minimum: there is no update refresh, plugins and the theme aren't loaded, and the core update check is skipped, because WP-CLI can't run it without refreshing. The report says that update data may be stale and lists what wasn't evaluated. WordPress itself and its must-use plugins still load, because WP-CLI can't skip them.
 

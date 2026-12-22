@@ -13,7 +13,7 @@ import (
 	"github.com/arielcr/wp-agent/internal/domain"
 )
 
-var cronArgv = acme.Args(false, "cron", "event", "list", "--fields=hook,next_run_gmt,recurrence")
+var cronArgv = acmeCLI.Args(false, "cron", "event", "list", "--fields=hook,next_run_gmt,recurrence")
 
 func TestListCronEvents(t *testing.T) {
 	list := `[
@@ -22,12 +22,12 @@ func TestListCronEvents(t *testing.T) {
 	{"hook":"b_hook","next_run_gmt":"2026-12-21 19:00:00","recurrence":"1 hour"},
 	{"hook":"a_hook","next_run_gmt":"2026-12-21 18:00:00","recurrence":"Non-repeating"},
 	{"hook":"c_hook","next_run_gmt":"2026-12-21 18:00:00","recurrence":"12 hours"}]`
-	r := newFakeRunner(t).Answer(cronArgv, Output{Stdout: list})
+	r := wpRunner(t).Answer(cronArgv, Output{Stdout: list})
 
 	res, err := testSet(t, r).listCronEvents().Execute(context.Background(), nil)
 
 	require.NoError(t, err)
-	assert.Equal(t, [][]string{cronArgv}, argvs(r))
+	assert.Equal(t, [][]string{cliInfoArgv, cronArgv}, argvs(r))
 	at := func(h, m int) time.Time { return time.Date(2026, 12, 21, h, m, 0, 0, time.UTC) }
 	assert.Equal(t, []domain.CronEvent{
 		{Hook: "a_hook", NextRun: at(17, 0), Recurrence: "Non-repeating"},
@@ -54,7 +54,7 @@ func TestListCronEventsShowsEveryRecurrenceOfAHook(t *testing.T) {
 	{"hook":"h","next_run_gmt":"2026-12-21 18:00:00","recurrence":"1 hour"},
 	{"hook":"h","next_run_gmt":"2026-12-21 18:00:00","recurrence":"1 day"},
 	{"hook":"h","next_run_gmt":"2026-12-21 19:00:00","recurrence":"1 hour"}]`
-	r := newFakeRunner(t).Answer(cronArgv, Output{Stdout: list})
+	r := wpRunner(t).Answer(cronArgv, Output{Stdout: list})
 
 	res, err := testSet(t, r).listCronEvents().Execute(context.Background(), nil)
 
@@ -69,7 +69,7 @@ func TestListCronEventsShowsEveryRecurrenceOfAHook(t *testing.T) {
 func TestListCronEventsDecodesEveryFixture(t *testing.T) {
 	for _, v := range wpVersions {
 		t.Run(v, func(t *testing.T) {
-			r := newFakeRunner(t).Answer(cronArgv, Output{Stdout: fixture(t, v, "cron_event_list.json")})
+			r := wpRunner(t).Answer(cronArgv, Output{Stdout: fixture(t, v, "cron_event_list.json")})
 
 			res, err := testSet(t, r).listCronEvents().Execute(context.Background(), nil)
 
@@ -83,17 +83,17 @@ func TestListCronEventsDecodesEveryFixture(t *testing.T) {
 }
 
 func TestListCronEventsNeverRequestsArguments(t *testing.T) {
-	r := newFakeRunner(t).Answer(cronArgv, Output{Stdout: `[]`})
+	r := wpRunner(t).Answer(cronArgv, Output{Stdout: `[]`})
 
 	_, err := testSet(t, r).listCronEvents().Execute(context.Background(), nil)
 
 	require.NoError(t, err)
-	assert.NotContains(t, strings.Join(r.Calls[0].Argv, " "), "args")
+	assert.NotContains(t, strings.Join(r.Calls[1].Argv, " "), "args")
 }
 
 func TestListCronEventsUnreadableTimeKeepsTheEvent(t *testing.T) {
 	list := `[{"hook":"x","next_run_gmt":"soon","recurrence":""},{"hook":"y","next_run_gmt":"2026-12-21 18:00:00","recurrence":"1 day"}]`
-	r := newFakeRunner(t).Answer(cronArgv, Output{Stdout: list})
+	r := wpRunner(t).Answer(cronArgv, Output{Stdout: list})
 
 	res, err := testSet(t, r).listCronEvents().Execute(context.Background(), nil)
 
@@ -106,7 +106,7 @@ func TestListCronEventsUnreadableTimeKeepsTheEvent(t *testing.T) {
 
 func TestListCronEventsNextRunIsTheFirstReadableOne(t *testing.T) {
 	list := `[{"hook":"x","next_run_gmt":"","recurrence":"1 day"},{"hook":"x","next_run_gmt":"2026-12-21 18:00:00","recurrence":"1 day"}]`
-	r := newFakeRunner(t).Answer(cronArgv, Output{Stdout: list})
+	r := wpRunner(t).Answer(cronArgv, Output{Stdout: list})
 
 	res, err := testSet(t, r).listCronEvents().Execute(context.Background(), nil)
 
@@ -116,7 +116,7 @@ func TestListCronEventsNextRunIsTheFirstReadableOne(t *testing.T) {
 
 func TestListCronEventsNone(t *testing.T) {
 	for _, out := range []string{`[]`, loginBanner + `[]`} {
-		r := newFakeRunner(t).Answer(cronArgv, Output{Stdout: out})
+		r := wpRunner(t).Answer(cronArgv, Output{Stdout: out})
 
 		res, err := testSet(t, r).listCronEvents().Execute(context.Background(), nil)
 
@@ -132,7 +132,7 @@ func TestListCronEventsNone(t *testing.T) {
 // work: it must fail, not report an empty schedule.
 func TestListCronEventsWithoutJSONFails(t *testing.T) {
 	for _, out := range []string{``, "\n", loginBanner, `[{"hook":"a_hook",`} {
-		r := newFakeRunner(t).Answer(cronArgv, Output{Stdout: out})
+		r := wpRunner(t).Answer(cronArgv, Output{Stdout: out})
 
 		res, err := testSet(t, r).listCronEvents().Execute(context.Background(), nil)
 
@@ -146,7 +146,7 @@ func TestListCronEventsLimitsTheContent(t *testing.T) {
 	for i := 0; i < 1000; i++ {
 		rows = append(rows, fmt.Sprintf(`{"hook":"acme_a_rather_long_hook_name_%04d","next_run_gmt":"2026-12-21 18:00:00","recurrence":"1 day"}`, i))
 	}
-	r := newFakeRunner(t).Answer(cronArgv, Output{Stdout: "[" + strings.Join(rows, ",") + "]"})
+	r := wpRunner(t).Answer(cronArgv, Output{Stdout: "[" + strings.Join(rows, ",") + "]"})
 
 	res, err := testSet(t, r).listCronEvents().Execute(context.Background(), nil)
 
@@ -158,13 +158,13 @@ func TestListCronEventsLimitsTheContent(t *testing.T) {
 
 func TestListCronEventsErrors(t *testing.T) {
 	t.Run("command fails", func(t *testing.T) {
-		r := newFakeRunner(t).Answer(cronArgv, Output{ExitCode: 1, Stderr: "Error: boom"})
+		r := wpRunner(t).Answer(cronArgv, Output{ExitCode: 1, Stderr: "Error: boom"})
 		_, err := testSet(t, r).listCronEvents().Execute(context.Background(), nil)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "boom")
 	})
 	t.Run("bad output", func(t *testing.T) {
-		r := newFakeRunner(t).Answer(cronArgv, Output{Stdout: `nope`})
+		r := wpRunner(t).Answer(cronArgv, Output{Stdout: `nope`})
 		_, err := testSet(t, r).listCronEvents().Execute(context.Background(), nil)
 		require.Error(t, err)
 	})

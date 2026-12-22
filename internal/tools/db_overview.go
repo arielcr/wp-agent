@@ -114,7 +114,11 @@ func (s *Set) optionList(ctx context.Context) ([]optionEntry, error) {
 func (s *Set) readOptions(ctx context.Context, flags ...string) ([]optionEntry, error) {
 	sub := append([]string{"option", "list"}, flags...)
 	sub = append(sub, "--fields=option_name,size_bytes,autoload")
-	out, err := s.run(ctx, Command{Argv: s.env.WP.Args(false, sub...), MaxOutput: maxOptionOutput})
+	wp, err := s.wp(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out, err := s.run(ctx, Command{Argv: wp.Args(false, sub...), MaxOutput: maxOptionOutput})
 	if err != nil {
 		return nil, err
 	}
@@ -151,7 +155,11 @@ func (s *Set) tableFacts(ctx context.Context) (*domain.TableFacts, string, error
 	if prefix == "" {
 		return nil, "", errors.New("the table prefix is not in wp-config.php, so the site's tables can't be told apart")
 	}
-	out, err := s.run(ctx, Command{Argv: s.env.WP.Args(false, "db", "size", "--tables", "--all-tables-with-prefix")})
+	wp, err := s.wp(ctx)
+	if err != nil {
+		return nil, prefix, err
+	}
+	out, err := s.run(ctx, Command{Argv: wp.Args(false, "db", "size", "--tables", "--all-tables-with-prefix")})
 	if err != nil {
 		return nil, prefix, err
 	}

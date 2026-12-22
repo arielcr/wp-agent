@@ -15,9 +15,12 @@ import (
 )
 
 var (
-	acme            = wpcli.Builder{Bin: "wp", Path: "/srv/acme"}
+	acme = wpcli.Builder{Bin: "wp", Path: "/srv/acme"}
+	// acmeCLI builds the commands that load WordPress, which run in WP-CLI's
+	// cli context: every fixture's WP-CLI takes --context.
+	acmeCLI         = wpcli.Builder{Bin: "wp", Path: "/srv/acme", CLIContext: true}
 	coreVersionArgv = acme.CoreVersion()
-	activeThemeArgv = acme.Args(false, "theme", "list", "--status=active", "--skip-update-check")
+	activeThemeArgv = acmeCLI.Args(false, "theme", "list", "--status=active", "--skip-update-check")
 )
 
 // strictSet is a Set with --strict-read-only.

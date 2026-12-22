@@ -111,18 +111,22 @@ func (s *Set) readExtensions(ctx context.Context, noun string) (extensionList, e
 	if err != nil {
 		return extensionList{}, withStep("read the WP-CLI information", err)
 	}
+	wp, err := s.wp(ctx)
+	if err != nil {
+		return extensionList{}, err
+	}
 
 	sub := []string{noun, "list"}
 	loadCode := !s.env.StrictReadOnly
 	if s.env.StrictReadOnly {
 		sub = append(sub, "--skip-update-check")
 	}
-	out, err := s.run(ctx, Command{Argv: s.env.WP.Args(loadCode, sub...), Timeout: updateCheckTimeout})
+	out, err := s.run(ctx, Command{Argv: wp.Args(loadCode, sub...), Timeout: updateCheckTimeout})
 	var crash string
 	var fatal *siteFatalError
 	if loadCode && errors.As(err, &fatal) {
 		crash = fatal.PHP
-		out, err = s.run(ctx, Command{Argv: s.env.WP.Args(false, sub...), Timeout: updateCheckTimeout})
+		out, err = s.run(ctx, Command{Argv: wp.Args(false, sub...), Timeout: updateCheckTimeout})
 	}
 	var rows []extensionRow
 	if err == nil {
