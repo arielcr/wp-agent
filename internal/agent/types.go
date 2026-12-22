@@ -106,6 +106,10 @@ type Request struct {
 	System   string
 	Tools    []ToolSpec
 	Messages []Message
+	// MaxOutputTokens caps the answer's output tokens, thinking included: what
+	// is left of the token budget. Zero means no cap from the loop. A model
+	// adapter uses its own default when that is lower, or when this is zero.
+	MaxOutputTokens int64
 }
 
 // StopReason says why the model stopped generating.
@@ -135,8 +139,12 @@ type Response struct {
 // Limits bound a run. A zero field means no limit.
 type Limits struct {
 	MaxIterations int
-	MaxTokens     int64
-	Timeout       time.Duration
+	// MaxTokens is the token budget for billable usage: input, output and cache
+	// writes. It is checked before every call, and a call may write only what
+	// is left. Its new input is known only afterwards, so it can pass the
+	// budget by that much.
+	MaxTokens int64
+	Timeout   time.Duration
 }
 
 // ToolEvent reports one finished tool call, failed or not.

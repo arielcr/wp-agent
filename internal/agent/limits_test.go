@@ -51,7 +51,7 @@ func TestRunWarnsBeforeLimit(t *testing.T) {
 			want: []ToolResult{{CallID: "2", Content: "data"}, {CallID: "3", Content: "data\n\n" + LastStepNotice}},
 		},
 		{
-			name: "tokens", limits: Limits{MaxTokens: 100}, usage: domain.Usage{Input: 50, Output: 40}, noticeAt: 1,
+			name: "tokens", limits: Limits{MaxTokens: 100_000}, usage: domain.Usage{Input: 50_000, Output: 40_000}, noticeAt: 1,
 			want: []ToolResult{{CallID: "1", Content: "data\n\n" + LastStepNotice}},
 		},
 		{
@@ -87,11 +87,11 @@ func TestRunWarnsBeforeLimit(t *testing.T) {
 func TestRunDoesNotWarnWhenThereIsRoom(t *testing.T) {
 	tool := &fakeTool{name: "t", result: Result{Content: "data"}}
 	model := &scriptedModel{t: t, responses: []Response{
-		withUsage(callResponse(call("1", "t")), domain.Usage{Input: 89}),
+		withUsage(callResponse(call("1", "t")), domain.Usage{Input: 89_000}),
 		callResponse(call("2", "t")),
 		textResponse("end"),
 	}}
-	l := newLoopWith(t, Config{Model: model, Tools: []Tool{tool}, Limits: Limits{MaxIterations: 4, MaxTokens: 100, Timeout: time.Hour}})
+	l := newLoopWith(t, Config{Model: model, Tools: []Tool{tool}, Limits: Limits{MaxIterations: 4, MaxTokens: 100_000, Timeout: time.Hour}})
 
 	out := l.Run(context.Background(), "sys", "audit")
 
@@ -109,7 +109,7 @@ func TestRunEndsWithTheReasonOfTheLimitAfterTheLastCall(t *testing.T) {
 		want   string
 	}{
 		{name: "iteration limit", limits: Limits{MaxIterations: 2}, want: "iteration limit"},
-		{name: "token budget", limits: Limits{MaxTokens: 100}, first: domain.Usage{Input: 95}, want: "token budget"},
+		{name: "token budget", limits: Limits{MaxTokens: 100_000}, first: domain.Usage{Input: 95_000}, want: "token budget"},
 		{name: "timeout", limits: Limits{Timeout: time.Minute}, sleep: 55 * time.Second, want: "timeout"},
 	}
 	for _, tt := range tests {
@@ -133,20 +133,130 @@ func TestRunEndsWithTheReasonOfTheLimitAfterTheLastCall(t *testing.T) {
 	}
 }
 
-func TestRunAllowsOneMoreCallEvenWhenUsageJumpsPastTheBudget(t *testing.T) {
+// TestRunMakesNoCallOnceTheBudgetIsUsed checks that the token budget is firm:
+// once billable usage reaches it, no further call is made, not even one that
+// was announced as the last.
+func TestRunMakesNoCallOnceTheBudgetIsUsed(t *testing.T) {
+	tests := []struct {
+		name   string
+		limits Limits
+		first  Response
+	}{
+		{
+			name: "exactly the budget", limits: Limits{MaxTokens: 100_000},
+			first: withUsage(callResponse(call("1", "t")), domain.Usage{Input: 60_000, Output: 40_000}),
+		},
+		{
+			name: "one turn jumps past it", limits: Limits{MaxTokens: 100_000},
+			first: withUsage(callResponse(call("1", "t")), domain.Usage{Input: 10, CacheWrite: 150_000, Output: 900}),
+		},
+		{
+			name: "the next call would be the last by iterations", limits: Limits{MaxIterations: 2, MaxTokens: 100_000},
+			first: withUsage(callResponse(call("1", "t")), domain.Usage{Input: 120_000}),
+		},
+		{
+			name: "a turn that ends without a call is not asked to finish", limits: Limits{MaxTokens: 100_000},
+			first: withUsage(textResponse("first"), domain.Usage{Input: 100_000}),
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tool := &fakeTool{name: "t", result: Result{Content: "data"}}
+			// Only one response: a second call fails the test.
+			model := &scriptedModel{t: t, responses: []Response{tt.first}}
+			l := newLoopWith(t, Config{Model: model, Tools: []Tool{tool}, Limits: tt.limits, FinishPrompt: "Submit."})
+
+			out := l.Run(context.Background(), "sys", "audit")
+
+			assert.Len(t, model.requests, 1, "no call past the budget")
+			assert.Equal(t, "token budget", out.Reason)
+			assert.False(t, out.Done)
+			assert.Equal(t, 1, out.Iterations)
+			assert.Equal(t, tt.first.Usage, out.Usage)
+			assert.Len(t, tool.params, len(tt.first.Message.Calls), "the calls of the turn still run")
+		})
+	}
+}
+
+// TestRunCapsOutputAtWhatIsLeft checks that each call may write only what is
+// left of the token budget, so the last call can't pass it with its output.
+func TestRunCapsOutputAtWhatIsLeft(t *testing.T) {
+	turn := domain.Usage{Input: 10, CacheWrite: 8_000, Output: 32_000} // 40,010 billable
+	tool := &fakeTool{name: "t", result: Result{Content: "data"}}
 	submit := &fakeTool{name: "submit_report", result: Result{Done: true}}
-	other := &fakeTool{name: "t"}
 	model := &scriptedModel{t: t, responses: []Response{
-		withUsage(callResponse(call("1", "t")), domain.Usage{Input: 500}),
-		withUsage(callResponse(call("2", "submit_report")), domain.Usage{Input: 500}),
+		withUsage(callResponse(call("1", "t")), turn),
+		withUsage(callResponse(call("2", "t")), turn),
+		callResponse(call("3", "submit_report")),
 	}}
-	l := newLoopWith(t, Config{Model: model, Tools: []Tool{submit, other}, Limits: Limits{MaxTokens: 100}})
+	l := newLoopWith(t, Config{Model: model, Tools: []Tool{tool, submit}, Limits: Limits{MaxTokens: 100_000}})
 
 	out := l.Run(context.Background(), "sys", "audit")
 
 	assert.True(t, out.Done)
-	assert.Empty(t, out.Reason)
-	assert.Len(t, model.requests, 2)
+	require.Len(t, model.requests, 3)
+	var caps []int64
+	for _, req := range model.requests {
+		caps = append(caps, req.MaxOutputTokens)
+	}
+	assert.Equal(t, []int64{100_000, 59_990, 19_980}, caps, "the cap shrinks with what is left")
+	assert.NotContains(t, lastResultContent(model.requests[2]), LastStepNotice, "80% used: no notice yet")
+}
+
+func TestRunWithoutABudgetLeavesTheCapToTheModel(t *testing.T) {
+	tool := &fakeTool{name: "t", result: Result{Content: "data"}}
+	model := &scriptedModel{t: t, responses: []Response{
+		withUsage(callResponse(call("1", "t")), domain.Usage{Input: 1 << 40}),
+		textResponse("end"),
+	}}
+
+	newLoop(t, model, tool).Run(context.Background(), "sys", "audit")
+
+	require.Len(t, model.requests, 2)
+	for _, req := range model.requests {
+		assert.Zero(t, req.MaxOutputTokens)
+	}
+}
+
+// TestRunNeedsRoomForAUsefulAnswer checks the floor of the output cap: with
+// less than 1,024 tokens of the budget left, a call couldn't even finish a
+// short report, so the run ends instead.
+func TestRunNeedsRoomForAUsefulAnswer(t *testing.T) {
+	t.Run("1,023 left", func(t *testing.T) {
+		tool := &fakeTool{name: "t", result: Result{Content: "data"}}
+		model := &scriptedModel{t: t, responses: []Response{withUsage(callResponse(call("1", "t")), domain.Usage{Input: 98_977})}}
+		l := newLoopWith(t, Config{Model: model, Tools: []Tool{tool}, Limits: Limits{MaxTokens: 100_000}})
+
+		out := l.Run(context.Background(), "sys", "audit")
+
+		assert.Len(t, model.requests, 1)
+		assert.Equal(t, "token budget", out.Reason)
+	})
+	t.Run("1,024 left", func(t *testing.T) {
+		tool := &fakeTool{name: "t", result: Result{Content: "data"}}
+		model := &scriptedModel{t: t, responses: []Response{
+			withUsage(callResponse(call("1", "t")), domain.Usage{Input: 98_976}),
+			textResponse("end"),
+		}}
+		l := newLoopWith(t, Config{Model: model, Tools: []Tool{tool}, Limits: Limits{MaxTokens: 100_000}})
+
+		out := l.Run(context.Background(), "sys", "audit")
+
+		require.Len(t, model.requests, 2, "the last call is made")
+		assert.Equal(t, int64(1_024), model.requests[1].MaxOutputTokens)
+		assert.Contains(t, lastResultContent(model.requests[1]), LastStepNotice)
+		assert.Equal(t, "token budget", out.Reason)
+	})
+	t.Run("a budget under the floor makes no call", func(t *testing.T) {
+		model := &scriptedModel{t: t}
+		l := newLoopWith(t, Config{Model: model, Limits: Limits{MaxTokens: 1_000}})
+
+		out := l.Run(context.Background(), "sys", "audit")
+
+		assert.Empty(t, model.requests)
+		assert.Equal(t, "token budget", out.Reason)
+		assert.Zero(t, out.Iterations)
+	})
 }
 
 func TestRunWithoutLimitsNeverWarns(t *testing.T) {
@@ -234,15 +344,15 @@ func TestRunFinishPromptRespectsLimits(t *testing.T) {
 	})
 	t.Run("the finish prompt is the last call by token budget", func(t *testing.T) {
 		model := &scriptedModel{t: t, responses: []Response{
-			withUsage(textResponse("first"), domain.Usage{Input: 100}),
+			withUsage(textResponse("first"), domain.Usage{Input: 95_000}),
 			textResponse("second"),
 		}}
-		l := newLoopWith(t, Config{Model: model, FinishPrompt: "Submit.", Limits: Limits{MaxTokens: 100}})
+		l := newLoopWith(t, Config{Model: model, FinishPrompt: "Submit.", Limits: Limits{MaxTokens: 100_000}})
 
 		out := l.Run(context.Background(), "sys", "audit")
 
-		assert.Len(t, model.requests, 2, "the finish prompt itself is the last call and is still allowed")
-		assert.Equal(t, "second", out.Text)
+		require.Len(t, model.requests, 2, "the finish prompt itself is the last call and is still allowed")
+		assert.Equal(t, int64(5_000), model.requests[1].MaxOutputTokens)
 		assert.Equal(t, "token budget", out.Reason)
 	})
 }
@@ -250,14 +360,16 @@ func TestRunFinishPromptRespectsLimits(t *testing.T) {
 func TestCacheReadsDontCountTowardsBudget(t *testing.T) {
 	tool := &fakeTool{name: "t", result: Result{Content: "data"}}
 	model := &scriptedModel{t: t, responses: []Response{
-		withUsage(callResponse(call("1", "t")), domain.Usage{Input: 10, CacheRead: 100000}),
+		withUsage(callResponse(call("1", "t")), domain.Usage{Input: 10_000, CacheRead: 1_000_000}),
 		textResponse("end"),
 	}}
-	l := newLoopWith(t, Config{Model: model, Tools: []Tool{tool}, Limits: Limits{MaxTokens: 100}})
+	l := newLoopWith(t, Config{Model: model, Tools: []Tool{tool}, Limits: Limits{MaxTokens: 100_000}})
 
 	out := l.Run(context.Background(), "sys", "audit")
 
+	require.Len(t, model.requests, 2)
 	assert.Equal(t, "data", lastResultContent(model.requests[1]))
+	assert.Equal(t, int64(90_000), model.requests[1].MaxOutputTokens, "cache reads don't shrink the cap")
 	assert.Empty(t, out.Reason)
 }
 

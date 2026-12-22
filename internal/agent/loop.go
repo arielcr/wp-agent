@@ -92,8 +92,8 @@ func (r *run) markFinal(reason string) {
 // request builds a Request with its own copy of the history and the tool
 // specs. A model that edits the slices it receives cannot change the loop's
 // own history, which has to stay append-only.
-func (r *run) request(specs []ToolSpec) Request {
-	return Request{System: r.system, Tools: slices.Clone(specs), Messages: slices.Clone(r.history)}
+func (r *run) request(specs []ToolSpec, maxOutput int64) Request {
+	return Request{System: r.system, Tools: slices.Clone(specs), Messages: slices.Clone(r.history), MaxOutputTokens: maxOutput}
 }
 
 // record adds a model response to the outcome totals.
@@ -126,7 +126,14 @@ func (l *Loop) Run(ctx context.Context, system, first string) Outcome {
 			r.out.Reason = reason
 			return r.out
 		}
-		resp, err := l.cfg.Model.Next(ctx, r.request(l.specs))
+		// The budget is firm: no call once it is used up, and none may write
+		// more than what is left of it.
+		maxOutput, ok := l.outputCap(r)
+		if !ok {
+			r.out.Reason = reasonTokens
+			return r.out
+		}
+		resp, err := l.cfg.Model.Next(ctx, r.request(l.specs, maxOutput))
 		if err != nil {
 			r.out.Reason = modelErrorReason(ctx, err)
 			return r.out

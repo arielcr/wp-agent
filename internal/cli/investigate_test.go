@@ -138,6 +138,33 @@ func TestAuditModelFlags(t *testing.T) {
 	assert.Contains(t, stdout, "\n  Incomplete: iteration limit. The findings and the exit code don't depend on it.\n")
 }
 
+// TestAuditTokenBudgetIsFirm runs an audit whose model uses every output token
+// it may: each request asks for what is left of the budget, and none is sent
+// once the budget is used up.
+func TestAuditTokenBudgetIsFirm(t *testing.T) {
+	s := newStubSite(t)
+	config, err := os.ReadFile(s.config)
+	require.NoError(t, err)
+	budget := s.write("budget.yaml", "limits:\n  max_tokens: 100000\n"+string(config))
+	api := newFakeClaude(t,
+		spending(1, 8_000, 32_000),
+		spending(2, 4_000, 32_000),
+		spending(3, 4_000, 23_980),
+	)
+
+	code, stdout, stderr := runCLI(t.Context(), "audit", "--config", budget)
+
+	assert.Equal(t, 1, code, stderr)
+	require.Equal(t, 3, api.count(), "no request once the budget is used up")
+	for i, want := range []int64{32_000, 32_000, 23_980} {
+		assert.Equal(t, want, api.request(i).MaxTokens, "request %d", i)
+	}
+	// 40,010 and 36,010 billable, then the last answer may write the 23,980
+	// that are left: only its new input, 4,010, passes the budget.
+	assert.Contains(t, stdout, "\n  Incomplete: token budget. The findings and the exit code don't depend on it.\n"+
+		"  claude-sonnet-5-5 took 3 turns and 104,010 tokens, plus 24,000 read from the cache.\n")
+}
+
 func TestAuditNeedsCredentials(t *testing.T) {
 	s := newStubSite(t)
 	dir := testenv.IsolateAnthropic(t)

@@ -79,8 +79,9 @@ func (f *fakeClaude) request(i int) apiRequest {
 
 // apiRequest is the part of a Messages API request the tests read.
 type apiRequest struct {
-	Model  string `json:"model"`
-	System []struct {
+	Model     string `json:"model"`
+	MaxTokens int64  `json:"max_tokens"`
+	System    []struct {
 		Text string `json:"text"`
 	} `json:"system"`
 	Tools []struct {
@@ -120,6 +121,31 @@ event: message_stop
 data: {"type":"message_stop"}
 
 `, id, name, partial)
+}
+
+// spending is the event stream of an answer that calls list_plugins and uses
+// the given new input, written to the cache, and output. Answer id reads
+// 8,000 tokens from the cache for each answer before it.
+func spending(id, cacheWrite, output int) string {
+	return fmt.Sprintf(`event: message_start
+data: {"type":"message_start","message":{"id":"msg_%[1]d","type":"message","role":"assistant","model":"claude-sonnet-5-5","content":[],"stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":10,"cache_creation_input_tokens":%[2]d,"cache_read_input_tokens":%[3]d,"output_tokens":1}}}
+
+event: content_block_start
+data: {"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"toolu_%[1]d","name":"list_plugins","input":{}}}
+
+event: content_block_delta
+data: {"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{}"}}
+
+event: content_block_stop
+data: {"type":"content_block_stop","index":0}
+
+event: message_delta
+data: {"type":"message_delta","delta":{"stop_reason":"tool_use","stop_sequence":null},"usage":{"output_tokens":%[4]d}}
+
+event: message_stop
+data: {"type":"message_stop"}
+
+`, id, cacheWrite, (id-1)*8_000, output)
 }
 
 // refusal is the event stream of an answer that the model declined.

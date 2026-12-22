@@ -254,6 +254,37 @@ func TestRequestBody(t *testing.T) {
 	assert.NotContains(t, fields, "tool_choice", "forced tool choice is a 400 on current models")
 }
 
+// TestRequestMaxTokens checks that the loop's output cap, what is left of the
+// token budget, reaches max_tokens, and never raises the adapter's own cap.
+func TestRequestMaxTokens(t *testing.T) {
+	tests := []struct {
+		name string
+		cap  int64
+		want int64
+	}{
+		{"no cap from the loop", 0, 32000},
+		{"less left than the default", 5_000, 5_000},
+		{"the floor", 1_024, 1_024},
+		{"exactly the default", 32_000, 32000},
+		{"more left than the default", 90_000, 32000},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			api := newFakeAPI(t, stream(t, "text.sse"))
+			_, err := api.model(Config{}).Next(context.Background(), agent.Request{
+				Messages: []agent.Message{userText("Hi")}, MaxOutputTokens: tt.cap,
+			})
+			require.NoError(t, err)
+
+			var body struct {
+				MaxTokens int64 `json:"max_tokens"`
+			}
+			require.NoError(t, json.Unmarshal(api.request(0).body, &body))
+			assert.Equal(t, tt.want, body.MaxTokens)
+		})
+	}
+}
+
 func TestRequestModelAndEffort(t *testing.T) {
 	api := newFakeAPI(t, stream(t, "text.sse"))
 	_, err := api.model(Config{Model: "claude-opus-5-5", Effort: "high"}).

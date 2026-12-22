@@ -284,6 +284,15 @@ func TestInvestigationIncomplete(t *testing.T) {
 			limits: agent.Limits{MaxIterations: 1}, reason: "iteration limit",
 		},
 		{
+			name: "token budget",
+			model: func(t *testing.T) *scriptedModel {
+				spent := calls("list_plugins", `{}`)
+				spent.Usage = domain.Usage{Input: 10, CacheWrite: 60_000, Output: 40_000}
+				return script(t, spent)
+			},
+			limits: agent.Limits{MaxTokens: 100_000}, reason: "token budget",
+		},
+		{
 			name:  "no report",
 			model: func(t *testing.T) *scriptedModel { return script(t, says("PHP is old."), says("")) },
 			// It was asked once to submit and answered with nothing.

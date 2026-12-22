@@ -28,7 +28,8 @@ const (
 	// DefaultEffort is the effort used when Config sets none.
 	DefaultEffort = "medium"
 
-	// maxTokens caps one answer. Streaming makes a large cap safe.
+	// maxTokens caps one answer, unless the request asks for less: the loop
+	// gives what is left of the token budget. Streaming makes a large cap safe.
 	maxTokens = 32000
 	// maxRetries is how many times the SDK retries a 408, 409, 429 or 5xx
 	// answer or a failed connection, with its own backoff and retry-after.

@@ -36,7 +36,7 @@ func (m *Model) params(req agent.Request) (sdk.BetaMessageNewParams, error) {
 	}
 	p := sdk.BetaMessageNewParams{
 		Model:     m.model,
-		MaxTokens: maxTokens,
+		MaxTokens: outputCap(req.MaxOutputTokens),
 		Tools:     tools,
 		Messages:  msgs,
 		// Automatic caching: the breakpoint goes on the last block and moves
@@ -57,6 +57,15 @@ func (m *Model) params(req agent.Request) (sdk.BetaMessageNewParams, error) {
 		p.System = []sdk.BetaTextBlockParam{{Text: req.System, CacheControl: sdk.NewBetaCacheControlEphemeralParam()}}
 	}
 	return p, nil
+}
+
+// outputCap is the max_tokens of a request: the loop's cap when it is lower
+// than the adapter's own, which applies otherwise.
+func outputCap(loopCap int64) int64 {
+	if loopCap > 0 && loopCap < maxTokens {
+		return loopCap
+	}
+	return maxTokens
 }
 
 // toolParams describes the tools. Every tool is strict, so the API holds the

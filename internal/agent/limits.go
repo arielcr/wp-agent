@@ -34,6 +34,11 @@ const (
 	warnTimeoutPercent = 10
 )
 
+// minOutputTokens is the smallest output cap a call is made with. With less of
+// the token budget left, the model couldn't even finish a short report, so the
+// run ends instead.
+const minOutputTokens = 1024
+
 // callVerdict says what the limits allow for the next model call.
 type callVerdict struct {
 	// allowed is false when the run has to end now.
@@ -46,12 +51,15 @@ type callVerdict struct {
 
 // checkLimits decides whether another model call is allowed and whether it
 // must be the last one. It only reads the run, and applies to a run that is
-// not final yet: once a last call has been announced it is always allowed, even
-// if usage has jumped past the budget since, and the caller handles that.
+// not final yet. The token budget is checked again right before every call,
+// the announced last one included: see outputCap.
 func (l *Loop) checkLimits(r *run) callVerdict {
 	lim := l.cfg.Limits
 	if lim.MaxIterations > 0 && r.out.Iterations >= lim.MaxIterations {
 		return callVerdict{reason: reasonIterations}
+	}
+	if _, ok := l.outputCap(r); !ok {
+		return callVerdict{reason: reasonTokens}
 	}
 
 	var reason string
@@ -67,6 +75,26 @@ func (l *Loop) checkLimits(r *run) callVerdict {
 		return callVerdict{allowed: true}
 	}
 	return callVerdict{allowed: true, last: true, reason: reason}
+}
+
+// outputCap returns the output cap of the next model call, and whether the
+// token budget allows the call at all. Billable usage counts input, output and
+// cache writes, but not cache reads. The call may write only what is left of
+// the budget, and is not made when less than minOutputTokens is left. Without
+// a budget the cap is zero, which leaves it to the model adapter.
+//
+// The budget can still be passed by the new input of the call, such as tool
+// results and history written to the cache, which is known only after it.
+func (l *Loop) outputCap(r *run) (int64, bool) {
+	budget := l.cfg.Limits.MaxTokens
+	if budget == 0 {
+		return 0, true
+	}
+	left := budget - r.out.Usage.Billable()
+	if left < minOutputTokens {
+		return 0, false
+	}
+	return left, true
 }
 
 // interruption returns the reason the run must stop because ctx is done, or
