@@ -10,15 +10,20 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/arielcr/wp-agent/internal/testenv"
 )
 
 // TestMain lets a test run this binary as if it were wp-agent, to test what
-// only a process has: signals and a closed standard output.
+// only a process has: signals and a closed standard output. That process gets
+// the environment its test chose. The tests themselves run without the
+// machine's Claude credentials, so none can find a key or a profile and bill
+// its owner.
 func TestMain(m *testing.M) {
 	if os.Getenv("WP_AGENT_TEST_EXECUTE") == "1" {
 		os.Exit(Execute())
 	}
-	os.Exit(m.Run())
+	os.Exit(testenv.IsolateAnthropicMain(m))
 }
 
 // command returns wp-agent as a process of its own, with an audit to run.

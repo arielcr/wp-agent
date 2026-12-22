@@ -4,7 +4,9 @@
 package testenv
 
 import (
+	"fmt"
 	"os"
+	"strings"
 	"testing"
 )
 
@@ -55,8 +57,49 @@ func IsolateAnthropic(t testing.TB) (configDir string) {
 		}
 	}
 	dir := t.TempDir()
-	for _, name := range []string{"ANTHROPIC_CONFIG_DIR", "XDG_CONFIG_HOME", "HOME", "USERPROFILE", "APPDATA"} {
+	for _, name := range configDirVars {
 		t.Setenv(name, dir)
 	}
 	return dir
+}
+
+// configDirVars name the directories where the SDK looks for a profile: its
+// own config directory, then the XDG and home directories (on Windows,
+// %APPDATA%; USERPROFILE is Windows' home).
+var configDirVars = []string{"ANTHROPIC_CONFIG_DIR", "XDG_CONFIG_HOME", "HOME", "USERPROFILE", "APPDATA"}
+
+// IsolateAnthropicMain runs the tests of m without the machine's Claude
+// credentials, and returns their exit code. Call it from TestMain in every
+// package whose tests can build a Claude client:
+//
+//	func TestMain(m *testing.M) { os.Exit(testenv.IsolateAnthropicMain(m)) }
+//
+// Before any test runs, it unsets every ANTHROPIC_* variable and points
+// ANTHROPIC_CONFIG_DIR, XDG_CONFIG_HOME and HOME (USERPROFILE and APPDATA on
+// Windows) at a new empty directory, which it removes afterwards. No test can
+// then find a key or an `ant auth login` profile, whether it isolates itself
+// or not. A test that needs one of the variables sets it itself.
+func IsolateAnthropicMain(m interface{ Run() int }) int {
+	for _, kv := range os.Environ() {
+		name, _, _ := strings.Cut(kv, "=")
+		if strings.HasPrefix(strings.ToUpper(name), "ANTHROPIC_") {
+			if err := os.Unsetenv(name); err != nil {
+				fmt.Fprintf(os.Stderr, "testenv: unset %s: %v\n", name, err)
+				return 1
+			}
+		}
+	}
+	dir, err := os.MkdirTemp("", "wp-agent-test-")
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "testenv: %v\n", err)
+		return 1
+	}
+	defer func() { _ = os.RemoveAll(dir) }()
+	for _, name := range configDirVars {
+		if err := os.Setenv(name, dir); err != nil {
+			fmt.Fprintf(os.Stderr, "testenv: set %s: %v\n", name, err)
+			return 1
+		}
+	}
+	return m.Run()
 }

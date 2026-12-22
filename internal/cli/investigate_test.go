@@ -1,7 +1,11 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
+	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -163,6 +167,49 @@ func TestAuditTokenBudgetIsFirm(t *testing.T) {
 	// that are left: only its new input, 4,010, passes the budget.
 	assert.Contains(t, stdout, "\n  Incomplete: token budget. The findings and the exit code don't depend on it.\n"+
 		"  claude-sonnet-5-5 took 3 turns and 104,010 tokens, plus 24,000 read from the cache.\n")
+}
+
+// TestTestsCantFindTheMachinesCredentials runs an audit with a model, without a
+// fake and without isolating itself. TestMain has hidden the machine's own
+// credentials, such as an `ant auth login` profile, so it stops with the
+// no-credentials error. In case that ever breaks, the default transport, which
+// the SDK's client copies, dials nothing but loopback addresses, so the test
+// can't reach the real API.
+func TestTestsCantFindTheMachinesCredentials(t *testing.T) {
+	s := newStubSite(t)
+	dialed := loopbackOnly(t)
+
+	code, stdout, stderr := runCLI(t.Context(), "audit", "--config", s.config)
+
+	assert.Equal(t, 2, code, stderr)
+	assert.Empty(t, stdout)
+	assert.Contains(t, stderr, "no Claude API credentials were found")
+	assert.Empty(t, s.calls(), "it stops before connecting")
+	assert.Empty(t, *dialed, "nothing was dialed")
+}
+
+// loopbackOnly replaces http.DefaultTransport for the rest of the test with a
+// copy that uses no proxy and refuses to dial anything but a loopback address.
+// It returns the addresses it was asked to dial.
+func loopbackOnly(t *testing.T) *[]string {
+	t.Helper()
+	var dialed []string
+	saved := http.DefaultTransport
+	transport, ok := saved.(*http.Transport)
+	require.True(t, ok, "http.DefaultTransport is a %T", saved)
+	guard := transport.Clone()
+	guard.Proxy = nil
+	dialer := &net.Dialer{}
+	guard.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		dialed = append(dialed, addr)
+		if host, _, err := net.SplitHostPort(addr); err != nil || !net.ParseIP(host).IsLoopback() {
+			return nil, fmt.Errorf("test: refused to dial %q", addr)
+		}
+		return dialer.DialContext(ctx, network, addr)
+	}
+	http.DefaultTransport = guard
+	t.Cleanup(func() { http.DefaultTransport = saved })
+	return &dialed
 }
 
 func TestAuditNeedsCredentials(t *testing.T) {
