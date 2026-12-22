@@ -25,8 +25,9 @@ const (
 	// up to 20 iterations and 200,000 tokens, so the default has to be
 	// affordable to try.
 	DefaultModel = "claude-sonnet-5-5"
-	// DefaultEffort is the effort used when Config sets none.
-	DefaultEffort = "medium"
+	// DefaultEffort is the effort used when Config sets none. At medium,
+	// claude-sonnet-5-5 tended to submit its report after one round of tools.
+	DefaultEffort = "high"
 
 	// maxTokens caps one answer, unless the request asks for less: the loop
 	// gives what is left of the token budget. Streaming makes a large cap safe.

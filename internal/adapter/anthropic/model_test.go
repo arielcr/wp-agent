@@ -220,7 +220,7 @@ func TestRequestBody(t *testing.T) {
 	  "max_tokens": 32000,
 	  "stream": true,
 	  "cache_control": {"type": "ephemeral"},
-	  "output_config": {"effort": "medium"},
+	  "output_config": {"effort": "high"},
 	  "fallbacks": "default",
 	  "system": [{"type": "text", "text": "You investigate WordPress findings.", "cache_control": {"type": "ephemeral"}}],
 	  "tools": [

@@ -18,10 +18,12 @@ import (
 // maxFileSize is the largest config file we read.
 const maxFileSize = 1 << 20
 
-// Defaults, used for every key the file leaves out.
+// Defaults, used for every key the file leaves out. The effort is high
+// because at medium claude-sonnet-5-5 tended to submit its report after one
+// round of tools.
 const (
 	defaultModel         = "claude-sonnet-5-5"
-	defaultEffort        = "medium"
+	defaultEffort        = "high"
 	defaultMaxIterations = 20
 	defaultMaxTokens     = 200_000
 	defaultTimeout       = 10 * time.Minute

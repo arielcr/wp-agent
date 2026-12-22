@@ -270,7 +270,7 @@ type Rule struct {
 ### 4.3 Anthropic adapter
 
 - Official Go SDK (`anthropic-sdk-go/v2`), Messages API, with streaming accumulated inside the adapter.
-- Default model `claude-sonnet-5-5` at `medium` effort. An audit can use up to 20 iterations and 200,000 tokens, so the default has to be affordable to try. `claude-opus-5-5` is available through the config or `--model`.
+- Default model `claude-sonnet-5-5` at `high` effort. An audit can use up to 20 iterations and 200,000 tokens, so the default has to be affordable to try. The effort is `high` because at `medium` the model tended to submit its report after one round of tools. `claude-opus-5-5` is available through the config or `--model`.
 - Prompt caching on the system prompt, the tools and the conversation tail.
 - **Refusals:** safety classifiers can decline security-related content, and an audit full of error logs is exactly that. The adapter turns on server-side fallback (beta), so another model answers inside the same call. That model is billed at its own price, and the README says so. If that is refused too, the loop gets a typed refusal and the investigation is marked incomplete. **(call)**
 - Retries are the SDK's. Credentials use the SDK's own resolution, so `ANTHROPIC_API_KEY` and an `ant auth login` session both work.

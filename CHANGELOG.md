@@ -16,6 +16,7 @@ First public version.
 - Connections over the system `ssh` (one shared connection per run) and over `docker exec`.
 - Tools: `site_info`, `check_core_updates`, `list_plugins`, `list_themes`, `db_overview`, `list_cron_events`, `read_error_log`, `http_check`, `list_autoloaded_options`, `find_in_code` and `submit_report`.
 - `--strict-read-only`, which skips the update refresh and the loading of plugins and the theme.
+- The model and its effort in the config: `claude-sonnet-5-5` at effort `high` by default, because at `medium` it tended to submit its report after one round of tools.
 - Limits on iterations, tokens and time, in the config. Iterations and time also have flags.
 - Output sanitizing: secrets masked, control characters removed, sizes limited.
 - A Docker demo site with planted problems, which the README's sample output comes from.

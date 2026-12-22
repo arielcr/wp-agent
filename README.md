@@ -175,7 +175,7 @@ The config file chooses programs and files on your servers, so on Unix wp-agent 
 
 | Key | Meaning |
 |---|---|
-| `model.name`, `model.effort` | The Claude model (default `claude-sonnet-5-5`) and its effort: `low`, `medium` (default), `high`, `xhigh` or `max` |
+| `model.name`, `model.effort` | The Claude model (default `claude-sonnet-5-5`) and its effort: `low`, `medium`, `high` (default), `xhigh` or `max`. The default is `high` because at `medium` the model tended to submit its report after one round of tools |
 | `limits.max_iterations` | Most model turns, at least 2 (default 20) |
 | `limits.max_tokens` | Tokens the model may use, not counting input read from the prompt cache (default 200,000). See [Cost](#cost) for how it is checked |
 | `limits.timeout` | Total time, counted from when the connection is open, baseline included (default 10m). The investigation needs at least 1 minute of it after the checks, or it is skipped |

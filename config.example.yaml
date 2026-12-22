@@ -6,9 +6,11 @@
 # programs and files on your servers. A symlink to the file is fine: the checks
 # apply to the real file and its directory, and notes are found next to it.
 
+# The effort is high by default, because at medium claude-sonnet-5-5 tended
+# to submit its report after one round of tools.
 model:
   name: claude-sonnet-5-5   # claude-opus-5-5 is available too
-  effort: medium            # low, medium, high, xhigh or max
+  effort: high              # low, medium, high, xhigh or max
 
 # Bounds for one run. max_iterations must be at least 2, and the others
 # greater than 0.

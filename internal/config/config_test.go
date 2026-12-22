@@ -72,7 +72,7 @@ func TestLoad_defaults(t *testing.T) {
 	cfg, err := loadString(t, minimalSite)
 	require.NoError(t, err)
 
-	assert.Equal(t, Model{Name: "claude-sonnet-5-5", Effort: "medium"}, cfg.Model)
+	assert.Equal(t, Model{Name: "claude-sonnet-5-5", Effort: "high"}, cfg.Model)
 	assert.Equal(t, Limits{MaxIterations: 20, MaxTokens: 200_000, Timeout: 10 * time.Minute}, cfg.Limits)
 }
 
