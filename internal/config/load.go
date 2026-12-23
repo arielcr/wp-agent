@@ -262,6 +262,24 @@ func load(path string, owned bool) (*source, error) {
 	return &source{path: path, dir: dir, f: f}, nil
 }
 
+// CheckText decodes and validates data as the text of the global config file
+// at path, with the same function Load uses, so that init can find what Load
+// would refuse before it asks for anything. It reads no file.
+func CheckText(path string, data []byte) error {
+	f, err := parse(path, data)
+	if err != nil {
+		return err
+	}
+	if problems := f.validate(); len(problems) > 0 {
+		return problemsError(path, problems)
+	}
+	return nil
+}
+
+// CheckDir is the check that Load makes on the directory of a config file: it
+// refuses one that anyone can write to, unless it has the sticky bit.
+func CheckDir(dir string) error { return checkDirMode(dir) }
+
 // loadProject reads, parses and checks the project file. global is the
 // global file, nil when there is none, and globalPath where it is or would be.
 func loadProject(path string, global *source, globalPath string) (*source, error) {

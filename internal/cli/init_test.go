@@ -771,6 +771,38 @@ func TestInitFindsAConfigItCannotChangeBeforeAsking(t *testing.T) {
 		assert.NotContains(t, out, "Transport")
 		assert.Equal(t, existingConfig, h.read())
 	})
+	t.Run("a quoted sites key", func(t *testing.T) {
+		h := newInitTest(t)
+		const quoted = "\"sites\":\n  one:\n    url: https://one.example.com\n    transport: ssh\n    ssh: {host: one}\n    path: /srv/one\n"
+		h.write(quoted, 0o600)
+
+		out, err := h.run(initOptions{}, acmeAnswers)
+
+		e := requireExit(t, err, exitUsage, kindConfig)
+		assert.Contains(t, e.Error(), "sites")
+		assert.Contains(t, out, "Site name")
+		assert.NotContains(t, out, "Transport")
+		assert.Zero(t, h.conn.opened)
+		assert.Equal(t, quoted, h.read())
+	})
+	t.Run("a config directory that anyone can write to", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("Windows has no such mode")
+		}
+		h := newInitTest(t)
+		dir := filepath.Dir(h.path)
+		require.NoError(t, os.Mkdir(dir, 0o700))
+		require.NoError(t, os.Chmod(dir, 0o777)) //nolint:gosec // A directory that anyone can write to is the point.
+
+		out, err := h.run(initOptions{}, acmeAnswers)
+
+		e := requireExit(t, err, exitUsage, kindConfig)
+		assert.Contains(t, e.Error(), "chmod o-w")
+		assert.Contains(t, out, "Site name")
+		assert.NotContains(t, out, "Transport")
+		assert.Zero(t, h.conn.opened)
+		assert.NoFileExists(t, h.path)
+	})
 }
 
 // A directory that init created for a file it then removed goes too, if it is

@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -157,8 +158,18 @@ func runInit(ctx context.Context, opts initOptions, deps initDeps, stdin io.Read
 	created := missingDirs(filepath.Dir(target))
 	canChange := func(name string, replace bool) error {
 		probe := siteAnswers{Name: name, Transport: config.TransportSSH, Host: "placeholder", Path: "/", URL: "https://example.com"}
-		if _, err := addSite(string(original), probe, replace); err != nil {
+		text, err := addSite(string(original), probe, replace)
+		if err != nil {
 			return configError(err)
+		}
+		// What Load would refuse is found now, with Load's own checks.
+		if err := config.CheckText(path, []byte(text)); err != nil {
+			return configError(fmt.Errorf("%w\n%s", err, handEdit))
+		}
+		for _, d := range existingDirs(path, target) {
+			if err := config.CheckDir(d); err != nil {
+				return configError(err)
+			}
 		}
 		if err := checkWritable(filepath.Dir(target)); err != nil {
 			return configError(fmt.Errorf("can't write the config file %s: %w", path, err))
@@ -335,6 +346,22 @@ func missingDirs(dir string) []string {
 		}
 		dir = parent
 	}
+}
+
+// existingDirs are the directories that Load checks for a config file, the
+// one of the link and the one of the file it points to, when they exist.
+func existingDirs(path, target string) []string {
+	var dirs []string
+	link, err := filepath.Abs(path)
+	if err != nil {
+		link = path
+	}
+	for _, d := range []string{filepath.Dir(target), filepath.Dir(link)} {
+		if _, err := os.Stat(d); err == nil && !slices.Contains(dirs, d) {
+			dirs = append(dirs, d)
+		}
+	}
+	return dirs
 }
 
 // checkWritable checks that a file can be created in dir, or in the nearest
