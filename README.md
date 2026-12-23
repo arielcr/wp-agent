@@ -1,10 +1,6 @@
+<p><a name="banner"><img alt="wp-agent: an AI agent for WordPress sites, written in Go. A terminal shows wp-agent ask investigating why a site is slow." src="docs/assets/banner.png" width="100%"></a></p>
+
 <div align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo-dark.svg">
-    <img alt="wp-agent logo: a magnifying glass with a terminal prompt in its lens" src="docs/assets/logo-light.svg" width="128" height="128">
-  </picture>
-  <h1>wp-agent</h1>
-  <p>An AI agent for WordPress sites, written in Go.</p>
 
 [![CI](https://github.com/arielcr/wp-agent/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/arielcr/wp-agent/actions/workflows/ci.yml)
 [![Latest release](https://img.shields.io/github/v/release/arielcr/wp-agent)](https://github.com/arielcr/wp-agent/releases/latest)
