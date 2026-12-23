@@ -8,7 +8,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"runtime/debug"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/arielcr/wp-agent/internal/domain"
@@ -274,8 +276,9 @@ func (l *Loop) runCall(ctx context.Context, iteration int, call ToolCall) callOu
 	if len(params) == 0 {
 		params = json.RawMessage(`{}`)
 	}
+	event := ToolEvent{Iteration: iteration, Name: call.Name, Params: params}
 	start := time.Now()
-	res, err := l.execute(ctx, call.Name, params)
+	res, err := l.execute(ctx, &event)
 	elapsed := time.Since(start)
 
 	out := ToolResult{CallID: call.ID, Content: res.Content}
@@ -287,15 +290,17 @@ func (l *Loop) runCall(ctx context.Context, iteration int, call ToolCall) callOu
 		"iteration", iteration, "tool", call.Name, "params", string(params),
 		"duration", elapsed, "result_bytes", len(out.Content),
 	}
+	if event.Mutating {
+		attrs = append(attrs, "mutating", true)
+	}
 	if err != nil {
 		attrs = append(attrs, "error", err)
 	}
 	l.log.Debug("tool call", attrs...)
 	if l.cfg.OnTool != nil {
-		l.cfg.OnTool(ToolEvent{
-			Iteration: iteration, Name: call.Name, Params: params,
-			Summary: res.Summary, Warn: res.Warn, NotRun: res.NotRun, Err: err, Duration: elapsed,
-		})
+		event.Summary, event.Warn, event.NotRun = res.Summary, res.Warn, res.NotRun
+		event.Err, event.Duration = err, elapsed
+		l.cfg.OnTool(event)
 	}
 	return callOutcome{
 		result:   out,
@@ -304,18 +309,24 @@ func (l *Loop) runCall(ctx context.Context, iteration int, call ToolCall) callOu
 	}
 }
 
-// execute finds and runs the named tool.
-func (l *Loop) execute(ctx context.Context, name string, params json.RawMessage) (Result, error) {
-	tool, ok := l.tools[name]
+// execute finds and runs the tool that e names, with e's parameters. A
+// mutating tool runs only once approve allows it, and e records what the
+// approval saw.
+func (l *Loop) execute(ctx context.Context, e *ToolEvent) (Result, error) {
+	tool, ok := l.tools[e.Name]
 	if !ok {
-		return Result{}, &domain.ToolError{Kind: domain.KindUnknownTool, Message: fmt.Sprintf("unknown tool %q", name)}
+		return Result{}, &domain.ToolError{Kind: domain.KindUnknownTool, Message: fmt.Sprintf("unknown tool %q", e.Name)}
 	}
-	if tool.Permission() == domain.PermissionMutating && l.cfg.Approval == domain.ApprovalConfirm {
-		if err := l.confirm(ctx, tool, params); err != nil {
+	if tool.Permission() == domain.PermissionMutating {
+		e.Mutating = true
+		var err error
+		if e.Description, err = l.approve(ctx, tool, e.Params); err != nil {
+			// Never empty: an empty Denied means the call ran.
+			e.Denied = cmp.Or(strings.TrimPrefix(err.Error(), deniedPrefix), "it was not approved")
 			return Result{}, err
 		}
 	}
-	return Execute(ctx, l.log, tool, params)
+	return Execute(ctx, l.log, tool, e.Params)
 }
 
 // errorContent renders err as the compact JSON the model receives.
@@ -338,25 +349,108 @@ func errorContent(err error) string {
 	return string(bytes.TrimSpace(buf.Bytes()))
 }
 
+// describer is the optional method of a tool that says what a call would do,
+// for the approval and the report.
+type describer interface {
+	Describe(ctx context.Context, params json.RawMessage) (string, error)
+}
+
+// approve decides whether a mutating call may run, and returns what the call
+// would do. It returns a denied error, saying why, unless the call may run.
+//
+// Once ctx has ended, every mutating call is denied, in every mode, auto
+// included. ctx is checked first, so nothing is asked of the tool or the user
+// after Ctrl-C or the timeout, again right before the prompt, and again after
+// the answer, which is right before the call runs: a yes given as the run ends
+// still denies. After Ctrl-C the loop finishes its turn with the ended
+// context, and a mutating tool may not stop by itself on it.
+//
+// The call is described in every mode, so the report says what it did. A
+// description that fails, panics or is empty denies the call: nobody can
+// approve what they can't see.
+func (l *Loop) approve(ctx context.Context, tool Tool, params json.RawMessage) (string, error) {
+	if err := ended(ctx); err != nil {
+		return "", err
+	}
+	description, err := l.describe(ctx, tool, params)
+	if err != nil {
+		return "", denied("describing it failed", err)
+	}
+	if l.cfg.Approval == domain.ApprovalConfirm {
+		if err := l.confirm(ctx, Action{Tool: tool.Name(), Description: description, Params: params}); err != nil {
+			return description, err
+		}
+	}
+	return description, ended(ctx)
+}
+
+// describe returns what a call would do: the text of the tool's Describe
+// method, or the tool's own description when it has no such method. A
+// Describe that panics fails as a tool that panics does in Execute, and its
+// value is never shown.
+func (l *Loop) describe(ctx context.Context, tool Tool, params json.RawMessage) (text string, err error) {
+	d, ok := tool.(describer)
+	if !ok {
+		return tool.Description(), nil
+	}
+	defer func() {
+		if v := recover(); v != nil {
+			l.log.Debug("tool description panicked", "tool", tool.Name(), "panic_type", fmt.Sprintf("%T", v), "stack", string(debug.Stack()))
+			text, err = "", &domain.ToolError{
+				Kind:    domain.KindFailed,
+				Message: fmt.Sprintf("internal error in tool %q, please report it as a bug", tool.Name()),
+			}
+		}
+	}()
+	text, err = d.Describe(ctx, params)
+	if err == nil && strings.TrimSpace(text) == "" {
+		err = errors.New("the tool said nothing about what it would do")
+	}
+	return text, err
+}
+
 // confirm asks the user to approve a mutating call. It returns a denied
-// error, saying why, unless the user said yes.
-func (l *Loop) confirm(ctx context.Context, tool Tool, params json.RawMessage) error {
+// error, saying why, unless the user said yes while the run was live.
+func (l *Loop) confirm(ctx context.Context, a Action) error {
 	if l.cfg.Confirmer == nil {
 		return denied("no confirmer is configured to approve it", nil)
 	}
-	ok, err := l.cfg.Confirmer.Confirm(ctx, Action{Tool: tool.Name(), Description: tool.Description(), Params: params})
+	// Describing the call can take the last of the run's time.
+	if err := ended(ctx); err != nil {
+		return err
+	}
+	ok, err := l.cfg.Confirmer.Confirm(ctx, a)
 	switch {
+	case ctx.Err() != nil:
+		// Whatever the answer: it came too late.
+		return ended(ctx)
 	case err != nil:
-		return denied("the confirmation failed", err)
+		// The confirmer says why the user could not be asked.
+		return &domain.ToolError{Kind: domain.KindDenied, Message: strings.TrimSuffix(deniedPrefix, ": "), Err: err}
 	case !ok:
 		return denied("the user declined it", nil)
-	case ctx.Err() != nil:
-		return denied("time ran out or the run was cancelled while it waited for approval", ctx.Err())
 	default:
 		return nil
 	}
 }
 
+// ended returns the denial of a mutating call once ctx has ended, or nil while
+// it is live.
+func ended(ctx context.Context) error {
+	switch err := ctx.Err(); {
+	case err == nil:
+		return nil
+	case errors.Is(err, context.DeadlineExceeded):
+		return denied("time ran out", nil)
+	default:
+		return denied("the run was interrupted", nil)
+	}
+}
+
+// deniedPrefix starts the message of every call the approval denied, so the
+// model reads that nothing ran.
+const deniedPrefix = "this action was not run: "
+
 func denied(why string, err error) error {
-	return &domain.ToolError{Kind: domain.KindDenied, Message: "this action was not run: " + why, Err: err}
+	return &domain.ToolError{Kind: domain.KindDenied, Message: deniedPrefix + why, Err: err}
 }

@@ -18,6 +18,15 @@ type Model interface {
 }
 
 // Tool is something the model can call.
+//
+// A mutating tool may also have the method
+//
+//	Describe(ctx context.Context, params json.RawMessage) (string, error)
+//
+// which says what a call would do, such as the versions of an update. The loop
+// asks it before the approval, and its text is the Description of the Action
+// the user approves. A Describe that fails, panics or says nothing denies the
+// call. Without the method, the Description is the tool's own.
 type Tool interface {
 	Name() string
 	Description() string
@@ -30,14 +39,19 @@ type Tool interface {
 	Execute(ctx context.Context, params json.RawMessage) (Result, error)
 }
 
-// Confirmer asks the user to approve a mutating action.
+// Confirmer asks the user to approve a mutating action. It returns true only
+// when the user agreed. An error says why the user could not be asked, and
+// becomes the reason the call is denied. It must return soon after ctx ends:
+// whatever it answers then, the call is denied.
 type Confirmer interface {
 	Confirm(ctx context.Context, a Action) (bool, error)
 }
 
-// Action describes a mutating tool call waiting for approval.
+// Action describes a mutating tool call waiting for approval. Its texts come
+// from the tool and the model: a Confirmer cleans them before it shows them.
 type Action struct {
-	Tool        string
+	Tool string
+	// Description says what the call would do: see Tool.
 	Description string
 	Params      json.RawMessage
 }
@@ -160,6 +174,15 @@ type ToolEvent struct {
 	Warn, NotRun bool
 	Err          error
 	Duration     time.Duration
+	// Mutating is true for a call of a mutating tool that the run offers.
+	Mutating bool
+	// Description is what a mutating call would do, as the approval saw it:
+	// empty when the approval stopped it before asking the tool.
+	Description string
+	// Denied is why the approval stopped a mutating call before it ran, for
+	// the user, such as "the user declined it". It is empty when the call
+	// ran. Err is then the error the model got.
+	Denied string
 }
 
 // Config configures a Loop.
@@ -170,7 +193,9 @@ type Config struct {
 	// no Confirmer, those calls are denied.
 	Confirmer Confirmer
 	// Approval decides what happens to mutating tools: they are left out
-	// (read-only), run after the user agrees (confirm) or run freely (auto).
+	// (read-only), run after the user agrees (confirm) or run without asking
+	// (auto). In every mode, a mutating call is denied once the run's context
+	// has ended.
 	Approval domain.Approval
 	Limits   Limits
 	// FinishPrompt is sent once, as a user message, if the model ends its turn
