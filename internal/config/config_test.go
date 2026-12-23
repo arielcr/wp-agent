@@ -1,6 +1,7 @@
 package config
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -10,6 +11,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/arielcr/wp-agent/internal/domain"
 )
 
 const minimalSite = `
@@ -187,8 +190,9 @@ func TestLoad_invalid(t *testing.T) {
 		{"iterations negative", "limits:\n  max_iterations: -1\n", "max_iterations"},
 		{"tokens zero", "limits:\n  max_tokens: 0\n", "max_tokens"},
 		{
-			"tokens under one call's room", "limits:\n  max_tokens: 1023\n",
-			"limits.max_tokens must be at least 1024, not 1023: each model call needs room for 1024 tokens of output, so with less no call is made",
+			"tokens under one call's room", fmt.Sprintf("limits:\n  max_tokens: %d\n", domain.MinTokenBudget-1),
+			fmt.Sprintf("limits.max_tokens must be at least %d, not %d: each model call needs room for %d tokens of output, so with less no call is made",
+				domain.MinTokenBudget, domain.MinTokenBudget-1, domain.MinTokenBudget),
 		},
 		{"timeout zero", "limits:\n  timeout: 0s\n", "timeout"},
 		{"timeout negative", "limits:\n  timeout: -5m\n", "timeout"},
@@ -213,7 +217,7 @@ func TestLoad_valid(t *testing.T) {
 		{"ssh with user and host", site("    url: https://example.com/blog\n    transport: ssh\n    ssh:\n      host: deploy@example.com\n    path: /var/www/html\n")},
 		{"site name punctuation", "sites:\n  acme.staging_2-b:\n    url: http://localhost\n    transport: docker\n    docker:\n      container: c.1_a-b\n    path: /srv\n"},
 		{"all efforts", "model:\n  effort: xhigh\n"},
-		{"room for one call", "limits:\n  max_tokens: 1024\n"},
+		{"room for one call", fmt.Sprintf("limits:\n  max_tokens: %d\n", domain.MinTokenBudget)},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

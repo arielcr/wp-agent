@@ -19,6 +19,12 @@ type Usage struct {
 // Billable returns the tokens counted against the token budget.
 func (u Usage) Billable() int64 { return u.Input + u.Output + u.CacheWrite }
 
+// MinTokenBudget is the least of the token budget that a model call needs: the
+// smallest output cap a call is made with. With less of the budget left, the
+// model couldn't even finish a short report, so the loop makes no call, and
+// the config refuses a smaller budget.
+const MinTokenBudget = 1024
+
 // Investigation describes how the model's investigation went.
 type Investigation struct {
 	// Status is "complete", "incomplete" or "skipped".

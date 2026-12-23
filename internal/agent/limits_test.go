@@ -219,37 +219,39 @@ func TestRunWithoutABudgetLeavesTheCapToTheModel(t *testing.T) {
 }
 
 // TestRunNeedsRoomForAUsefulAnswer checks the floor of the output cap: with
-// less than 1,024 tokens of the budget left, a call couldn't even finish a
-// short report, so the run ends instead.
+// less than domain.MinTokenBudget tokens of the budget left, a call couldn't
+// even finish a short report, so the run ends instead.
 func TestRunNeedsRoomForAUsefulAnswer(t *testing.T) {
-	t.Run("1,023 left", func(t *testing.T) {
+	const budget = 100_000
+	t.Run("one token less than the floor left", func(t *testing.T) {
 		tool := &fakeTool{name: "t", result: Result{Content: "data"}}
-		model := &scriptedModel{t: t, responses: []Response{withUsage(callResponse(call("1", "t")), domain.Usage{Input: 98_977})}}
-		l := newLoopWith(t, Config{Model: model, Tools: []Tool{tool}, Limits: Limits{MaxTokens: 100_000}})
+		used := domain.Usage{Input: budget - (domain.MinTokenBudget - 1)}
+		model := &scriptedModel{t: t, responses: []Response{withUsage(callResponse(call("1", "t")), used)}}
+		l := newLoopWith(t, Config{Model: model, Tools: []Tool{tool}, Limits: Limits{MaxTokens: budget}})
 
 		out := l.Run(context.Background(), "sys", "audit")
 
 		assert.Len(t, model.requests, 1)
 		assert.Equal(t, "token budget", out.Reason)
 	})
-	t.Run("1,024 left", func(t *testing.T) {
+	t.Run("the floor left", func(t *testing.T) {
 		tool := &fakeTool{name: "t", result: Result{Content: "data"}}
 		model := &scriptedModel{t: t, responses: []Response{
-			withUsage(callResponse(call("1", "t")), domain.Usage{Input: 98_976}),
+			withUsage(callResponse(call("1", "t")), domain.Usage{Input: budget - domain.MinTokenBudget}),
 			textResponse("end"),
 		}}
-		l := newLoopWith(t, Config{Model: model, Tools: []Tool{tool}, Limits: Limits{MaxTokens: 100_000}})
+		l := newLoopWith(t, Config{Model: model, Tools: []Tool{tool}, Limits: Limits{MaxTokens: budget}})
 
 		out := l.Run(context.Background(), "sys", "audit")
 
 		require.Len(t, model.requests, 2, "the last call is made")
-		assert.Equal(t, int64(1_024), model.requests[1].MaxOutputTokens)
+		assert.Equal(t, int64(domain.MinTokenBudget), model.requests[1].MaxOutputTokens)
 		assert.Contains(t, lastResultContent(model.requests[1]), LastStepNotice)
 		assert.Equal(t, "token budget", out.Reason)
 	})
 	t.Run("a budget under the floor makes no call", func(t *testing.T) {
 		model := &scriptedModel{t: t}
-		l := newLoopWith(t, Config{Model: model, Limits: Limits{MaxTokens: 1_000}})
+		l := newLoopWith(t, Config{Model: model, Limits: Limits{MaxTokens: domain.MinTokenBudget - 1}})
 
 		out := l.Run(context.Background(), "sys", "audit")
 

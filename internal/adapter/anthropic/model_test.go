@@ -264,7 +264,7 @@ func TestRequestMaxTokens(t *testing.T) {
 	}{
 		{"no cap from the loop", 0, 32000},
 		{"less left than the default", 5_000, 5_000},
-		{"the floor", 1_024, 1_024},
+		{"the floor", domain.MinTokenBudget, domain.MinTokenBudget},
 		{"exactly the default", 32_000, 32000},
 		{"more left than the default", 90_000, 32000},
 	}

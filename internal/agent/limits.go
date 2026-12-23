@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"time"
+
+	"github.com/arielcr/wp-agent/internal/domain"
 )
 
 // LastStepNotice is appended to the last tool result before the final model
@@ -33,11 +35,6 @@ const (
 	warnTokenPercent   = 90
 	warnTimeoutPercent = 10
 )
-
-// minOutputTokens is the smallest output cap a call is made with. With less of
-// the token budget left, the model couldn't even finish a short report, so the
-// run ends instead.
-const minOutputTokens = 1024
 
 // callVerdict says what the limits allow for the next model call.
 type callVerdict struct {
@@ -80,7 +77,7 @@ func (l *Loop) checkLimits(r *run) callVerdict {
 // outputCap returns the output cap of the next model call, and whether the
 // token budget allows the call at all. Billable usage counts input, output and
 // cache writes, but not cache reads. The call may write only what is left of
-// the budget, and is not made when less than minOutputTokens is left. Without
+// the budget, and is not made when less than domain.MinTokenBudget is left. Without
 // a budget the cap is zero, which leaves it to the model adapter.
 //
 // The budget can still be passed by the new input of the call, such as tool
@@ -91,7 +88,7 @@ func (l *Loop) outputCap(r *run) (int64, bool) {
 		return 0, true
 	}
 	left := budget - r.out.Usage.Billable()
-	if left < minOutputTokens {
+	if left < domain.MinTokenBudget {
 		return 0, false
 	}
 	return left, true
