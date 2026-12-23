@@ -14,7 +14,9 @@ wp-agent reads YAML files that list your sites, the Claude model and the limits 
 
 The global file is optional when a project file exists. With neither, wp-agent says where the global file should be.
 
-To start from the example:
+To create the file by answering questions, run `wp-agent init`: it asks for the first site, tests the connection and writes the global file with mode 0600 (and its directory with 0700). On an existing file it adds the site under `sites:` and keeps your comments and order; if the name is taken it asks before replacing it. It never asks for a secret, and it doesn't ask for `wp_path`, `error_log`, `notes` or `http_auth`: add those by hand. It needs a terminal, so in a script or on a machine you reach only over a pipe, edit the file instead.
+
+To start from the example instead:
 
 ```sh
 mkdir -p ~/.config/wp-agent

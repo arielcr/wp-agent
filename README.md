@@ -77,9 +77,36 @@ bin/wp-agent audit --no-llm --site demo --config config.example.yaml
 
 The images and the cache plugins are pinned, so you should see the same kinds of findings as in the recording. Update data comes live from wordpress.org, so the versions that updates offer can differ. Then try `--strict-read-only`, `--verbose` or `--fail-on none`, and remove the demo with `make demo-down`.
 
+To set up your own site, run `wp-agent init`. It asks for the site's name, how to reach it (SSH or docker), the WordPress path on the server and the site's URL. It tests the connection with one read-only command, writes the global config file and tells you what to run next. It never asks for a password, key or token. See [`init`](#init).
+
 ## Usage
 
 `--site` can be left out when the config has only one site. Progress goes to standard error, and only the report goes to standard output. For scripts and CI, `--output json` writes the report as JSON: see [JSON output](docs/json-output.md).
+
+### `init`
+
+`wp-agent init` sets up your first site, or adds another, by asking five questions: the site's name, the transport (`ssh` or `docker`), the SSH host (an alias from `~/.ssh/config`, or `user@host`) or the container name, the WordPress path on the server and the site's URL.
+
+```text
+$ wp-agent init
+Site name: staging
+Transport, "ssh" or "docker" [ssh]: ssh
+SSH host, an alias from ~/.ssh/config or user@host: example-staging
+WordPress path on the server, such as /var/www/html: /var/www/html
+Site URL, such as https://example.com: https://staging.example.com
+Testing the connection to example-staging...
+Connected. WordPress 6.8.1 is at /var/www/html.
+
+Saved site "staging" to ~/.config/wp-agent/config.yaml.
+```
+
+- Each answer is checked with the same rules the config loader uses, and asked again with the reason when it is wrong, so `init` can't write a file that wp-agent then refuses.
+- The connection test runs `wp core version` and nothing else. If it fails, `init` shows the error and asks whether to save anyway; the default is no.
+- An existing file keeps its comments and order: the new site is added under `sites:`. If the name exists, `init` asks before replacing it, and only `y` or `yes` counts as a yes.
+- A new file is created with mode 0600, and a new directory with 0700. The file is written atomically, then loaded again: if wp-agent would refuse it, the original comes back.
+- It never calls a model, and never asks for or stores a secret. `wp_path`, `error_log`, `notes` and `http_auth` are not asked: the last message says how to add them.
+- It needs a terminal. With `--non-interactive`, or when standard input isn't a terminal, it exits with code 2 and names the file to edit instead.
+- `--config file` writes that file instead of the global one.
 
 ### `audit`
 
@@ -171,6 +198,7 @@ Only `audit` uses these two:
 ### Other commands
 
 - `wp-agent version` prints the version.
+- `wp-agent init` sets up a site: see [`init`](#init).
 - `wp-agent completion bash|zsh|fish|powershell` prints a shell completion script.
 
 ## Configuration
@@ -286,7 +314,7 @@ Only the rules' findings count. A failed or incomplete investigation never chang
 
 None of this exists in the latest release. Planned next:
 
-- **Configuration and automation:** `wp-agent init` to set up the first site interactively; guides for adding a tool and a rule.
+- **Configuration and automation:** guides for adding a tool and a rule.
 - **Releases:** binaries for macOS, Linux and Windows built with GoReleaser, and a Homebrew tap.
 - **A first mutating tool:** `update_plugin` in `ask`, behind approval modes (`--approval read-only|confirm|auto`), with a confirmation that shows the site, the plugin and both versions.
 
