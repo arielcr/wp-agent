@@ -117,7 +117,7 @@ func TestUpdatePluginRefusesWhatItCantUpdate(t *testing.T) {
 		{"another case", "3.0", `{"plugin":"Akismet"}`, `Akismet is not an installed plugin`, true},
 		{"no update", "3.0", `{"plugin":"hello"}`, `hello 1.7.2 has no update to install`, true},
 		{"up to date", "3.0", `{"plugin":"acme-gallery"}`, `acme-gallery 3.1.2 has no update to install`, true},
-		{"a drop-in", "3.0", `{"plugin":"advanced-cache.php"}`, `advanced-cache.php has no update to install`, true},
+		{"a drop-in", "3.0", `{"plugin":"advanced-cache.php"}`, `advanced-cache.php is a drop-in (status "dropin")`, true},
 		{"blocked", "3.0", `{"plugin":"acme-forms"}`, `the update of acme-forms to 2.0.0 is blocked: it needs PHP 8.4, so it can't be installed on this site`, true},
 		{"blocked, WP-CLI 2.12", "2.12", `{"plugin":"acme-forms"}`, `the update of acme-forms to 2.0.0 is blocked: it needs PHP 8.4`, true},
 		{"no plugin", "3.0", `{}`, `parameter "plugin" is required`, false},
@@ -128,6 +128,11 @@ func TestUpdatePluginRefusesWhatItCantUpdate(t *testing.T) {
 		{"a line break", "3.0", `{"plugin":"akismet\n"}`, `is not a plugin name`, false},
 		{"too long", "3.0", `{"plugin":"` + strings.Repeat("a", 81) + `"}`, `is longer than 80 characters`, false},
 		{"another parameter", "3.0", `{"plugin":"akismet","version":"5.1"}`, `unknown parameter "version"`, false},
+		// The prompt must show the plugin as it is, never "[redacted]".
+		{
+			"a name the report masks", "3.0", `{"plugin":"ghp_abcdefghijklmnopqrstuvwxyz0123456789"}`,
+			`the plugin's name looks like a secret, which wp-agent masks, so the question couldn't show it`, false,
+		},
 		{"not a string", "3.0", `{"plugin":["akismet"]}`, `parameter "plugin" must be of type string`, false},
 	}
 	for _, tt := range tests {
@@ -184,6 +189,34 @@ func TestUpdatePluginOfAnActivePlugin(t *testing.T) {
 	assert.Equal(t, "Update the plugin acme-gallery from 3.1.2 to 3.2.0.\n"+
 		"No backup is made. To go back: wp plugin install acme-gallery --version=3.1.2 --force (works only for plugins from WordPress.org).\n"+
 		"The plugin is active, so the site shows WordPress's maintenance page while it updates.", text)
+}
+
+// TestUpdatePluginUpdatesOnlyRegularPlugins: WordPress doesn't update
+// must-use plugins and drop-ins, so a row of one is refused even when it claims
+// an update. A plugin active on a whole network is updated.
+func TestUpdatePluginUpdatesOnlyRegularPlugins(t *testing.T) {
+	for _, tt := range []struct{ status, want string }{
+		{"must-use", `acme-loader is a must-use plugin (status "must-use"): update_plugin updates only active and inactive plugins`},
+		{"dropin", `acme-loader is a drop-in (status "dropin"): update_plugin updates only active and inactive plugins`},
+		{"broken", `acme-loader has the status "broken": update_plugin updates only active and inactive plugins`},
+		{"active-network", ""},
+	} {
+		t.Run(tt.status, func(t *testing.T) {
+			list := `[{"name":"acme-loader","status":"` + tt.status + `","update":"available","version":"1.0","update_version":"1.1"}]`
+			r := pluginRunner(t, "3.0").Answer(pluginListArgv, Output{Stdout: list})
+			tool := updateSet(r, nil).updatePlugin()
+
+			_, err := tool.Describe(context.Background(), []byte(`{"plugin":"acme-loader"}`))
+
+			if tt.want == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.Error(t, err)
+			assert.Equal(t, domain.KindInvalidParams, domain.KindOf(err))
+			assert.Contains(t, err.Error(), tt.want)
+		})
+	}
 }
 
 // TestUpdatePluginNeedsPlainVersions: the versions come from the site, and the

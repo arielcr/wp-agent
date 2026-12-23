@@ -15,6 +15,7 @@ import (
 	"github.com/arielcr/wp-agent/internal/agent"
 	"github.com/arielcr/wp-agent/internal/domain"
 	"github.com/arielcr/wp-agent/internal/format"
+	"github.com/arielcr/wp-agent/internal/sanitize"
 	"github.com/arielcr/wp-agent/internal/wpcli"
 )
 
@@ -219,6 +220,10 @@ func pluginParam(raw json.RawMessage) (string, error) {
 		return "", invalidParams("the plugin's name is longer than %d characters", maxSlug)
 	case !slugPattern.MatchString(p.Plugin):
 		return "", invalidParams("%q is not a plugin name: give the name as list_plugins shows it, such as \"akismet\"", p.Plugin)
+	case sanitize.Text(p.Plugin) != p.Plugin:
+		// The question would show "[redacted]" instead of the plugin.
+		return "", invalidParams("the plugin's name looks like a secret, which wp-agent masks, so the question couldn't show it: " +
+			"give the name as list_plugins shows it")
 	}
 	return p.Plugin, nil
 }
@@ -258,6 +263,15 @@ func (t *updatePlugin) find(ctx context.Context, slug string) (pluginUpdate, err
 		return pluginUpdate{}, invalidParams("%s is not an installed plugin. list_plugins gives their names", slug)
 	}
 	e := l.items[i]
+	switch e.Status {
+	case "active", "inactive", "active-network":
+	case "must-use":
+		return pluginUpdate{}, invalidParams("%s is a must-use plugin (status %q): %s", slug, e.Status, regularOnly)
+	case "dropin":
+		return pluginUpdate{}, invalidParams("%s is a drop-in (status %q): %s", slug, e.Status, regularOnly)
+	default:
+		return pluginUpdate{}, invalidParams("%s has the status %q: %s", slug, e.Status, regularOnly)
+	}
 	switch {
 	case e.block != nil:
 		why := needs(*e.block, e.met)
@@ -285,6 +299,9 @@ func (t *updatePlugin) find(ctx context.Context, slug string) (pluginUpdate, err
 	}
 	return u, nil
 }
+
+// regularOnly ends the refusal of a plugin that WordPress doesn't update.
+const regularOnly = "update_plugin updates only active and inactive plugins"
 
 // plainVersion reports whether v is a version number such as 5.7.2 or
 // 2.0.0-beta1, short enough to show.
