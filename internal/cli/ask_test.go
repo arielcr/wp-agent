@@ -278,3 +278,34 @@ func TestRulesClockIsFrozen(t *testing.T) {
 	assert.Equal(t, first, second, "the severity announced stays the same")
 	assert.Equal(t, first, third)
 }
+
+// TestStrictReadOnlyRefusesAnApprovalThatChanges: a run that promises no
+// writes can't offer a tool that writes, so ask refuses the combination before
+// anything connects. audit offers no such tool, so it takes both.
+func TestStrictReadOnlyRefusesAnApprovalThatChanges(t *testing.T) {
+	s := newStubSite(t)
+	for _, approval := range []string{"confirm", "auto"} {
+		t.Run("ask "+approval, func(t *testing.T) {
+			code, stdout, stderr := runCLI(t.Context(), "ask", "--strict-read-only", "--approval", approval, "--config", s.config, "q")
+
+			assert.Equal(t, 2, code)
+			assert.Empty(t, stdout)
+			assert.Contains(t, stderr, "wp-agent: --strict-read-only can't be combined with --approval "+approval+
+				": a run that promises not to write can't offer a tool that changes the site. Leave out one of them")
+			assert.Empty(t, s.calls(), "nothing connected")
+		})
+	}
+	t.Run("ask read-only", func(t *testing.T) {
+		newFakeClaude(t, toolUse(1, "submit_report", `{"summary":"Fine."}`))
+
+		code, _, stderr := runCLI(t.Context(), "ask", "--strict-read-only", "--approval", "read-only", "--config", s.config, "q")
+
+		assert.Equal(t, 0, code, stderr)
+	})
+	t.Run("audit auto", func(t *testing.T) {
+		code, _, stderr := runCLI(t.Context(), "audit", "--no-llm", "--strict-read-only", "--approval", "auto", "--config", s.config)
+
+		assert.Equal(t, 1, code, stderr)
+		assert.Contains(t, stderr, "--approval auto changes nothing in audit")
+	})
+}

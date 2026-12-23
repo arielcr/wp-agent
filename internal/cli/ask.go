@@ -67,7 +67,8 @@ progress to standard error.
 
 With --approval confirm or auto, ask also offers the tools that change the
 site: confirm asks you on standard error before each call, and the report lists
-every call and what came of it. Only --approval sets this.
+every call and what came of it. Only --approval sets this, and
+--strict-read-only can't be combined with confirm or auto.
 
 Exit codes:
   0  the model answered, whatever the findings (--fail-on is ignored)
@@ -111,8 +112,9 @@ func frozenRules(now func() time.Time) []rules.Rule {
 
 // runAsk answers one question about one site. The tools that change the site
 // are offered only when --approval allows it, and with confirm each call is
-// asked about on the terminal, or denied when the run can't ask. Every error
-// it returns is an *exitError.
+// asked about on the terminal, or denied when the run can't ask. With
+// --strict-read-only, --approval must be read-only. Every error it returns is
+// an *exitError.
 func runAsk(ctx context.Context, opts askOptions, question string, deps askDeps, stdout, stderr io.Writer) error {
 	// Cleaned first, as the run cleans it: a question of characters that
 	// cleaning removes, such as zero-width spaces, is empty.
@@ -123,6 +125,10 @@ func runAsk(ctx context.Context, opts askOptions, question string, deps askDeps,
 		return usageError(fmt.Errorf("the question has %d characters, over the limit of %d: shorten it", n, maxQuestionChars))
 	}
 	approval := domain.Approval(opts.approval)
+	if opts.strictReadOnly && approval != domain.ApprovalReadOnly {
+		return usageError(fmt.Errorf("--strict-read-only can't be combined with --approval %s: "+
+			"a run that promises not to write can't offer a tool that changes the site. Leave out one of them", approval))
+	}
 	if line := approvalNotice(approval, deps.interactive, deps.stderrTerminal); line != "" {
 		_, _ = fmt.Fprintln(stderr, line)
 	}
