@@ -188,6 +188,10 @@ func TestLoad_invalid(t *testing.T) {
 		{"iterations zero", "limits:\n  max_iterations: 0\n", "max_iterations"},
 		{"one iteration", "limits:\n  max_iterations: 1\n", "limits.max_iterations must be at least 2"},
 		{"iterations negative", "limits:\n  max_iterations: -1\n", "max_iterations"},
+		{"iterations not whole", "limits:\n  max_iterations: 2.5\n", ":2: limits.max_iterations must be a whole number, such as 20, not 2.5"},
+		{"iterations a float", "limits:\n  max_iterations: 3.0\n", "limits.max_iterations must be a whole number"},
+		{"iterations quoted", "limits:\n  max_iterations: '3'\n", "limits.max_iterations must be a whole number"},
+		{"tokens not whole", "limits:\n  max_tokens: 1.5e5\n", ":2: limits.max_tokens must be a whole number, such as 200000, not 1.5e5"},
 		{"tokens zero", "limits:\n  max_tokens: 0\n", "max_tokens"},
 		{
 			"tokens under one call's room", fmt.Sprintf("limits:\n  max_tokens: %d\n", domain.MinTokenBudget-1),

@@ -14,6 +14,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 - An investigation whose last answer was cut at the output cap that the token budget had shrunk ends with "token budget", not "output limit".
 - The config refuses `limits.max_tokens` under 1024, which would let the investigation make no model call at all.
+- `limits.max_iterations` and `limits.max_tokens` must be whole numbers. `2.5` used to be read as 2, and a quoted `'3'` as 3.
 - A failed `wp cli info` runs once per run. Every check that loads WordPress used to run it again over SSH before failing the same way. A timeout is still tried again by the next check.
 
 ## [0.1.0] - 2026-12-22

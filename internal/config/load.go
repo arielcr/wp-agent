@@ -6,12 +6,14 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
 	"time"
 
 	"github.com/goccy/go-yaml"
+	"github.com/goccy/go-yaml/ast"
 	"github.com/goccy/go-yaml/token"
 )
 
@@ -43,9 +45,9 @@ type fileModel struct {
 }
 
 type fileLimits struct {
-	MaxIterations *int    `yaml:"max_iterations"`
-	MaxTokens     *int64  `yaml:"max_tokens"`
-	Timeout       *string `yaml:"timeout"`
+	MaxIterations *maxIterations `yaml:"max_iterations"`
+	MaxTokens     *maxTokens     `yaml:"max_tokens"`
+	Timeout       *string        `yaml:"timeout"`
 }
 
 type fileSite struct {
@@ -72,6 +74,51 @@ type fileHTTPAuth struct {
 	UsernameEnv string `yaml:"username_env"`
 	PasswordEnv string `yaml:"password_env"`
 }
+
+// maxIterations and maxTokens are whole numbers in the file. Decoded as plain
+// integers, 2.5 would be read as 2 and '3' as 3.
+type (
+	maxIterations int64
+	maxTokens     int64
+)
+
+// UnmarshalYAML implements yaml.NodeUnmarshaler.
+func (v *maxIterations) UnmarshalYAML(n ast.Node) error {
+	return decodeWhole(n, "limits.max_iterations", defaultMaxIterations, (*int64)(v))
+}
+
+// UnmarshalYAML implements yaml.NodeUnmarshaler.
+func (v *maxTokens) UnmarshalYAML(n ast.Node) error {
+	return decodeWhole(n, "limits.max_tokens", defaultMaxTokens, (*int64)(v))
+}
+
+// decodeWhole reads a YAML integer into dst. Anything else, such as 2.5 or a
+// quoted number, is an error that names the key and gives an example.
+func decodeWhole(n ast.Node, key string, example int64, dst *int64) error {
+	if in, ok := n.(*ast.IntegerNode); ok {
+		switch v := in.Value.(type) {
+		case int64:
+			*dst = v
+			return nil
+		case uint64:
+			if v <= math.MaxInt64 {
+				*dst = int64(v)
+				return nil
+			}
+		}
+	}
+	return &nodeError{msg: fmt.Sprintf("%s must be a whole number, such as %d, not %s", key, example, n), tok: n.GetToken()}
+}
+
+// nodeError is an error at a place in the file. yamlError reads its line.
+type nodeError struct {
+	msg string
+	tok *token.Token
+}
+
+func (e *nodeError) Error() string          { return e.msg }
+func (e *nodeError) GetMessage() string     { return e.msg }
+func (e *nodeError) GetToken() *token.Token { return e.tok }
 
 // Load reads and validates one config file. An empty path means the global
 // file. A config that is a symlink is followed: notes are relative to the real
@@ -238,11 +285,11 @@ func (f *file) applyDefaults() {
 		f.Model.Effort = defaultEffort
 	}
 	if f.Limits.MaxIterations == nil {
-		v := defaultMaxIterations
+		v := maxIterations(defaultMaxIterations)
 		f.Limits.MaxIterations = &v
 	}
 	if f.Limits.MaxTokens == nil {
-		v := int64(defaultMaxTokens)
+		v := maxTokens(defaultMaxTokens)
 		f.Limits.MaxTokens = &v
 	}
 	if f.Limits.Timeout == nil {
@@ -251,14 +298,25 @@ func (f *file) applyDefaults() {
 	}
 }
 
+// clampInt converts v to an int, which is smaller on 32-bit systems.
+func clampInt(v int64) int {
+	switch {
+	case v > math.MaxInt:
+		return math.MaxInt
+	case v < math.MinInt:
+		return math.MinInt
+	}
+	return int(v)
+}
+
 // config converts a validated file. The timeout is known to parse.
 func (f file) config(path, dir string) Config {
 	timeout, _ := time.ParseDuration(*f.Limits.Timeout)
 	c := Config{
 		Model: Model{Name: f.Model.Name, Effort: f.Model.Effort},
 		Limits: Limits{
-			MaxIterations: *f.Limits.MaxIterations,
-			MaxTokens:     *f.Limits.MaxTokens,
+			MaxIterations: clampInt(int64(*f.Limits.MaxIterations)),
+			MaxTokens:     int64(*f.Limits.MaxTokens),
 			Timeout:       timeout,
 		},
 		Sites: make(map[string]Site, len(f.Sites)),
