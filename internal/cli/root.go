@@ -101,11 +101,20 @@ func newVersionCmd() *cobra.Command {
 	}
 }
 
-// version reports the version recorded in the build information: the module
+// buildVersion is set by the release build with
+// -ldflags "-X github.com/arielcr/wp-agent/internal/cli.buildVersion=v0.2.0".
+// It stays empty in every other build.
+var buildVersion string
+
+// version reports the version a release build set, such as "v0.2.0". Without
+// one it reports the version recorded in the build information: the module
 // version of a `go install` build, or a pseudo-version taken from version
 // control for a local build (Go 1.24 and later). It is "dev" only when no
 // build information exists or it carries no version.
 func version() string {
+	if buildVersion != "" {
+		return buildVersion
+	}
 	info, ok := debug.ReadBuildInfo()
 	if !ok || info.Main.Version == "" || info.Main.Version == "(devel)" {
 		return "dev"

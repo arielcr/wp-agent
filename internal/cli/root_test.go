@@ -46,3 +46,35 @@ func TestRootHelp(t *testing.T) {
 func TestRootShortHelpIsTheTagline(t *testing.T) {
 	assert.Equal(t, "An AI agent for WordPress sites, written in Go.", newRootCmd(io.Discard, io.Discard).Short)
 }
+
+func TestVersion(t *testing.T) {
+	tests := []struct {
+		name  string
+		build string
+		want  string
+	}{
+		{"a release sets the version", "v0.2.0", "v0.2.0"},
+		{"a snapshot is marked as one", "v0.2.0-SNAPSHOT-abc1234", "v0.2.0-SNAPSHOT-abc1234"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			old := buildVersion
+			t.Cleanup(func() { buildVersion = old })
+			buildVersion = tt.build
+			assert.Equal(t, tt.want, version())
+
+			var out bytes.Buffer
+			cmd := newRootCmd(&out, io.Discard)
+			cmd.SetArgs([]string{"version"})
+			require.NoError(t, cmd.Execute())
+			assert.Equal(t, "wp-agent "+tt.want+"\n", out.String())
+		})
+	}
+
+	t.Run("without a release version it falls back to the build information", func(t *testing.T) {
+		old := buildVersion
+		t.Cleanup(func() { buildVersion = old })
+		buildVersion = ""
+		assert.NotEmpty(t, version())
+	})
+}
