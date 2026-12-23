@@ -132,6 +132,21 @@ func runAsk(ctx context.Context, opts askOptions, question string, deps askDeps,
 	if line := approvalNotice(approval, deps.interactive, deps.stderrTerminal); line != "" {
 		_, _ = fmt.Fprintln(stderr, line)
 	}
+	if approval != domain.ApprovalReadOnly {
+		// ctx ends with the first Ctrl-C, after which a plugin update still
+		// runs to its end.
+		stderr = &syncWriter{w: stderr}
+		said := make(chan struct{})
+		stop := context.AfterFunc(ctx, func() {
+			_, _ = fmt.Fprintln(stderr, interruptNotice)
+			close(said)
+		})
+		defer func() {
+			if !stop() {
+				<-said // nothing writes after the run
+			}
+		}()
+	}
 	s, err := newSession(ctx, opts.sessionOptions(), deps.wire, stderr)
 	if err != nil {
 		return err

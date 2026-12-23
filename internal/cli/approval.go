@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"sync"
 
 	"github.com/arielcr/wp-agent/internal/adapter/terminal"
 	"github.com/arielcr/wp-agent/internal/agent"
@@ -80,7 +81,25 @@ const (
 	hiddenQuestionNotice = "Every change the model asks for will be denied: can't show the question: standard error isn't a terminal."
 	// autoNotice is what ask says once, at the start, with --approval auto.
 	autoNotice = "--approval auto: tools that change the site will run without asking you. The report lists every change."
+	// interruptNotice is what an ask that offers changes says at the first
+	// Ctrl-C: a plugin update that started runs to its end, so the run can
+	// take minutes to stop, and a second Ctrl-C ends the program.
+	interruptNotice = "Interrupted: finishing the current step. A plugin update runs to its end, up to 5 minutes. " +
+		"Press Ctrl-C again to quit without the report."
 )
+
+// syncWriter serializes writes to w: the notice of an interruption can come
+// at any time, while the run writes its progress.
+type syncWriter struct {
+	mu sync.Mutex
+	w  io.Writer
+}
+
+func (s *syncWriter) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.w.Write(p)
+}
 
 // approvalNotice is the line ask writes at the start for the approval mode,
 // or "" when it needs none.

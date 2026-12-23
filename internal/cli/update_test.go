@@ -170,3 +170,39 @@ func TestAskUpdateInterruptedBeforeItStartsIsDenied(t *testing.T) {
 	assert.Contains(t, stdout.String(), "Reason: The update did not run: the run had ended.\n")
 	assert.NotContains(t, stdout.String(), "may be before these changes")
 }
+
+// TestAskSaysOnCtrlCThatAnUpdateRunsToItsEnd: after Ctrl-C, a plugin update
+// runs to its end, up to 5 minutes, and the run reports afterwards. So an ask
+// that offers changes says so on standard error once, at the first signal.
+// One that offers none says nothing.
+func TestAskSaysOnCtrlCThatAnUpdateRunsToItsEnd(t *testing.T) {
+	for _, tt := range []struct {
+		approval     domain.Approval
+		call, params string
+		want         int
+	}{
+		{domain.ApprovalAuto, "update_plugin", `{"plugin":"akismet"}`, 1},
+		{domain.ApprovalReadOnly, "list_plugins", `{}`, 0},
+	} {
+		t.Run(tt.approval.String(), func(t *testing.T) {
+			s := newStubSite(t)
+			s.write("hang", "")
+			newFakeClaude(t, toolUse(1, tt.call, tt.params), toolUse(2, "submit_report", `{"summary":"Stopped."}`))
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			go func() {
+				s.waitFor("hanging")
+				cancel()
+			}()
+			deps := askDeps{wire: wire, mutating: (*tools.Set).Mutating, stdin: typed(), interactive: true, stderrTerminal: true}
+			opts := askOptions{config: s.config, approval: approvalFlag(tt.approval), failOn: failOnFlag(domain.SeverityCritical)}
+			var stdout, stderr bytes.Buffer
+
+			_ = runAsk(ctx, opts, "Update akismet.", deps, &stdout, &stderr)
+
+			t.Logf("stderr:\n%s", stderr.String())
+			assert.Equal(t, tt.want, strings.Count(stderr.String(), "Interrupted: finishing the current step. "+
+				"A plugin update runs to its end, up to 5 minutes. Press Ctrl-C again to quit without the report.\n"))
+		})
+	}
+}
