@@ -9,7 +9,7 @@ wp-agent audit --site staging --no-llm --output json | jq '.findings[] | select(
 ## What goes where
 
 - Standard output holds exactly one JSON document and a final newline, and nothing else. That holds when the run fails: you then get the [error document](#error-document) instead of a report. There are three exceptions:
-  - `--help` (and `help audit`) prints the help text on standard output and exits 0, with or without `--output json`.
+  - `audit --help` and the other `--help` forms print the help text on standard output and exits 0, with or without `--output json`.
   - A repeated `--output` uses the last value, so `--output json --output text` writes the text report when the run succeeds. When it fails, the error is still a JSON document, because wp-agent looks for `--output json` in the raw arguments.
   - `init` prints nothing on standard output when it succeeds, because it has no report. Its conversation goes to standard error. With `--output json`, a failure is an error document.
 - Progress and logs go to standard error as text, with or without `--output json`.
