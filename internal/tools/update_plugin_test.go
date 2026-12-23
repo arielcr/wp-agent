@@ -494,6 +494,8 @@ func TestUpdatePluginAfterwards(t *testing.T) {
 		want        []string
 		wantSummary string
 		wantWarn    bool
+		// notWant is text the error must not have.
+		notWant string
 	}{
 		{
 			name: "another version installed", get: new(gotVersion("5.0")), home: []int{200, 200},
@@ -542,12 +544,19 @@ func TestUpdatePluginAfterwards(t *testing.T) {
 				" Installed version now: 5.0. Home page: 200, as before the update. The cause: The command did not finish within 5m0s and was stopped."},
 		},
 		{
+			// The update may have finished on the host: its outcome is
+			// unknown, so the message says to check the version before going
+			// back. The kind ends the run.
 			name: "connection lost", fail: &domain.ToolError{Kind: domain.KindConnectionLost, Message: "The SSH connection to example-host was lost."},
 			get: &Output{}, home: []int{200, 200}, wantErr: domain.KindConnectionLost,
 			want: []string{
-				"The update of akismet from 5.0 to 5.7.2 failed, and no backup was made. " + akismetRestore,
+				"The outcome of the update of akismet from 5.0 to 5.7.2 is unknown: the connection to the site was lost while it ran, " +
+					"and the update may have finished on the server. " +
+					"Check the installed version first, with wp plugin get akismet --field=version, before you go back. " +
+					"No backup was made. " + akismetRestore,
 				"The cause: The SSH connection to example-host was lost.",
 			},
+			notWant: "failed",
 		},
 	}
 	for _, tt := range tests {
@@ -582,6 +591,9 @@ func TestUpdatePluginAfterwards(t *testing.T) {
 				assert.Equal(t, tt.wantErr, domain.KindOf(err))
 				for _, w := range tt.want {
 					assert.Contains(t, err.Error(), w)
+				}
+				if tt.notWant != "" {
+					assert.NotContains(t, err.Error(), tt.notWant)
 				}
 				var te *domain.ToolError
 				require.True(t, errors.As(err, &te))

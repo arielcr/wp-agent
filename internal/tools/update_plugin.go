@@ -401,17 +401,26 @@ func (u pluginUpdate) summary(installed string, versionErr error, after homeChec
 // failed is the error of an update that failed: the restore command, the
 // installed version and the home page come before the cause, so that a
 // record that cuts the message keeps them. It doesn't wrap the cause, so the
-// message is never replaced by one about the run's end. A lost connection
-// keeps its kind, which ends the run.
+// message is never replaced by one about the run's end.
+//
+// A lost connection keeps its kind, which ends the run. Its outcome is
+// unknown, not a failure: the update may have finished on the server, so the
+// message says to check the installed version before going back.
 func (u pluginUpdate) failed(cause error, installed string, versionErr error, before, after homeCheck) error {
-	kind := domain.KindFailed
+	rest := fmt.Sprintf("%s %s The cause: %s.", installedLine(installed, versionErr), homeLine(before, after), format.Clause(cause.Error()))
 	if domain.KindOf(cause) == domain.KindConnectionLost {
-		kind = domain.KindConnectionLost
+		return &domain.ToolError{
+			Kind: domain.KindConnectionLost,
+			Message: fmt.Sprintf("The outcome of the update of %s from %s to %s is unknown: the connection to the site was lost while it ran, "+
+				"and the update may have finished on the server. Check the installed version first, with wp plugin get %s --field=version, "+
+				"before you go back. No backup was made. %s %s",
+				u.slug, u.from, u.to, u.slug, u.restore(), rest),
+		}
 	}
 	return &domain.ToolError{
-		Kind: kind,
-		Message: fmt.Sprintf("The update of %s from %s to %s failed, and no backup was made. %s %s %s The cause: %s.",
-			u.slug, u.from, u.to, u.restore(), installedLine(installed, versionErr), homeLine(before, after), format.Clause(cause.Error())),
+		Kind: domain.KindFailed,
+		Message: fmt.Sprintf("The update of %s from %s to %s failed, and no backup was made. %s %s",
+			u.slug, u.from, u.to, u.restore(), rest),
 	}
 }
 

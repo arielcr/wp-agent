@@ -248,6 +248,25 @@ func TestAskRecordsEveryOutcome(t *testing.T) {
 			},
 		},
 		{
+			// A connection lost while the change ran leaves its outcome
+			// unknown: it may have finished, so the call is failed, and the
+			// kind still ends the run.
+			name: "the connection is lost while the change runs", approval: domain.ApprovalAuto,
+			tool: func() *changingTool {
+				c := newChangingTool("Update acme.")
+				c.fakeTool.err = &domain.ToolError{
+					Kind:    domain.KindConnectionLost,
+					Message: "The outcome of the update of acme from 1.2 to 1.3 is unknown: the connection to the site was lost while it ran.",
+				}
+				return c
+			},
+			confirm: &fakeConfirmer{},
+			want: domain.Action{
+				Tool: "update_plugin", Description: "Update acme.", Params: `{}`, Outcome: domain.ActionFailed,
+				Reason: "The outcome of the update of acme from 1.2 to 1.3 is unknown: the connection to the site was lost while it ran.",
+			},
+		},
+		{
 			name: "no answer", approval: domain.ApprovalConfirm,
 			tool:    func() *changingTool { return newChangingTool("Update acme.") },
 			confirm: &fakeConfirmer{err: errors.New("cannot ask for approval in a non-interactive run")},
