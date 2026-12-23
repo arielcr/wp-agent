@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-22
+
 ### Added
 
 - `--output json` on `audit` and `ask` writes the report as one JSON document, for scripts and CI. The schema is versioned (`"schema_version": 1`) and documented, with its compatibility promise, in [docs/json-output.md](docs/json-output.md). Severities are text, times are RFC 3339 in UTC, lists are `[]` and never `null`, and the model's text keeps to its own fields. When a run fails without a report, standard output holds a JSON error document with a stable `error.kind` (`usage`, `config`, `connection`, `interrupted` or `internal`) and the `exit_code`. Progress stays on standard error as text, and exit codes don't change. `--output` takes `text` (the default, unchanged) or `json`; anything else is a usage error.
@@ -13,7 +15,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - The project file is treated as untrusted, because it can come from a cloned repository. It can't set `wp_path`, `error_log` or `http_auth`. It can add sites but not replace yours: defining a site that the global file already has is a config error (exit code 2, kind `config`), even an identical one. It can lower `limits` but not raise them above the global file's values, or the defaults. When it adds the site in use, or names the model of a run that uses one, standard error says so in one line before anything connects.
 - On Unix, the global and project files, and a symlink to either, must belong to you or root, so another user can't plant one, as in a shared directory like `/tmp`. The file of `--config` is exempt.
 - Guides to [adding a tool](docs/adding-a-tool.md) and [adding a rule](docs/adding-a-rule.md), each followed literally on a scratch branch before it was published, and linked from `CONTRIBUTING.md`. A cron example in the README: a nightly `audit --no-llm --output json` that mails on exit code 1.
-- Releases are built by GoReleaser when a `v*.*.*` tag is pushed: archives for macOS, Linux and Windows on amd64 and arm64, a `checksums.txt` of SHA-256 sums, a changelog grouped by commit type, and a Homebrew cask in `arielcr/homebrew-tap`. `wp-agent version` prints the release tag, such as `v0.2.0`. `make release-check` and `make snapshot` try the configuration without publishing anything, and CI checks it on pushes to `main` and on pull requests.
+- Releases are built by GoReleaser when a `v*.*.*` tag is pushed: archives for macOS, Linux and Windows on amd64 and arm64, a `checksums.txt` of SHA-256 sums, release notes taken from this changelog, and a Homebrew cask in `arielcr/homebrew-tap`. `wp-agent version` prints the release tag, such as `v0.2.0`. `make release-check` and `make snapshot` try the configuration without publishing anything, and CI checks it on pushes to `main` and on pull requests.
 
 ### Changed
 
@@ -54,5 +56,6 @@ First public version.
 
 - Approval modes and `update_plugin`.
 
-[Unreleased]: https://github.com/arielcr/wp-agent/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/arielcr/wp-agent/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/arielcr/wp-agent/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/arielcr/wp-agent/releases/tag/v0.1.0
