@@ -423,7 +423,7 @@ No changes to content, configuration or code. Two documented exceptions:
 
 ### 7.6 Configuration
 
-Precedence: flags, environment (`WP_AGENT_MODEL`, `WP_AGENT_EFFORT`, `WP_AGENT_SITE`, `WP_AGENT_MAX_ITERATIONS`, `WP_AGENT_TIMEOUT`), `./.wp-agent.yaml`, then `~/.config/wp-agent/config.yaml` (XDG), then the defaults. Sites merge by name. A project entry replaces the global entry with the same name. The project file is looked up in the working directory only, never in its parents, and the global file is optional when a project file exists. `--config` replaces both files and counts as the global one. An invalid variable is a usage error that names it.
+Precedence: flags, environment (`WP_AGENT_MODEL`, `WP_AGENT_EFFORT`, `WP_AGENT_SITE`, `WP_AGENT_MAX_ITERATIONS`, `WP_AGENT_TIMEOUT`), `./.wp-agent.yaml`, then `~/.config/wp-agent/config.yaml` (XDG), then the defaults. Sites merge by name, and a project file may not define a site the global file has (see the project-file rules below). The project file is looked up in the working directory only, never in its parents, and the global file is optional when a project file exists. `--config` replaces both files and counts as the global one. An invalid variable is a config error (kind `config`, exit 2) that names it.
 
 ```yaml
 model:
@@ -453,9 +453,9 @@ sites:
 A project config can come from a cloned repository, so it is treated as untrusted **(call)**:
 
 - `wp_path`, `error_log` and `http_auth` are accepted only in the global config. Otherwise a cloned repository could choose a program or file on a server you can reach, or send a password to a URL it controls. In a project config they are an error.
-- A project site replaces the global one entirely, so it can't inherit those settings with a different URL.
+- A project file may add sites but may not define one that the global config already has, even an identical one: it is a config error that names the site. Otherwise a cloned repository could send an audit of one of your sites somewhere else, or pair its URL with your settings.
 - It can lower `limits.max_iterations`, `max_tokens` and `timeout`, but not raise them above the global config's values, or the defaults where the global config doesn't set them **(call)**: a cloned repository must not make a run spend more of the user's money or time than the user's own config allows. A higher value is an error that names the key, both values and the global file. Flags and `WP_AGENT_*` variables are the user's own choice, and may raise them.
-- When it defines the site in use, or names the model of a run that uses one, stderr says so in one line before anything connects, such as `Using site staging (ssh deploy@example.com, /var/www/html, https://example.com) and model claude-sonnet-5-5 from ./.wp-agent.yaml` **(call)**, with the transport and the SSH host or container, the WordPress path and the URL of the site in parentheses, so a cloned repository can't silently send an audit elsewhere. Nothing is printed when it chose neither.
+- When it adds the site in use, or names the model of a run that uses one, stderr says so in one line before anything connects, such as `Using site staging (ssh deploy@example.com, /var/www/html, https://example.com) and model claude-sonnet-5-5 from ./.wp-agent.yaml` **(call)**, with the transport and the SSH host or container, the WordPress path and the URL of the site in parentheses, so a cloned repository can't silently send an audit elsewhere. Nothing is printed when it chose neither.
 - `notes` must be inside the directory of the config file that names it, and has a size limit.
 - Host and container names are validated and can't start with `-`.
 - No setting runs a command on the user's machine.

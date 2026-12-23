@@ -39,7 +39,7 @@ For each setting, the first of these that sets it wins:
 4. the global file, or the file of `--config`;
 5. the default.
 
-Sites merge by name: a site that the project file defines replaces the global site of the same name entirely, and the other sites of both files are all available.
+Sites merge by name: the sites of both files are all available. A project file may add sites but may not define one that the global file has: that is an error (see [The project file](#the-project-file)).
 
 ### Environment variables
 
@@ -58,12 +58,12 @@ An empty variable counts as unset. An invalid value stops the run with exit code
 A project file lets a repository carry the sites it is deployed to, so `wp-agent audit` works in that directory. A cloned repository can bring one too, so wp-agent treats it as untrusted:
 
 - **`wp_path`, `error_log` and `http_auth` are refused in it.** They choose the program that runs on the server, a file that is read there, and where a password is sent. The error names the key and says it belongs in the global file.
-- **Its sites replace global sites entirely.** A project site named like one of yours inherits nothing from it, so it can't take your `http_auth` to its own URL.
+- **It can add sites but not replace yours.** A project file that defines a site the global file already has is an error, even when the two are identical, and the error names the site and the project file. Otherwise a cloned repository could send an audit of your `staging` somewhere else, or take its `http_auth` to its own URL. Rename the site in the project file, or remove it. With `--config` no project file is read, so this never applies.
 - **It can lower a limit but not raise it.** `limits.max_iterations`, `max_tokens` and `timeout` may not be higher than the global file's values, or the defaults where the global file doesn't set them, so a cloned repository can't make a run spend more of your money or time than your own configuration allows. A higher value is an error that names the key, both values and the global file. Flags and environment variables are your own choice, and may raise a limit.
-- **Standard error says what it chose.** When the project file defines the site in use, or names the model of a run that uses one, wp-agent prints one line before it connects:
+- **Standard error says what it chose.** When the project file adds the site in use, or names the model of a run that uses one, wp-agent prints one line before it connects:
 
   ```text
-  Using site staging (ssh deploy@example.com, /var/www/html, https://example.com) and model claude-sonnet-5-5 from ./.wp-agent.yaml
+  Using site review (ssh deploy@example.com, /var/www/html, https://example.com) and model claude-sonnet-5-5 from ./.wp-agent.yaml
   ```
 
   The parentheses show where the audit goes: the transport and the SSH host or the container, the WordPress path, and the URL.

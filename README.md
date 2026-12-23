@@ -273,9 +273,9 @@ Flags come first, then the environment variables (next release) `WP_AGENT_MODEL`
 The project file (next release) can come from a cloned repository, so wp-agent treats it as untrusted:
 
 - It can't set `wp_path`, `error_log` or `http_auth`. Those stay in the global file.
-- A site it defines replaces the global site of the same name entirely, so it inherits no credentials.
+- It can add sites but not replace yours: defining a site that the global file already has is an error, so a cloned repository can't send an audit of one of your sites elsewhere.
 - It can lower the `limits` but not raise them above the global file's values, or the defaults. Flags and environment variables can.
-- When it defines the site in use, or names the model of a run that uses one, standard error says so before anything connects: `Using site staging (ssh deploy@example.com, /var/www/html, https://example.com) and model claude-sonnet-5-5 from ./.wp-agent.yaml`. The parentheses hold where the audit goes: the transport and the host or container, the WordPress path and the URL.
+- When it adds the site in use, or names the model of a run that uses one, standard error says so before anything connects: `Using site review (ssh deploy@example.com, /var/www/html, https://example.com) and model claude-sonnet-5-5 from ./.wp-agent.yaml`. The parentheses hold where the audit goes: the transport and the host or container, the WordPress path and the URL.
 
 For the investigation and `ask`, set `ANTHROPIC_API_KEY`, or sign in with `ant auth login`. Without credentials, both stop with exit code 2 before they connect, and `audit` suggests `--no-llm`.
 
