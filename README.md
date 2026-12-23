@@ -100,7 +100,7 @@ Connected. WordPress 6.8.1 is at /var/www/html.
 Saved site "staging" to ~/.config/wp-agent/config.yaml.
 ```
 
-- Each answer is checked with the same rules the config loader uses, and asked again with the reason when it is wrong. `init` also runs the loader's checks on the file it would write before it asks for anything, and checks the result with the same loader.
+- Each answer is checked with the same rules the config loader uses, and asked again with the reason when it is wrong. `init` also runs the loader's checks on the file it would write right after you name the site, before the other questions, and checks the result with the same loader.
 - The connection test runs `wp core version` and nothing else. If it fails, `init` shows the error and asks whether to save anyway; the default is no.
 - An existing file keeps its comments and order: the new site is added under `sites:`. If the name exists, `init` asks before replacing it, and only `y` or `yes` counts as a yes.
 - A new file is created with mode 0600, and a new directory with 0700. The file is written atomically, then loaded again: if wp-agent would refuse it, the original comes back.
@@ -275,7 +275,7 @@ The project file (next release) can come from a cloned repository, so wp-agent t
 - It can't set `wp_path`, `error_log` or `http_auth`. Those stay in the global file.
 - A site it defines replaces the global site of the same name entirely, so it inherits no credentials.
 - It can lower the `limits` but not raise them above the global file's values, or the defaults. Flags and environment variables can.
-- When it defines the site in use, or names the model of a run that uses one, standard error says so before anything connects: `Using site staging (ssh deploy@example.com, /var/www/html, https://example.com) and model claude-sonnet-5-5 from ./.wp-agent.yaml`. The parentheses hold where the audit goes: the transport and the host or container, the WordPress path and the URL..
+- When it defines the site in use, or names the model of a run that uses one, standard error says so before anything connects: `Using site staging (ssh deploy@example.com, /var/www/html, https://example.com) and model claude-sonnet-5-5 from ./.wp-agent.yaml`. The parentheses hold where the audit goes: the transport and the host or container, the WordPress path and the URL.
 
 For the investigation and `ask`, set `ANTHROPIC_API_KEY`, or sign in with `ant auth login`. Without credentials, both stop with exit code 2 before they connect, and `audit` suggests `--no-llm`.
 
