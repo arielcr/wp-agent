@@ -40,23 +40,26 @@ func runCommand(ctx context.Context, root *cobra.Command, args []string, stdout,
 	root.SetOut(out)
 	root.SetErr(stderr)
 	root.SetArgs(args)
+	asJSON := argsWantJSON(args)
 	var running *cobra.Command
+	// No command may define a PersistentPreRun of its own, which would shadow
+	// this one (a test checks).
 	root.PersistentPreRun = func(cmd *cobra.Command, _ []string) { running = cmd }
 	defer func() {
 		r := recover()
 		if r == nil {
 			return
 		}
-		if !wantsJSON(running) {
+		if !asJSON && !wantsJSON(running) {
 			panic(r)
 		}
 		// The stack is for the person who reports the bug.
 		_, _ = stderr.Write(debug.Stack())
 		err := &exitError{code: exitIncomplete, kind: kindInternal, err: fmt.Errorf("internal error: %v", r)}
-		code = finish(out, stderr, running, err)
+		code = finish(out, stderr, running, true, err)
 	}()
 	cmd, err := root.ExecuteContextC(ctx)
-	return finish(out, stderr, cmd, err)
+	return finish(out, stderr, cmd, asJSON || wantsJSON(cmd), err)
 }
 
 // tagline is the project's one-line description, as in the README and the

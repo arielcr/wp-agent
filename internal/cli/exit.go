@@ -68,13 +68,13 @@ func (e *exitError) Error() string {
 
 func (e *exitError) Unwrap() error { return e.err }
 
-// Kinds of error, as the JSON error document names them. They are part of the
+// Kinds of error, as the JSON error document names them. All but kindOutput are part of the
 // contract of schema version 1.
 const (
 	kindUsage      = "usage"      // a wrong flag, argument or question
 	kindConfig     = "config"     // the configuration, the site or the credentials
 	kindConnection = "connection" // no connection to the site
-	kindOutput     = "output"     // the report could not be written
+	kindOutput     = "output"     // the report could not be written: never put on stdout, and not in the JSON contract
 	kindInternal   = "internal"   // a bug: the program panicked
 )
 
@@ -96,7 +96,7 @@ func outputError(err error) error {
 // code of the program. With --output json and nothing written to standard
 // output yet, it also writes the error document there, so that standard output
 // is JSON whatever happens.
-func finish(stdout *countingWriter, stderr io.Writer, cmd *cobra.Command, err error) int {
+func finish(stdout *countingWriter, stderr io.Writer, cmd *cobra.Command, asJSON bool, err error) int {
 	if err == nil {
 		return exitOK
 	}
@@ -109,7 +109,7 @@ func finish(stdout *countingWriter, stderr io.Writer, cmd *cobra.Command, err er
 	if e.err != nil {
 		printError(stderr, e.err)
 		// After a failed write there is nothing to add to standard output.
-		if wantsJSON(cmd) && stdout.n == 0 && e.kind != kindOutput {
+		if asJSON && stdout.n == 0 && e.kind != kindOutput {
 			_ = render.JSONError(stdout, e.kind, e.err.Error(), e.code)
 		}
 	}

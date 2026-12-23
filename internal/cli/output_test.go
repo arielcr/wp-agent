@@ -371,3 +371,58 @@ func TestJSONClosedOutputStillCloses(t *testing.T) {
 	assert.Equal(t, 3, cmd.ProcessState.ExitCode(), errOut.String())
 	s.requireClosed()
 }
+
+// A command line that doesn't parse still gets the JSON error document, when
+// it asked for JSON before the problem.
+func TestJSONErrorWhenTheArgumentsDontParse(t *testing.T) {
+	s := newStubSite(t)
+	for _, args := range [][]string{
+		{"audit", "--bogus", "--output", "json"},
+		{"audit", "--output=json", "--bogus"},
+		{"audit", "--bogus", "--output=json"},
+		{"ask", "--output", "json", "--config", s.config},
+		{"--nope", "audit", "--output", "json"},
+		{"adit", "--output", "json"},
+	} {
+		code, stdout, stderr := runCLI(t.Context(), args...)
+
+		assert.Equal(t, 2, code, "%v: %s", args, stderr)
+		requireErrorDoc(t, stdout, "usage", 2)
+		assert.True(t, strings.HasPrefix(stderr, "wp-agent: "), stderr)
+	}
+}
+
+// Only json asks for JSON, and only before a "--".
+func TestJSONIsNotAssumedFromTheArguments(t *testing.T) {
+	for _, args := range [][]string{
+		{"audit", "--bogus", "--output", "xml"},
+		{"audit", "--bogus", "--output=text"},
+		{"audit", "--bogus", "--", "--output", "json"},
+		{"audit", "--bogus", "--output"},
+	} {
+		code, stdout, stderr := runCLI(t.Context(), args...)
+
+		assert.Equal(t, 2, code, "%v", args)
+		assert.Empty(t, stdout, "%v", args)
+		assert.NotEmpty(t, stderr)
+	}
+	assert.False(t, argsWantJSON([]string{"ask", "--", "--output=json"}))
+	assert.True(t, argsWantJSON([]string{"ask", "--output", "json", "q"}))
+}
+
+// runCommand records the command in the root's PersistentPreRun, which a
+// command with its own would shadow, and the panic recovery would stop
+// working. Commands must not have one.
+func TestNoCommandShadowsThePersistentPreRun(t *testing.T) {
+	var walk func(c *cobra.Command)
+	walk = func(c *cobra.Command) {
+		assert.Nil(t, c.PersistentPreRunE, c.CommandPath())
+		if c != c.Root() {
+			assert.Nil(t, c.PersistentPreRun, c.CommandPath())
+		}
+		for _, sub := range c.Commands() {
+			walk(sub)
+		}
+	}
+	walk(newRootCmd(io.Discard, io.Discard))
+}

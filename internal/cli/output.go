@@ -59,6 +59,24 @@ func wantsJSON(cmd *cobra.Command) bool {
 	return f != nil && f.Value.String() == string(outputJSON)
 }
 
+// argsWantJSON reports whether the raw arguments ask for --output json, up to a
+// "--". It lets a command line that doesn't parse still get the JSON error
+// document, which cobra can't tell once it has failed. Only json counts: the
+// user didn't ask for JSON with anything else.
+func argsWantJSON(args []string) bool {
+	for i, a := range args {
+		switch {
+		case a == "--":
+			return false
+		case a == "--output=json":
+			return true
+		case a == "--output" && i+1 < len(args) && args[i+1] == "json":
+			return true
+		}
+	}
+	return false
+}
+
 // writeReport writes the report to standard output in the format of --output.
 // Every error it returns is an *exitError.
 func writeReport(stdout io.Writer, report domain.Report, format outputFlag) error {
