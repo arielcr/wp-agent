@@ -222,6 +222,14 @@ func (r *Runner) commandArgs(line string) []string {
 // in the background. Its output goes to a file in that directory: a pipe would
 // stay open as long as the background master lives, and waiting for it would
 // hang.
+//
+// The master starts in a process group of its own. ssh starts a ProxyCommand,
+// or the ssh of a ProxyJump, before it goes to the background, and that child
+// keeps the group of the ssh started here. In wp-agent's group, the terminal's
+// Ctrl-C, or the hangup of a closed terminal, would kill the proxy, and with
+// it the master and a plugin update that runs through it. Close ends the
+// master with "ssh -O exit", and a run that ends while the master connects
+// kills its group.
 func (r *Runner) startMaster(ctx context.Context) error {
 	dir, err := makeSocketDir()
 	if err != nil {
@@ -244,6 +252,7 @@ func (r *Runner) startMaster(ctx context.Context) error {
 	cmd := exec.CommandContext(runCtx, r.binary, args...) //nolint:gosec // A fixed program with an argument list: no shell is involved.
 	cmd.Stdout, cmd.Stderr = logFile, logFile
 	cmd.Env = r.environ()
+	process.OwnGroup(cmd)
 	err = cmd.Run()
 	if err == nil {
 		return nil

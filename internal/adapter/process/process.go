@@ -71,7 +71,7 @@ func run(ctx context.Context, name string, args, env []string, deadline time.Dur
 	cmd.Env = append([]string{}, env...)
 	cmd.WaitDelay = waitDelay
 	if detached {
-		cmd.SysProcAttr = ownGroup()
+		OwnGroup(cmd)
 	}
 
 	err := cmd.Run()
@@ -113,6 +113,17 @@ func run(ctx context.Context, name string, args, env []string, deadline time.Dur
 		}
 	}
 	return tools.Output{}, fmt.Errorf("running %s: %w", name, err)
+}
+
+// OwnGroup makes cmd start in a process group of its own, out of the
+// terminal's Ctrl-C and of a signal to wp-agent's group, such as the hangup of
+// a closed terminal. The children it starts keep that group, as ssh's
+// ProxyCommand does. When cmd's context ends before cmd exits, the whole group
+// is killed, so no such child is left behind. cmd must come from
+// exec.CommandContext and not have started.
+func OwnGroup(cmd *exec.Cmd) {
+	cmd.SysProcAttr = ownGroup()
+	cmd.Cancel = func() error { return killGroup(cmd.Process) }
 }
 
 // secretPrefixes start the names of the variables that hold wp-agent's own
