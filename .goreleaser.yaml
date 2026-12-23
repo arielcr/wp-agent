@@ -20,8 +20,8 @@ builds:
     goarch: [amd64, arm64]
     ldflags:
       - -s -w
-      # A release prints "v0.2.0", as `go install` does. A snapshot prints
-      # "v0.2.0-SNAPSHOT-<commit>".
+      # A release prints "v0.2.0", as `go install` does. A snapshot of the
+      # commits after v0.2.0 prints "v0.2.1-SNAPSHOT-<commit>".
       - -X github.com/arielcr/wp-agent/internal/cli.buildVersion=v{{ .Version }}
 
 archives:
@@ -34,22 +34,26 @@ archives:
     builds_info:
       owner: root
       group: root
+      mode: 0755
       mtime: "{{ .CommitDate }}"
     files:
       - src: LICENSE
         info:
           owner: root
           group: root
+          mode: 0644
           mtime: "{{ .CommitDate }}"
       - src: README.md
         info:
           owner: root
           group: root
+          mode: 0644
           mtime: "{{ .CommitDate }}"
       - src: CHANGELOG.md
         info:
           owner: root
           group: root
+          mode: 0644
           mtime: "{{ .CommitDate }}"
 
 checksum:
@@ -58,9 +62,9 @@ checksum:
 
 release:
   prerelease: auto
-  # A re-run of a failed release reuses the GitHub release and replaces its
-  # assets instead of failing because they exist.
-  replace_existing_artifacts: true
+  # A re-run after a failed upload continues with the draft that GoReleaser
+  # left, instead of creating a second release.
+  use_existing_draft: true
 
 snapshot:
   version_template: "{{ incpatch .Version }}-SNAPSHOT-{{ .ShortCommit }}"
@@ -88,7 +92,7 @@ homebrew_casks:
   - name: wp-agent
     ids: [wp-agent]
     binaries: [wp-agent]
-    description: "An AI agent for WordPress sites, written in Go."
+    description: "AI agent for WordPress sites, written in Go"
     homepage: "https://github.com/arielcr/wp-agent"
     # Casks have no license stanza, so the license isn't set here.
     repository:
