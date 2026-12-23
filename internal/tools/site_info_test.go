@@ -246,3 +246,23 @@ func TestNoParameterToolsRejectParameters(t *testing.T) {
 }
 
 var _ agent.Tool = (*siteInfo)(nil)
+
+func TestWordPressVersion(t *testing.T) {
+	r := newFakeRunner(t).Answer(coreVersionArgv, Output{Stdout: "6.8.1\n"})
+
+	v, err := New(Env{Runner: r, WP: acme}).WordPressVersion(t.Context())
+
+	require.NoError(t, err)
+	assert.Equal(t, "6.8.1", v)
+	assert.Equal(t, 1, r.Count(coreVersionArgv), "the one read-only command, and nothing else")
+	assert.Len(t, r.Calls, 1)
+}
+
+func TestWordPressVersionFails(t *testing.T) {
+	r := newFakeRunner(t).Answer(coreVersionArgv, Output{Stderr: "Error: This does not seem to be a WordPress installation.\n", ExitCode: 1})
+
+	_, err := New(Env{Runner: r, WP: acme}).WordPressVersion(t.Context())
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "WordPress")
+}

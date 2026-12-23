@@ -210,6 +210,10 @@ func Load(opts Options) (Config, error) {
 	return cfg, nil
 }
 
+// GlobalPath is where the global config file is, or would be, when env gives
+// XDG_CONFIG_HOME (or not): the file Load reads. See defaultGlobalPath.
+func GlobalPath(env func(string) string) (string, error) { return defaultGlobalPath(env) }
+
 // defaultGlobalPath is $XDG_CONFIG_HOME/wp-agent/config.yaml, or
 // ~/.config/wp-agent/config.yaml when that is unset or relative. It is the
 // same on every system, macOS and Windows included.

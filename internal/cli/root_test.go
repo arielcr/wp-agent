@@ -34,10 +34,10 @@ func TestRootHelp(t *testing.T) {
 	} {
 		assert.Contains(t, intro, want)
 	}
-	for _, later := range []string{"init", "JSON", "approval", "update_plugin"} {
+	for _, later := range []string{"approval", "update_plugin"} {
 		assert.NotContains(t, stdout, later, "not built yet")
 	}
-	for _, cmd := range []string{"audit", "ask", "version"} {
+	for _, cmd := range []string{"init", "audit", "ask", "version"} {
 		assert.Regexp(t, `(?m)^  `+cmd+` +\S`, stdout, "the help lists %s", cmd)
 	}
 }

@@ -83,7 +83,7 @@ the causes with read-only tools.`,
 	root.PersistentFlags().Bool("non-interactive", false, "never ask anything, whatever standard input is (a run is interactive only when this is absent and standard input is a terminal)")
 	root.SetOut(stdout)
 	root.SetErr(stderr)
-	root.AddCommand(newAuditCmd(), newAskCmd(), newVersionCmd())
+	root.AddCommand(newInitCmd(), newAuditCmd(), newAskCmd(), newVersionCmd())
 	return root
 }
 

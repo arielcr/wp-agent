@@ -201,27 +201,31 @@ func (s fileSite) validate(name string) []string {
 	var problems []string
 	add := func(format string, args ...any) { problems = append(problems, fmt.Sprintf(format, args...)) }
 
-	if !siteNameRe.MatchString(name) {
-		add("the name must start with a letter or digit and may then have letters, digits, \".\", \"_\" and \"-\"")
+	if p := CheckSiteName(name); p != "" {
+		add("%s", p)
 	}
-	if err := checkURL(s.URL); err != "" {
-		add("%s", err)
+	if p := CheckURL(s.URL); p != "" {
+		add("%s", p)
 	}
 	switch s.Transport {
 	case TransportSSH:
-		if s.SSH == nil || s.SSH.Host == "" {
-			add("ssh.host is required with transport ssh")
-		} else if !domain.ValidSSHHost(s.SSH.Host) {
-			add("ssh.host %q is not valid. Use a plain host name, user@host, or an alias from ~/.ssh/config: names with other characters need an alias there", s.SSH.Host)
+		host := ""
+		if s.SSH != nil {
+			host = s.SSH.Host
+		}
+		if p := CheckSSHHost(host); p != "" {
+			add("%s", p)
 		}
 		if s.Docker != nil {
 			add("the docker block doesn't belong with transport ssh. Remove it")
 		}
 	case TransportDocker:
-		if s.Docker == nil || s.Docker.Container == "" {
-			add("docker.container is required with transport docker")
-		} else if !containerRe.MatchString(s.Docker.Container) {
-			add("docker.container %q is not a valid container name. It must start with a letter or digit and may then have letters, digits, \".\", \"_\" and \"-\"", s.Docker.Container)
+		container := ""
+		if s.Docker != nil {
+			container = s.Docker.Container
+		}
+		if p := CheckContainer(container); p != "" {
+			add("%s", p)
 		}
 		if s.SSH != nil {
 			add("the ssh block doesn't belong with transport docker. Remove it")
@@ -239,8 +243,8 @@ func (s fileSite) validate(name string) []string {
 			}
 			continue
 		}
-		if !isServerPath(p.value) {
-			add("%s %q must be an absolute path on the server, with forward slashes, such as /var/www/html", p.key, p.value)
+		if prob := serverPathProblem(p.key, p.value); prob != "" {
+			add("%s", prob)
 		}
 	}
 
@@ -257,8 +261,58 @@ func (s fileSite) validate(name string) []string {
 	return problems
 }
 
-// checkURL returns what is wrong with a site URL, or "".
-func checkURL(raw string) string {
+// The Check functions return what is wrong with one answer of a site, or "".
+// The loader uses them for the file, and init for what the user types, so init
+// can't write what Load refuses.
+
+// CheckSiteName checks the name of a site, the key under "sites:".
+func CheckSiteName(name string) string {
+	if !siteNameRe.MatchString(name) {
+		return "the name must start with a letter or digit and may then have letters, digits, \".\", \"_\" and \"-\""
+	}
+	return ""
+}
+
+// CheckSSHHost checks ssh.host.
+func CheckSSHHost(host string) string {
+	switch {
+	case host == "":
+		return "ssh.host is required with transport ssh"
+	case !domain.ValidSSHHost(host):
+		return fmt.Sprintf("ssh.host %q is not valid. Use a plain host name, user@host, or an alias from ~/.ssh/config: names with other characters need an alias there", host)
+	}
+	return ""
+}
+
+// CheckContainer checks docker.container.
+func CheckContainer(name string) string {
+	switch {
+	case name == "":
+		return "docker.container is required with transport docker"
+	case !containerRe.MatchString(name):
+		return fmt.Sprintf("docker.container %q is not a valid container name. It must start with a letter or digit and may then have letters, digits, \".\", \"_\" and \"-\"", name)
+	}
+	return ""
+}
+
+// CheckWordPressPath checks a site's path, the WordPress directory.
+func CheckWordPressPath(p string) string {
+	if p == "" {
+		return "path is required: the WordPress directory on the server"
+	}
+	return serverPathProblem("path", p)
+}
+
+// serverPathProblem is what is wrong with the non-empty path of a key.
+func serverPathProblem(key, p string) string {
+	if !isServerPath(p) {
+		return fmt.Sprintf("%s %q must be an absolute path on the server, with forward slashes, such as /var/www/html", key, p)
+	}
+	return ""
+}
+
+// CheckURL returns what is wrong with a site URL, or "".
+func CheckURL(raw string) string {
 	if raw == "" {
 		return "url is required, for example https://example.com"
 	}

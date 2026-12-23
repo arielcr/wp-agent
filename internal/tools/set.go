@@ -338,3 +338,14 @@ func (s *Set) contentDir(ctx context.Context) (string, error) {
 	}
 	return path.Join(s.env.WP.Path, "wp-content"), nil
 }
+
+// WordPressVersion runs "wp core version", which proves that WP-CLI runs and
+// that WordPress is at the configured path, and returns the version. It only
+// reads: it is what init tests a connection with.
+func (s *Set) WordPressVersion(ctx context.Context) (string, error) {
+	v, err := s.coreVersion(ctx)
+	if err != nil {
+		return "", withStep("read the WordPress version", err)
+	}
+	return v, nil
+}

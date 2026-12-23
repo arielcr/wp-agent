@@ -407,3 +407,24 @@ func TestE2EAuditDemoJSON(t *testing.T) {
 	assert.NotContains(t, stdout, "demo-only-password")
 	assert.NotContains(t, stdout, "\x1b")
 }
+
+// TestE2EInitDemo sets up the demo site with init, from scripted answers,
+// then audits with the file it wrote. The configuration is in a temporary
+// directory.
+func TestE2EInitDemo(t *testing.T) {
+	requireDemo(t)
+	requireRecentSeed(t)
+	xdg := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", xdg)
+	answers := "demo\ndocker\n" + demoCLI + "\n/var/www/html\n" + demoURL + "\n"
+
+	var out strings.Builder
+	err := runInit(t.Context(), initOptions{}, defaultInitDeps(), strings.NewReader(answers), &out)
+
+	require.NoError(t, err, out.String())
+	t.Log(out.String())
+	assert.Contains(t, out.String(), "Connected. WordPress ")
+	path := filepath.Join(xdg, "wp-agent", "config.yaml")
+	require.FileExists(t, path)
+	auditDemo(t, path, "demo")
+}
