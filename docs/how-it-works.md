@@ -136,4 +136,4 @@ Ports and adapters: each interface is declared in the package that uses it.
 | `internal/adapter/sshexec`, `dockerexec`, `process` | Running commands over `ssh` or `docker exec` |
 | `internal/adapter/httpprobe` | The HTTP requests of `http_check` and `read_error_log` |
 
-Adding a tool or a rule never touches `internal/agent`.
+Adding a tool or a rule never touches `internal/agent`: see [Adding a tool](adding-a-tool.md) and [Adding a rule](adding-a-rule.md).

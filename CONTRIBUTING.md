@@ -27,6 +27,15 @@ No API key is needed: no test calls Claude.
 
 Run `make lint test` before every commit.
 
+## Adding a tool or a rule
+
+Two guides walk through a complete change, with the files to touch, the code, the tests to write first and what else breaks for a good reason. Each was followed literally on a scratch branch before it was written down here.
+
+- [Adding a tool](docs/adding-a-tool.md): a tool for the model, how the recorder, the sanitizer and `tools.Provides` fit in, and when a tool gathers facts.
+- [Adding a rule](docs/adding-a-rule.md): a rule that declares the facts it needs, and the design table that a test checks it against.
+
+Neither needs a change in `internal/agent`. If yours does, raise it in the issue first.
+
 ## The demo site
 
 [`demo/`](demo) is a WordPress site in Docker with problems that happen on real sites planted in it: a plugin with a missing file, a public debug log, a blocked update, overlapping cache plugins and a removed plugin's leftovers. [`demo/seed.sh`](demo/seed.sh) explains each one. Everything in it is fictional, and every credential is a throwaway value. It listens on `127.0.0.1` only.

@@ -13,6 +13,8 @@ All notable changes to this project are documented here. The format follows [Kee
 - The project file is treated as untrusted, because it can come from a cloned repository. It can't set `wp_path`, `error_log` or `http_auth`. Its sites replace global sites of the same name entirely. It can lower `limits` but not raise them above the global file's values, or the defaults. When it defines the site in use, or names the model of a run that uses one, standard error says so in one line before anything connects.
 - On Unix, the global and project files, and a symlink to either, must belong to you or root, so another user can't plant one, as in a shared directory like `/tmp`. The file of `--config` is exempt.
 
+- Guides to [adding a tool](docs/adding-a-tool.md) and [adding a rule](docs/adding-a-rule.md), each followed literally on a scratch branch before it was published, and linked from `CONTRIBUTING.md`. A cron example in the README: a nightly `audit --no-llm --output json` that mails on exit code 1.
+
 ### Changed
 
 - `wp-agent --help` opens with the tagline, "An AI agent for WordPress sites, written in Go.", and says what `audit` and `ask` do.

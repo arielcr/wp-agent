@@ -13,7 +13,7 @@ wp-agent audit --site staging --no-llm --output json | jq '.findings[] | select(
 - The exit code is the one of the text report. See [exit codes](../README.md#exit-codes). The JSON never changes it. A script that wants the verdict can read `$?`, or the document.
 - Every text in the document went through the same masking as the text report: secrets, tokens and email addresses are `[redacted]` or `[email]`.
 - If the write to standard output fails (a closed pipe, a full disk), the run still closes its connection and ends with exit code 3.
-- A command line that doesn't parse, such as `wp-agent audit --bogus --output json`, also gets the error document, with kind `usage`, as long as `--output json` is there before a `--`. Only `json` counts: `--output xml` is a plain text error.
+- A command line that doesn't parse, such as `wp-agent audit --bogus --output json`, also gets the error document, with kind `usage`, as long as `--output json` is there before a `--`. Only `json` counts: `--output xml` is a plain text error. wp-agent looks for `--output json` or `--output=json` in the raw arguments, before it knows which flag takes which value, so a value that is spelled `--output`, followed by `json`, counts too.
 
 ## Compatibility promise
 
@@ -28,7 +28,7 @@ Removing or renaming a field, or changing a type or meaning, raises `schema_vers
 
 ## Report document
 
-This example is illustrative: it is cut down, and holds the model's fields too.
+This example is cut down: it leaves fields out. It shows the fields the model fills in (`summary`, `explanations`, `observations`), which a run with `--no-llm` leaves empty. The [real output of a run without a model](#a-real-example), below, has the same fields, with those empty.
 
 ```json
 {

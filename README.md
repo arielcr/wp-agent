@@ -49,7 +49,7 @@ go install github.com/arielcr/wp-agent/cmd/wp-agent@latest
 wp-agent version
 ```
 
-There are no release binaries or Homebrew formula yet: see the [roadmap](#roadmap).
+There are no release binaries or Homebrew formula yet: see the [roadmap](#roadmap). `go install ...@latest` installs the latest release, v0.1.0, which has no `init`, `--output json`, project file or `WP_AGENT_*` variables yet: they are in the [changelog](CHANGELOG.md#unreleased) under Unreleased, and come with the next release. To use them now, build from a clone with `make build`, as in the [quick start](#quick-start).
 
 To audit a site, you also need:
 
@@ -107,7 +107,7 @@ Saved site "staging" to ~/.config/wp-agent/config.yaml.
 - The connection test runs `wp core version`, which doesn't load WordPress, so a broken database or `wp-config.php` still passes it, and the first audit will show the problem. `init` doesn't lock the file, so an edit made by hand while it runs can be lost.
 - It never calls a model, and never asks for or stores a secret. `wp_path`, `error_log`, `notes` and `http_auth` are not asked: the last message says how to add them.
 - It needs a terminal. With `--non-interactive`, or when standard input isn't a terminal, it exits with code 2 and names the file to edit instead.
-- `--config file` writes that file instead of the global one.
+- `--config file` writes that file instead of the global one. With `--output json`, a failure is a JSON error document on standard output.
 
 ### `audit`
 
@@ -201,6 +201,39 @@ Only `audit` uses these two:
 - `wp-agent version` prints the version.
 - `wp-agent init` sets up a site: see [`init`](#init).
 - `wp-agent completion bash|zsh|fish|powershell` prints a shell completion script.
+
+### Scheduled audits
+
+`audit --no-llm` needs no API key and gives the same result for an unchanged site, so it suits a nightly job. With the default `--fail-on critical`, exit code 1 means at least one critical finding: that is the one to alert on. Use `--fail-on warning` to alert on warnings too, or `--fail-on none` to never alert on findings. Codes 2 and 3 mean the audit itself didn't run or didn't complete: see [Exit codes](#exit-codes).
+
+A crontab line, with a full path because cron's `PATH` is short:
+
+```crontab
+0 3 * * * /usr/local/bin/nightly-audit.sh
+```
+
+And a wrapper, `nightly-audit.sh`, that needs `jq` and a `mail` command:
+
+```sh
+#!/bin/sh
+# Audit a site every night and send mail when something needs attention.
+site=staging
+to=ops@example.com
+report=$(mktemp) || exit 1
+trap 'rm -f "$report"' EXIT
+
+wp-agent audit --site "$site" --no-llm --output json --fail-on critical >"$report" 2>/dev/null
+code=$?
+
+case $code in
+0) ;;
+1) jq -r '.findings[] | "\(.severity | ascii_upcase)  \(.title)"' "$report" |
+     mail -s "wp-agent: findings on $site" "$to" ;;
+*) mail -s "wp-agent: the audit of $site did not complete (exit $code)" "$to" <"$report" ;;
+esac
+```
+
+Standard output holds the JSON report, or, for a run that ends without one, an error document with the same exit code: see [JSON output](docs/json-output.md). The job never prompts, because wp-agent uses `ssh` in batch mode: the key must work without a passphrase prompt, for example through an agent or a key made for this job.
 
 ## Configuration
 
@@ -313,17 +346,16 @@ Only the rules' findings count. A failed or incomplete investigation never chang
 
 ## Roadmap
 
-None of this exists in the latest release. Planned next:
+None of this exists yet. Planned next:
 
-- **Configuration and automation:** guides for adding a tool and a rule.
 - **Releases:** binaries for macOS, Linux and Windows built with GoReleaser, and a Homebrew tap.
 - **A first mutating tool:** `update_plugin` in `ask`, behind approval modes (`--approval read-only|confirm|auto`), with a confirmation that shows the site, the plugin and both versions.
 
-Later, outside the current design: an MCP server mode, Gemini and OpenAI adapters, multisite networks, file integrity checks, and moving the default model to `claude-sonnet-5-6`. v0.1.0 stays on `claude-sonnet-5-5`.
+Later, outside the current design: an MCP server mode, Gemini and OpenAI adapters, multisite networks, file integrity checks, and moving the default model to `claude-sonnet-5-6`. Until then the default stays `claude-sonnet-5-5`.
 
 ## Contributing
 
-Issues and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) covers the make targets, the demo site, the test tiers and the project's conventions. The design in [docs/specs](docs/specs/2026-12-21-wp-agent-design.md) is the source of truth for how wp-agent behaves.
+Issues and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) covers the make targets, the demo site, the test tiers and the project's conventions. Two guides walk through a change step by step: [Adding a tool](docs/adding-a-tool.md) and [Adding a rule](docs/adding-a-rule.md). Neither needs a change in the agent loop. The design in [docs/specs](docs/specs/2026-12-21-wp-agent-design.md) is the source of truth for how wp-agent behaves.
 
 ## License
 
