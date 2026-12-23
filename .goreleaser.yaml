@@ -40,6 +40,12 @@ checksum:
 
 release:
   prerelease: auto
+  # A re-run of a failed release reuses the GitHub release and replaces its
+  # assets instead of failing because they exist.
+  replace_existing_artifacts: true
+
+snapshot:
+  version_template: "{{ incpatch .Version }}-SNAPSHOT-{{ .ShortCommit }}"
 
 changelog:
   sort: asc
@@ -66,7 +72,7 @@ homebrew_casks:
     binaries: [wp-agent]
     description: "An AI agent for WordPress sites, written in Go."
     homepage: "https://github.com/arielcr/wp-agent"
-    license: MIT
+    # Casks have no license stanza, so the license isn't set here.
     repository:
       owner: arielcr
       name: homebrew-tap
