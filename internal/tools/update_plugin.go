@@ -34,7 +34,14 @@ const (
 	// so the prompt shows the whole description.
 	maxSlug    = 80
 	maxVersion = 20
+	// maxShownPath caps the site's path in the restore command, in bytes.
+	maxShownPath = 100
 )
+
+// plainPath is a site's path that the restore command can show as it is, safe
+// to paste into a shell: an absolute path of letters, digits, dots, hyphens,
+// underscores and slashes.
+var plainPath = regexp.MustCompile(`^/[A-Za-z0-9._/-]*$`)
 
 // slugPattern is a plugin's name as "wp plugin list" prints it: its directory,
 // or its file without ".php" for a plugin of one file. It never starts with
@@ -63,6 +70,8 @@ type updatePluginParams struct {
 // pluginUpdate is an update that update_plugin may install.
 type pluginUpdate struct {
 	slug, from, to string
+	// path is the site's WordPress directory, from the configuration.
+	path string
 	// active is true for an active plugin, which WordPress puts behind its
 	// maintenance page while it updates.
 	active bool
@@ -287,7 +296,7 @@ func (t *updatePlugin) find(ctx context.Context, slug string) (pluginUpdate, err
 			"wp-agent updates a plugin only when both versions are plain version numbers, such as 5.0 and 5.7.2, "+
 			"so that the command to go back is safe to run", slug, e.Version, e.newVersion)
 	}
-	u := pluginUpdate{slug: slug, from: e.Version, to: e.newVersion, active: e.Status == "active" || e.Status == "active-network"}
+	u := pluginUpdate{slug: slug, from: e.Version, to: e.newVersion, path: t.set.env.WP.Path, active: e.Status == "active" || e.Status == "active-network"}
 	if l.old {
 		info, err := t.set.cliInfo(ctx)
 		if err != nil {
@@ -377,9 +386,18 @@ func installedLine(installed string, err error) string {
 }
 
 // restore is the command that installs the version from before the update
-// again, with its caveat: WP-CLI downloads that version from WordPress.org.
+// again, with where to run it and its caveat. WP-CLI downloads that version
+// from WordPress.org, whatever plugin has the name there: for a commercial
+// plugin, that can be another plugin. The site's path is shown only when it
+// is plain, so the line is safe to paste.
 func (u pluginUpdate) restore() string {
-	return fmt.Sprintf("To go back: wp plugin install %s --version=%s --force (works only for plugins from WordPress.org).", u.slug, u.from)
+	where := "--path set to it"
+	if len(u.path) <= maxShownPath && plainPath.MatchString(u.path) {
+		where = "--path=" + u.path
+	}
+	return fmt.Sprintf("To go back, run this on the server, in the site's directory or with %s: wp plugin install %s --version=%s --force. "+
+		"For a plugin that doesn't come from WordPress.org, don't run it: it can install a different plugin that WordPress.org has under the same name.",
+		where, u.slug, u.from)
 }
 
 // summary is "akismet 5.0 → 5.7.2; home page 200".

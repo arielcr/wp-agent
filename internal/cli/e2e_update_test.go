@@ -407,6 +407,12 @@ func putBackSSHDownloads(t *testing.T, before string) {
 	}
 }
 
+// restoreAkismet is what the question and the result say about going back
+// from the update of the demo's akismet.
+const restoreAkismet = "To go back, run this on the server, in the site's directory or with --path=/var/www/html: " +
+	"wp plugin install akismet --version=5.0 --force. " +
+	"For a plugin that doesn't come from WordPress.org, don't run it: it can install a different plugin that WordPress.org has under the same name."
+
 // updateDemo updates the demo's akismet on site, which demoConfig defines
 // and where names how the question shows it, with ask --approval confirm and
 // the answer on stdin. Then it installs akismet 5.0 again with the command
@@ -441,7 +447,7 @@ func updateDemo(t *testing.T, site, where string, stdin io.Reader) {
 	prompt := regexp.MustCompile(`\n  Site        ` + regexp.QuoteMeta(site+" ("+where+", /var/www/html, http://localhost:8080)") + `\n` +
 		`  Tool        update_plugin\n` +
 		`  Action      Update the plugin akismet from 5\.0 to (\d[0-9A-Za-z.-]*)\. No backup is made\. ` +
-		`To go back: wp plugin install akismet --version=5\.0 --force \(works only for plugins from WordPress\.org\)\.\n` +
+		regexp.QuoteMeta(restoreAkismet) + `\n` +
 		`  Parameters  plugin: akismet\n` +
 		`Run it\? Only y or yes runs it \[y/N\]: `).FindStringSubmatch(stderr.String())
 	require.NotNil(t, prompt, "the question")
@@ -458,13 +464,16 @@ func updateDemo(t *testing.T, site, where string, stdin io.Reader) {
 	require.NoError(t, err)
 	require.Equal(t, updated, strings.TrimSpace(now), "the demo's akismet was updated")
 
-	// The command the result gives to go back, run as the user would run it
-	// in the site's directory.
-	back := regexp.MustCompile(`To go back: (wp plugin install akismet --version=5\.0 --force) \(works only for plugins from WordPress\.org\)\.`).
+	// The command the result gives to go back, run as the user would run it,
+	// with the --path it gives. --context=cli keeps WP-CLI 3.0 from logging an
+	// administrator in, which would write a session.
+	back := regexp.MustCompile(`To go back, run this on the server, in the site's directory or with (--path=\S+): ` +
+		`(wp plugin install akismet --version=5\.0 --force)\. For a plugin that doesn't come from WordPress\.org, don't run it`).
 		FindStringSubmatch(result)
 	require.NotNil(t, back, "the restore command")
-	words := strings.Fields(back[1])
-	_, err = demoRun(t.Context(), append([]string{"wp", "--path=" + demoPath, "--context=cli"}, words[1:]...)...)
+	require.Equal(t, "--path="+demoPath, back[1])
+	words := strings.Fields(back[2])
+	_, err = demoRun(t.Context(), append([]string{"wp", back[1], "--context=cli"}, words[1:]...)...)
 	require.NoError(t, err)
 	restore()
 

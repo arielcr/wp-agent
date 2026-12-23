@@ -54,13 +54,13 @@ What it can do:
 
 What it checks afterwards: the installed version, with `wp plugin get <plugin> --format=json`, and the home page, at the address in the config, once before the update and once after. The result says which version is installed, and says so when it isn't the one you confirmed. The one-line result in the report reads like `akismet 5.0 → 5.7.2; home page 200`. A failed update, or a home page that answered 200 before and no longer does, is a failed call, whose reason gives the command to go back first, then the installed version and the home page, and the cause last. A connection lost while the update runs leaves its outcome unknown, since the update may have finished on the server: the call is failed, with a reason that says so and tells you to check the installed version with `wp plugin get <plugin> --field=version` before you go back, and the run ends, as it does whenever the connection is lost. What fails before the update starts, such as Ctrl-C while the plugin list is read again, ran nothing, so the call is denied. At the first Ctrl-C, standard error says that an update runs to its end, up to 5 minutes, and that a second Ctrl-C quits without the report.
 
-What it can't do: **no backup is made**, of the plugin's files or of the database. The question says so. To go back, the result gives:
+What it can't do: **no backup is made**, of the plugin's files or of the database. The question says so. To go back, the question and the result give this command, to run on the server, in the site's directory or with `--path=<path>`, the path in the config (shown only when it is plain letters, digits, dots, hyphens, underscores and slashes, so the line is safe to paste):
 
 ```sh
 wp plugin install <plugin> --version=<old> --force
 ```
 
-It works only for plugins from WordPress.org, which keeps every version. A commercial plugin's old version has to come from its vendor. An update that changes the database, as some plugins do when they first run after an update, isn't undone by installing the old files again. Take a backup first when that matters.
+WP-CLI downloads `<old>` from WordPress.org, which keeps every version of its plugins. **For a plugin that doesn't come from WordPress.org, don't run it:** WP-CLI installs whatever WordPress.org has under the same name, which can be a different plugin, over yours. A commercial plugin's old version has to come from its vendor. An update that changes the database, as some plugins do when they first run after an update, isn't undone by installing the old files again. Take a backup first when that matters.
 
 ## What "read-only" means
 

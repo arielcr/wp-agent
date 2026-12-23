@@ -31,7 +31,9 @@ func askUpdates(t *testing.T, s *stubSite, stdin ...string) askRun {
 // akismetAction is what the prompt and the report say that the update of the
 // demo's akismet would do.
 const akismetAction = "Update the plugin akismet from 5.0 to 5.7.2. No backup is made. " +
-	"To go back: wp plugin install akismet --version=5.0 --force (works only for plugins from WordPress.org)."
+	"To go back, run this on the server, in the site's directory or with --path=/var/www/html: " +
+	"wp plugin install akismet --version=5.0 --force. " +
+	"For a plugin that doesn't come from WordPress.org, don't run it: it can install a different plugin that WordPress.org has under the same name."
 
 // TestAskConfirmUpdatesAPlugin runs update_plugin through the whole ask:
 // the recorder's wrapper, the loop's approval and the terminal's question,
@@ -69,8 +71,10 @@ func TestAskConfirmUpdatesAPlugin(t *testing.T) {
 	assert.Contains(t, r.stdout, "\nChanges\n"+
 		`  PERFORMED  update_plugin {"plugin":"akismet"}`+"\n"+
 		"             Update the plugin akismet from 5.0 to 5.7.2.\n"+
-		"             No backup is made. To go back: wp plugin install akismet --version=5.0 --force (works\n"+
-		"             only for plugins from WordPress.org).\n"+
+		"             No backup is made. To go back, run this on the server, in the site's directory or with\n"+
+		"             --path=/var/www/html: wp plugin install akismet --version=5.0 --force. For a plugin\n"+
+		"             that doesn't come from WordPress.org, don't run it: it can install a different plugin\n"+
+		"             that WordPress.org has under the same name.\n"+
 		"             Result: akismet 5.0 → 5.7.2; home page 200\n"+
 		`  DENIED     update_plugin {"plugin":"hello"}`+"\n"+
 		"             Reason: invalid parameters: hello 1.7.2 has no update to install\n"+

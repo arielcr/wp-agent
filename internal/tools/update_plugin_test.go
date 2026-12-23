@@ -27,8 +27,10 @@ var (
 const (
 	akismet = `{"plugin":"akismet"}`
 	// akismetRestore is the command that installs the version before the
-	// update again, with its caveat.
-	akismetRestore = "To go back: wp plugin install akismet --version=5.0 --force (works only for plugins from WordPress.org)."
+	// update again, with where to run it and its caveat.
+	akismetRestore = "To go back, run this on the server, in the site's directory or with --path=/srv/acme: " +
+		"wp plugin install akismet --version=5.0 --force. " +
+		"For a plugin that doesn't come from WordPress.org, don't run it: it can install a different plugin that WordPress.org has under the same name."
 )
 
 // updateRunner answers update_plugin with the output captured from the demo
@@ -175,6 +177,31 @@ func TestUpdatePluginFromAnOldWPCLI(t *testing.T) {
 	assert.Equal(t, 1, r.Count(updateArgv))
 }
 
+// TestUpdatePluginSaysWhereToGoBack: the restore command runs on the server,
+// in the site's directory or with --path. The path from the configuration is
+// shown in it only when it is plain, so the line is safe to paste: a path
+// with a space, a character that a shell reads, or one that is long, is named
+// instead.
+func TestUpdatePluginSaysWhereToGoBack(t *testing.T) {
+	const named = "To go back, run this on the server, in the site's directory or with --path set to it: "
+	for _, tt := range []struct{ path, want string }{
+		{"/srv/acme", "To go back, run this on the server, in the site's directory or with --path=/srv/acme: "},
+		{"/home/acme/public_html/wp_1.2-x", "in the site's directory or with --path=/home/acme/public_html/wp_1.2-x: "},
+		{"/srv/acme site", named},
+		{"/srv/acme;id", named},
+		{"/srv/$(id)", named},
+		{"/srv/" + strings.Repeat("a", 96), named},
+	} {
+		t.Run(tt.path, func(t *testing.T) {
+			text := pluginUpdate{slug: "akismet", from: "5.0", to: "5.7.2", path: tt.path}.restore()
+
+			assert.Contains(t, text, tt.want+"wp plugin install akismet --version=5.0 --force. ")
+			assert.True(t, strings.HasSuffix(text, ". For a plugin that doesn't come from WordPress.org, don't run it: "+
+				"it can install a different plugin that WordPress.org has under the same name."), text)
+		})
+	}
+}
+
 // TestUpdatePluginOfAnActivePlugin: WordPress shows its maintenance page while
 // an active plugin updates, and the prompt says so.
 func TestUpdatePluginOfAnActivePlugin(t *testing.T) {
@@ -187,7 +214,9 @@ func TestUpdatePluginOfAnActivePlugin(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.Equal(t, "Update the plugin acme-gallery from 3.1.2 to 3.2.0.\n"+
-		"No backup is made. To go back: wp plugin install acme-gallery --version=3.1.2 --force (works only for plugins from WordPress.org).\n"+
+		"No backup is made. To go back, run this on the server, in the site's directory or with --path=/srv/acme: "+
+		"wp plugin install acme-gallery --version=3.1.2 --force. "+
+		"For a plugin that doesn't come from WordPress.org, don't run it: it can install a different plugin that WordPress.org has under the same name.\n"+
 		"The plugin is active, so the site shows WordPress's maintenance page while it updates.", text)
 }
 
