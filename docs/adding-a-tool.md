@@ -205,7 +205,7 @@ What each part is for:
   - Return a `domain.ToolError` when the model has to react to the kind of failure: `invalidParams(...)` in `params.go` is the one for a parameter to correct.
 - **`Result.Content`** goes to the model and the report, so keep it short and give it a fixed shape. **`Result.Summary`** is the one line the progress shows after the arrow.
 
-If a tool takes parameters, decode them with `DecodeParams[T]`, which refuses unknown fields and wrong types, then check every value before it goes anywhere near a command. Prefer a fixed set of values or a number in a range. `find_in_code` passes the model's text to `grep -F` as the value of `-e`, before a `--`; the quoting of every argument happens in one place, `internal/adapter/sshexec/quote.go`, and you never quote anything yourself.
+If a tool takes parameters, decode them with `DecodeParams[T]`, which refuses unknown fields, wrong types, and keys that differ in case from a field's JSON name or appear twice, then check every value before it goes anywhere near a command. Prefer a fixed set of values or a number in a range. `find_in_code` passes the model's text to `grep -F` as the value of `-e`, before a `--`; the quoting of every argument happens in one place, `internal/adapter/sshexec/quote.go`, and you never quote anything yourself.
 
 Run `go test ./internal/tools -run UserRoles`. It passes.
 
