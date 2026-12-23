@@ -100,7 +100,7 @@ Connected. WordPress 6.8.1 is at /var/www/html.
 Saved site "staging" to ~/.config/wp-agent/config.yaml.
 ```
 
-- Each answer is checked with the same rules the config loader uses, and asked again with the reason when it is wrong, so `init` can't write a file that wp-agent then refuses.
+- Each answer is checked with the same rules the config loader uses, and asked again with the reason when it is wrong. `init` also runs the loader's checks on the file it would write before it asks for anything, and checks the result with the same loader.
 - The connection test runs `wp core version` and nothing else. If it fails, `init` shows the error and asks whether to save anyway; the default is no.
 - An existing file keeps its comments and order: the new site is added under `sites:`. If the name exists, `init` asks before replacing it, and only `y` or `yes` counts as a yes.
 - A new file is created with mode 0600, and a new directory with 0700. The file is written atomically, then loaded again: if wp-agent would refuse it, the original comes back.

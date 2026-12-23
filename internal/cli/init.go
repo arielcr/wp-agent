@@ -260,20 +260,28 @@ func askSite(p *prompter, path string, existing map[string]config.Site, canChang
 // unless the user says yes. verified is whether the test passed.
 func testConnection(ctx context.Context, deps initDeps, a siteAnswers, p *prompter) (verified bool, err error) {
 	_, _ = fmt.Fprintf(p.out, "Testing the connection to %s...\n", a.Host)
-	version, testErr := readVersion(ctx, deps, a)
+	version, testErr := readVersion(ctx, deps, a, p.out)
 	if testErr == nil {
 		_, _ = fmt.Fprintf(p.out, "Connected. WordPress %s is at %s.\n", version, a.Path)
 		return true, nil
+	}
+	if ctx.Err() != nil {
+		_, _ = fmt.Fprintln(p.out)
+		return false, interruptedError()
 	}
 	_, _ = fmt.Fprintln(p.out, sanitize.KeepHosts(testErr.Error()))
 	if p.confirm("Save the site anyway? [y/N]: ") {
 		return false, nil
 	}
+	if ctx.Err() != nil {
+		return false, interruptedError()
+	}
 	return false, &exitError{code: exitIncomplete, kind: kindConnection, err: errors.New("the connection test failed, so the site was not saved")}
 }
 
-// readVersion runs the connection test and closes the connection.
-func readVersion(ctx context.Context, deps initDeps, a siteAnswers) (string, error) {
+// readVersion runs the connection test and closes the connection. A close
+// error goes to out, the writer of the conversation.
+func readVersion(ctx context.Context, deps initDeps, a siteAnswers, out io.Writer) (string, error) {
 	conn, set, err := deps.wire(a.site(), true)
 	if err != nil {
 		return "", fmt.Errorf("Could not set up the connection: %w", err) //nolint:staticcheck // A sentence for the user.
@@ -282,7 +290,7 @@ func readVersion(ctx context.Context, deps initDeps, a siteAnswers) (string, err
 	defer cancel()
 	defer func() {
 		if err := conn.Close(); err != nil {
-			printError(os.Stderr, err)
+			printError(out, err)
 		}
 	}()
 	if err := open(ctx, conn, slog.New(slog.DiscardHandler)); err != nil {
@@ -477,7 +485,7 @@ func (p *prompter) failure(err error) error {
 		return usageError(errors.New("the input ended before the questions were answered, so nothing was written"))
 	}
 	if p.ctx.Err() != nil {
-		return &exitError{code: exitIncomplete, kind: kindUsage, err: errors.New("interrupted, so nothing was written")}
+		return interruptedError()
 	}
 	return usageError(fmt.Errorf("can't read the answer: %w, so nothing was written", err))
 }

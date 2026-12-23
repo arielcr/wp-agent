@@ -71,11 +71,12 @@ func (e *exitError) Unwrap() error { return e.err }
 // Kinds of error, as the JSON error document names them. All but kindOutput are part of the
 // contract of schema version 1.
 const (
-	kindUsage      = "usage"      // a wrong flag, argument or question
-	kindConfig     = "config"     // the configuration, the site or the credentials
-	kindConnection = "connection" // no connection to the site
-	kindOutput     = "output"     // the report could not be written: never put on stdout, and not in the JSON contract
-	kindInternal   = "internal"   // a bug: the program panicked
+	kindUsage       = "usage"       // a wrong flag, argument or question
+	kindConfig      = "config"      // the configuration, the site or the credentials
+	kindConnection  = "connection"  // no connection to the site
+	kindInterrupted = "interrupted" // init was stopped by Ctrl-C or SIGTERM, and wrote nothing
+	kindOutput      = "output"      // the report could not be written: never put on stdout, and not in the JSON contract
+	kindInternal    = "internal"    // a bug: the program panicked
 )
 
 func usageError(err error) error { return &exitError{code: exitUsage, kind: kindUsage, err: err} }
@@ -83,6 +84,11 @@ func usageError(err error) error { return &exitError{code: exitUsage, kind: kind
 // configError is a problem with the configuration, the site or the
 // credentials. It ends the program with the code of a usage error.
 func configError(err error) error { return &exitError{code: exitUsage, kind: kindConfig, err: err} }
+
+// interruptedError is init stopped by Ctrl-C or SIGTERM. Nothing was written.
+func interruptedError() error {
+	return &exitError{code: exitIncomplete, kind: kindInterrupted, err: errors.New("interrupted, so nothing was written")}
+}
 
 func connectionError(err error) error {
 	return &exitError{code: exitIncomplete, kind: kindConnection, err: err}

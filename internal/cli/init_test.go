@@ -24,7 +24,7 @@ import (
 // initConn is the connection of an init test: it answers "wp core version"
 // and records what it was asked.
 type initConn struct {
-	openErr error
+	openErr, closeErr error
 	// runErr is returned by every command. out is what "wp core version"
 	// prints, and exit its exit code.
 	runErr error
@@ -37,7 +37,7 @@ type initConn struct {
 }
 
 func (c *initConn) Open(context.Context) error { c.opened++; return c.openErr }
-func (c *initConn) Close() error               { c.closed++; return nil }
+func (c *initConn) Close() error               { c.closed++; return c.closeErr }
 func (c *initConn) HasTimeout() bool           { return true }
 func (c *initConn) Run(_ context.Context, cmd tools.Command) (tools.Output, error) {
 	c.argvs = append(c.argvs, cmd.Argv)
@@ -609,7 +609,8 @@ func TestInitStopsOnInterrupt(t *testing.T) {
 		var buf bytes.Buffer
 		err := runInit(ctx, initOptions{}, h.deps(), pr, &buf)
 
-		_ = requireExit(t, err, exitIncomplete, kindUsage)
+		e := requireExit(t, err, exitIncomplete, kindInterrupted)
+		assert.Contains(t, e.Error(), "interrupted")
 		assert.NoFileExists(t, h.path)
 		assert.Zero(t, h.conn.opened)
 	})
@@ -628,9 +629,23 @@ func TestInitStopsOnInterrupt(t *testing.T) {
 		var buf bytes.Buffer
 		err := runInit(ctx, initOptions{}, h.deps(), pr, &buf)
 
-		_ = requireExit(t, err, exitIncomplete, kindConnection)
+		e := requireExit(t, err, exitIncomplete, kindInterrupted)
+		assert.Contains(t, e.Error(), "interrupted")
+		assert.Contains(t, e.Error(), "nothing was written")
+		assert.NotContains(t, e.Error(), "connection test failed")
 		assert.NoFileExists(t, h.path, "Ctrl-C is a no")
 	})
+}
+
+// A close error goes to the writer of the conversation, not to os.Stderr.
+func TestInitReportsACloseErrorOnItsOwnWriter(t *testing.T) {
+	h := newInitTest(t)
+	h.conn.closeErr = errors.New("the socket would not close")
+
+	out, err := h.run(initOptions{}, acmeAnswers)
+
+	require.NoError(t, err, out)
+	assert.Contains(t, out, "wp-agent: the socket would not close")
 }
 
 func TestInitNeverCallsAModel(t *testing.T) {
