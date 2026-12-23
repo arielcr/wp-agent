@@ -261,23 +261,25 @@ An `ask` run with `--approval confirm` or `auto` offers the model tools that can
 
 The rules judge what each tool read the first time it ran, which may be before a change: the findings of a report with a performed or failed call can describe the site as it was. The text report says so at the end of "Changes".
 
+This example is what `update_plugin` reports for akismet when the first call is declined and the second confirmed, on a stub site that answers with output captured from the demo. It is the output of the test `TestAskConfirmJSONOfARealUpdate`:
+
 ```json
 "actions": [
   {
     "tool": "update_plugin",
-    "description": "Update the plugin acme-forms on demo from 1.2.0 to 1.3.0.\nNo backup is made.",
-    "params": "{\"plugin\":\"acme-forms\"}",
-    "outcome": "performed",
-    "reason": "",
-    "summary": "acme-forms 1.3.0 is installed, and the home page answers 200."
-  },
-  {
-    "tool": "update_plugin",
-    "description": "Update the plugin akismet on demo from 5.0 to 5.7.2.\nNo backup is made.",
+    "description": "Update the plugin akismet from 5.0 to 5.7.2.\nNo backup is made. To go back, run this on the server, in the site's directory or with --path=/var/www/html: wp plugin install akismet --version=5.0 --force. For a plugin that doesn't come from WordPress.org, don't run it: it can install a different plugin that WordPress.org has under the same name.",
     "params": "{\"plugin\":\"akismet\"}",
     "outcome": "denied",
     "reason": "the user declined it",
     "summary": ""
+  },
+  {
+    "tool": "update_plugin",
+    "description": "Update the plugin akismet from 5.0 to 5.7.2.\nNo backup is made. To go back, run this on the server, in the site's directory or with --path=/var/www/html: wp plugin install akismet --version=5.0 --force. For a plugin that doesn't come from WordPress.org, don't run it: it can install a different plugin that WordPress.org has under the same name.",
+    "params": "{\"plugin\":\"akismet\"}",
+    "outcome": "performed",
+    "reason": "",
+    "summary": "akismet 5.0 → 5.7.2; home page 200"
   }
 ]
 ```

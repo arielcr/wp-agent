@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -80,6 +81,50 @@ func TestAskConfirmUpdatesAPlugin(t *testing.T) {
 		"             Reason: invalid parameters: hello 1.7.2 has no update to install\n"+
 		"  The findings below come from what each tool read the first time it ran, which may be before these\n"+
 		"  changes.\n\nFindings from the rules\n")
+}
+
+// TestAskConfirmJSONOfARealUpdate: the JSON report's actions of the real
+// update_plugin, against the stub site, which answers with output captured
+// from the demo: a declined call, then the same update confirmed. The example
+// of actions in docs/json-output.md is this test's output: keep the two in
+// step.
+func TestAskConfirmJSONOfARealUpdate(t *testing.T) {
+	s := newStubSite(t)
+	newFakeClaude(t,
+		toolUse(1, "update_plugin", `{"plugin":"akismet"}`),
+		toolUse(2, "update_plugin", `{"plugin":"akismet"}`),
+		toolUse(3, "submit_report", `{"summary":"akismet is updated."}`),
+	)
+	deps := askDeps{
+		wire: wire, mutating: (*tools.Set).Mutating, stdin: typed("n", "y"),
+		interactive: true, stderrTerminal: true,
+	}
+	opts := askOptions{config: s.config, approval: approvalFlag(domain.ApprovalConfirm), output: outputJSON}
+	var stdout, stderr bytes.Buffer
+
+	require.NoError(t, runAsk(t.Context(), opts, "Update akismet.", deps, &stdout, &stderr))
+
+	var doc struct {
+		Actions json.RawMessage `json:"actions"`
+	}
+	require.NoError(t, json.Unmarshal(stdout.Bytes(), &doc))
+	var shown bytes.Buffer
+	require.NoError(t, json.Indent(&shown, doc.Actions, "", "  "))
+	t.Logf("actions:\n%s", shown.String())
+	description := "Update the plugin akismet from 5.0 to 5.7.2.\nNo backup is made. " + strings.TrimPrefix(akismetAction, "Update the plugin akismet from 5.0 to 5.7.2. No backup is made. ")
+	want, err := json.Marshal([]map[string]string{
+		{
+			"tool": "update_plugin", "description": description, "params": `{"plugin":"akismet"}`,
+			"outcome": "denied", "reason": "the user declined it", "summary": "",
+		},
+		{
+			"tool": "update_plugin", "description": description, "params": `{"plugin":"akismet"}`,
+			"outcome": "performed", "reason": "", "summary": "akismet 5.0 → 5.7.2; home page 200",
+		},
+	})
+	require.NoError(t, err)
+	assert.JSONEq(t, string(want), string(doc.Actions))
+	assert.Equal(t, 1, strings.Count(s.wpCalls(), "plugin update"), "only the confirmed call ran")
 }
 
 // TestAskConfirmDeclinedUpdateRunsNothing: a no runs nothing.
