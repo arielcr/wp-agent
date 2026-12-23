@@ -79,7 +79,7 @@ The images and the cache plugins are pinned, so you should see the same kinds of
 
 ## Usage
 
-`--site` can be left out when the config has only one site. Progress goes to standard error, and only the report goes to standard output.
+`--site` can be left out when the config has only one site. Progress goes to standard error, and only the report goes to standard output. For scripts and CI, `--output json` writes the report as JSON: see [JSON output](docs/json-output.md).
 
 ### `audit`
 
@@ -94,6 +94,7 @@ Connects to a site, runs eight read-only checks and applies the rules. Then Clau
 | `wp-agent audit --site staging` | The checks, then the investigation |
 | `wp-agent audit --site staging --no-llm` | The checks only, without a model or an API key |
 | `wp-agent audit --site staging --no-llm --fail-on warning` | For CI: exit code 1 on any warning or critical finding |
+| `wp-agent audit --site staging --no-llm --output json` | The checks as JSON, for scripts: `... \| jq '.findings[].title'` |
 | `wp-agent audit --site staging --strict-read-only` | No update refresh, and plugins and the theme aren't loaded |
 
 Without `--no-llm`, the model investigates after the checks. In this real run on the demo, the progress shows its tool calls, two rounds of them before it submitted its report:
@@ -155,6 +156,8 @@ Claude answers a question about the site by calling the read-only tools it choos
 | `-h, --help` | help for audit or ask |
 | `--max-iterations int` | most model turns, at least 2 (default: WP_AGENT_MAX_ITERATIONS, then limits.max_iterations in the configuration) |
 | `--model string` | Claude model that investigates or answers, such as claude-opus-5-5 (default: WP_AGENT_MODEL, then model.name in the configuration) |
+| `--non-interactive` | never ask anything, whatever standard input is (this flag is global, and every command accepts it) |
+| `--output format` | report format on standard output: `text` (default), or `json` for scripts and CI. See [JSON output](docs/json-output.md). Progress always goes to standard error as text |
 | `--site string` | site to audit or ask about (default: WP_AGENT_SITE); not needed when the configuration has only one |
 | `--strict-read-only` | don't refresh update data and don't load plugins or the theme |
 | `--timeout duration` | time limit, counted from when the connection is open, such as 90s or 10m (default: WP_AGENT_TIMEOUT, then limits.timeout in the configuration) |
@@ -268,7 +271,7 @@ The details, including how the token limit is counted and what a declined reques
 | 2 | Usage or configuration error, such as no Claude credentials without `--no-llm` | Usage or configuration error |
 | 3 | Not complete: no connection, or a check failed and nothing reached `--fail-on` | No answer: no connection, or the model ended without one |
 
-Only the rules' findings count. A failed or incomplete investigation never changes the exit code of `audit`, and `ask` ignores `--fail-on`.
+Only the rules' findings count. A failed or incomplete investigation never changes the exit code of `audit`, and `ask` ignores `--fail-on`. `--output json` doesn't change the codes. When a run ends without a report, standard output holds a JSON error document with the same code: see [JSON output](docs/json-output.md#error-document).
 
 ## Known limitations
 
@@ -281,9 +284,9 @@ Only the rules' findings count. A failed or incomplete investigation never chang
 
 ## Roadmap
 
-None of this exists in v0.1.0. Planned next:
+None of this exists in the latest release. Planned next:
 
-- **Configuration and automation:** `wp-agent init` to set up the first site interactively; JSON output (`--output json`); a non-interactive mode; guides for adding a tool and a rule.
+- **Configuration and automation:** `wp-agent init` to set up the first site interactively; guides for adding a tool and a rule.
 - **Releases:** binaries for macOS, Linux and Windows built with GoReleaser, and a Homebrew tap.
 - **A first mutating tool:** `update_plugin` in `ask`, behind approval modes (`--approval read-only|confirm|auto`), with a confirmation that shows the site, the plugin and both versions.
 
