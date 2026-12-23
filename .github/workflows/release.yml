@@ -5,14 +5,34 @@ on:
     tags: ["v*.*.*"]
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  release:
+  # No secrets here: the code under test can't reach the tokens.
+  test:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - run: go test ./...
+
+  release:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
     steps:
       # GoReleaser publishes the GitHub release before it pushes the cask, so
-      # stop now rather than leave a release without one.
+      # stop now rather than leave a release without one. The API call proves
+      # that the token is valid and can see the tap. It doesn't prove write
+      # scope, which can't be checked without writing.
       - name: Check the tap token
         env:
           TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_GITHUB_TOKEN }}
@@ -21,14 +41,22 @@ jobs:
             echo "::error::The HOMEBREW_TAP_GITHUB_TOKEN secret is empty or missing. Add it before tagging: see Releasing in CONTRIBUTING.md."
             exit 1
           fi
+          if ! curl -fsS -o /dev/null -H "Authorization: Bearer $TAP_TOKEN" https://api.github.com/repos/arielcr/homebrew-tap; then
+            echo "::error::The HOMEBREW_TAP_GITHUB_TOKEN secret can't reach arielcr/homebrew-tap: the token is expired or revoked, or the repository doesn't exist."
+            exit 1
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
+      # No cache: a release build must not restore what other runs saved.
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      - run: go test ./...
+          cache: false
+      # With cosign on the PATH, goreleaser-action verifies the signature of
+      # the GoReleaser it downloads, not only its checksum.
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
       - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
           distribution: goreleaser
@@ -37,3 +65,13 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           HOMEBREW_TAP_GITHUB_TOKEN: ${{ secrets.HOMEBREW_TAP_GITHUB_TOKEN }}
+      # GoReleaser writes the cask before it publishes anything. If the push
+      # to the tap fails, this file is what to commit there: see Releasing in
+      # CONTRIBUTING.md.
+      - name: Keep the generated cask
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: wp-agent-cask
+          path: dist/homebrew/Casks/wp-agent.rb
+          if-no-files-found: warn
