@@ -151,6 +151,12 @@ func TestBlockedUpdate(t *testing.T) {
 		assert.Equal(t, "Ask the host for PHP 8.4 or later, then update the plugin. "+
 			"Until then it stays on its current version and misses the fixes.", got[0].Recommendation)
 	})
+	// One reason per row, two facts: for an update that the update check holds
+	// back, WP-CLI 3.0 copies requires_php from the update but picks its reason
+	// from the WordPress requirement, then the package, never the PHP one
+	// (Plugin_Command.php 1074-1088 in 3.0.1). So a held-back update for a newer
+	// PHP without a package reads "Update file not provided", and wp-agent still
+	// finds the PHP requirement unmet.
 	t.Run("php requirement and no update file", func(t *testing.T) {
 		got := run(t, "blocked-update", blocks([]domain.UpdateBlock{{Kind: "plugin", Name: "acme-pro", RequiresPHP: "8.4", NoPackage: true}}, nil))
 		require.Len(t, got, 1)
