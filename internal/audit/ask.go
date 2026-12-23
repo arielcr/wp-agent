@@ -40,14 +40,29 @@ Rules:
 const askSystemPrompt = askPromptBase + `
 - Every tool is read-only, and nothing you do changes the site.`
 
-// askChangePrompt is the system prompt of an ask that offers tools that change
-// the site, as with --approval confirm or auto. It is one constant for both,
-// so it is cached as askSystemPrompt is.
-const askChangePrompt = askPromptBase + `
+// The system prompts of an ask that offers tools that change the site, one
+// constant for each approval mode that does, so each is cached as
+// askSystemPrompt is. They keep askSystemPrompt's shared part as it is, so
+// they say what the changes add to it.
+const (
+	// askConfirmPrompt is for --approval confirm: the user approves each call.
+	askConfirmPrompt = askPromptBase + changesOffered +
+		`Call one only when the user's question asks for that change. The user approves each call before it runs. ` + changesNotRun
+	// askAutoPrompt is for --approval auto: nobody confirms a call, so it
+	// says so rather than claim that one is asked about.
+	askAutoPrompt = askPromptBase + changesOffered +
+		`For this run, the user allowed them to run without asking: nobody confirms a call. ` +
+		`So make only the changes that the user's question asks for. ` + changesNotRun
+)
 
-Some tools change the site, and their descriptions say so. Call one only when the user's question asks for that change. ` +
-	`Each call needs the user's approval. A call that isn't run returns a denied error and changes nothing: ` +
-	`don't call it again unless the error says to, and say in your answer what wasn't done.`
+// The parts that askConfirmPrompt and askAutoPrompt share.
+const (
+	changesOffered = `
+
+Besides the read-only tools, this run offers tools that change the site, and their descriptions say so. `
+	changesNotRun = `A call that isn't run returns a denied error and changes nothing: ` +
+		`don't call it again unless the error says to, and say in your answer what wasn't done.`
+)
 
 // askFinishPrompt is sent once when the model ends its turn without calling a
 // tool.
@@ -132,8 +147,12 @@ func (a *Auditor) runAsk(ctx context.Context, k *asker, question string, r *doma
 		wrapped[i] = k.rec.wrap(t)
 	}
 	system := askSystemPrompt
-	if len(offered) > 0 {
-		system = askChangePrompt
+	switch {
+	case len(offered) == 0:
+	case a.cfg.Approval == domain.ApprovalAuto:
+		system = askAutoPrompt
+	default:
+		system = askConfirmPrompt
 	}
 	loop, err := agent.New(agent.Config{
 		Model: a.cfg.Model, Tools: wrapped, Limits: a.cfg.Limits, FinishPrompt: askFinishPrompt,

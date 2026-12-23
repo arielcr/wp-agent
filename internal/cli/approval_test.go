@@ -132,7 +132,8 @@ func TestAskConfirmAsksBeforeEachChange(t *testing.T) {
 	s.requireClosed()
 	assert.Equal(t, []string{`{"plugin":"acme-forms"}`}, tool.calls, "only the confirmed call ran")
 	assert.Contains(t, offered(api), "update_plugin")
-	assert.Contains(t, api.request(0).System[0].Text, "Some tools change the site")
+	assert.Contains(t, api.request(0).System[0].Text, "this run offers tools that change the site")
+	assert.Contains(t, api.request(0).System[0].Text, "The user approves each call before it runs.")
 
 	assert.Equal(t, 2, strings.Count(r.stderr, "Run it? Only y or yes runs it [y/N]: "), "one question per call")
 	assert.Regexp(t, `\n  Site        acme \(ssh example-host, /var/www/html, http://127\.0\.0\.1:\d+\)\n`, r.stderr)
@@ -191,13 +192,14 @@ func TestAskConfirmNeedsTheQuestionToBeSeen(t *testing.T) {
 
 func TestAskAutoChangesWithoutAsking(t *testing.T) {
 	s := newStubSite(t)
-	twoUpdates(t)
+	api := twoUpdates(t)
 	tool := &changingTool{}
 
 	r := askChanging(t, s, tool, domain.ApprovalAuto, noTerminal, typed())
 
 	require.NoError(t, r.err)
 	assert.Len(t, tool.calls, 2)
+	assert.Contains(t, api.request(0).System[0].Text, "For this run, the user allowed them to run without asking: nobody confirms a call.")
 	assert.NotContains(t, r.stderr, "Run it?")
 	assert.NotContains(t, r.stderr, nonInteractiveNotice, "auto asks nothing, so it needs no terminal")
 	assert.True(t, strings.HasPrefix(r.stderr, autoNotice+"\n"), "said once, at the start")

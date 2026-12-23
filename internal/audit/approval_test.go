@@ -117,17 +117,25 @@ func TestAskOffersMutatingToolsOnlyWhenApprovalAllows(t *testing.T) {
 			}
 			assert.Contains(t, names, "update_plugin")
 			assert.True(t, report.MutatingOffered)
-			assert.Contains(t, system, "Some tools change the site, and their descriptions say so. "+
-				"Call one only when the user's question asks for that change.")
-			assert.Contains(t, system, "Each call needs the user's approval. A call that isn't run returns a denied error and changes nothing: "+
+			assert.True(t, strings.HasPrefix(system, askSystemPrompt[:len(askPromptBase)]), "the shared part comes first, as in read-only")
+			assert.Contains(t, system, "Besides the read-only tools, this run offers tools that change the site, and their descriptions say so.")
+			assert.Contains(t, system, "A call that isn't run returns a denied error and changes nothing: "+
 				"don't call it again unless the error says to, and say in your answer what wasn't done.",
 				"a denial for versions that changed asks for the call again")
+			if approval == domain.ApprovalConfirm {
+				assert.Contains(t, system, "Call one only when the user's question asks for that change. The user approves each call before it runs.")
+			} else {
+				assert.Contains(t, system, "For this run, the user allowed them to run without asking: nobody confirms a call. "+
+					"So make only the changes that the user's question asks for.")
+				assert.NotContains(t, system, "approv", "auto asks for no approval")
+			}
 			assert.NotContains(t, system, "Every tool is read-only")
 			assert.NotContains(t, system, "demo", "no site in the system prompt, so the cached prefix holds")
 		})
 	}
 	require.Len(t, systems, 3)
-	assert.Equal(t, systems[1], systems[2], "confirm and auto share one system prompt")
+	assert.NotEqual(t, systems[1], systems[2], "confirm and auto each have their own system prompt")
+	assert.Equal(t, []string{askConfirmPrompt, askAutoPrompt}, systems[1:], "each one constant, so it is cached from run to run")
 }
 
 // TestAskConfirmsEachChange follows a mutating call through the whole ask:

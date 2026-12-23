@@ -730,7 +730,9 @@ func TestUpdatePluginTool(t *testing.T) {
 
 	tool := s.updatePlugin()
 	assert.Equal(t, domain.PermissionMutating, tool.Permission())
-	assert.Contains(t, tool.Description(), "This tool changes the site, and every call needs the user's approval")
+	assert.Contains(t, tool.Description(), "This tool changes the site: call it only when the user asked for the update. "+
+		"Depending on how the user started the run, each call waits for their approval or runs without asking.",
+		"true in confirm and in auto, which share the tool's description")
 	assert.Contains(t, tool.Description(), "No backup is made")
 	var schema struct {
 		Required   []string                   `json:"required"`

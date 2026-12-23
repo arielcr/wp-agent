@@ -84,7 +84,8 @@ func (*updatePlugin) Name() string { return "update_plugin" }
 
 func (*updatePlugin) Description() string {
 	return "Update one installed plugin to the version that its update offers, as WordPress's own updater does. " +
-		"This tool changes the site, and every call needs the user's approval: call it only when the user asked for the update. " +
+		"This tool changes the site: call it only when the user asked for the update. " +
+		"Depending on how the user started the run, each call waits for their approval or runs without asking. " +
 		"No backup is made. Only a plugin that list_plugins shows with an update available can be updated, never one whose update is blocked. " +
 		"The updates are read again before the user is asked, and the call runs nothing if the versions changed after they were shown for approval. " +
 		"The result gives the installed version, the home page's status, and the command that installs the previous version again."
