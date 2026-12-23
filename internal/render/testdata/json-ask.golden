@@ -10,6 +10,7 @@
   "checks": 3,
   "planned_checks": 0,
   "summary": "The autoloaded options are the likeliest cause: 2.5 MB load on every request.\n- acme_cache_ options: 1.9 MB, used by no installed code",
+  "mutating_offered": false,
   "actions": [],
   "findings": [
     {

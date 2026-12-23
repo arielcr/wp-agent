@@ -60,7 +60,9 @@ func TestJSONContract(t *testing.T) {
 			var doc map[string]any
 			require.NoError(t, json.Unmarshal([]byte(jsonOf(t, r)), &doc))
 
-			assert.Len(t, doc, 15, "the top-level keys")
+			assert.Len(t, doc, 16, "the top-level keys")
+			assert.IsType(t, true, doc["mutating_offered"])
+			assert.Equal(t, r.MutatingOffered, doc["mutating_offered"])
 			assert.EqualValues(t, 1, doc["schema_version"])
 			for _, k := range []string{"mode", "generated_at", "question", "summary"} {
 				assert.IsType(t, "", doc[k], k)

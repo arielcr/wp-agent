@@ -10,6 +10,7 @@
   "checks": 8,
   "planned_checks": 8,
   "summary": "WP_DEBUG is on in production.",
+  "mutating_offered": false,
   "actions": [],
   "findings": [
     {

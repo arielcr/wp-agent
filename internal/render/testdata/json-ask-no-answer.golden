@@ -10,6 +10,7 @@
   "checks": 1,
   "planned_checks": 0,
   "summary": "",
+  "mutating_offered": false,
   "actions": [],
   "findings": [
     {
