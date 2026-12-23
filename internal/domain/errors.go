@@ -30,6 +30,10 @@ type ToolError struct {
 	Kind    ErrorKind
 	Message string
 	Err     error
+	// NothingRan is true when a tool that changes the site failed before it
+	// changed anything, whatever the kind: a lost connection keeps its kind,
+	// which ends the run. The report records such a call as denied.
+	NothingRan bool
 }
 
 // Error implements error. It includes the wrapped error when there is one:

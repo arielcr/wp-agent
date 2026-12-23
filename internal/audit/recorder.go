@@ -62,12 +62,21 @@ func (r *recorder) recordAction(e agent.ToolEvent) {
 	switch {
 	case e.Denied != "":
 		a.Outcome, a.Reason = domain.ActionDenied, oneLine(e.Denied)
+	case nothingRan(e.Err):
+		a.Outcome, a.Reason = domain.ActionDenied, oneLine(e.Err.Error())
 	case e.Err != nil:
 		a.Outcome, a.Reason = domain.ActionFailed, oneLine(e.Err.Error())
 	default:
 		a.Outcome, a.Summary = domain.ActionPerformed, oneLine(e.Summary)
 	}
 	r.actions = append(r.actions, a)
+}
+
+// nothingRan reports whether err says that its call changed nothing, whatever
+// its kind.
+func nothingRan(err error) bool {
+	var te *domain.ToolError
+	return errors.As(err, &te) && te.NothingRan
 }
 
 // oneLine is text of an action cleaned, on one line and capped.
@@ -242,8 +251,9 @@ func readsFacts(err error) bool {
 	return true
 }
 
-// cleanError returns err with a sanitized message and the same kind. It doesn't
-// wrap err, which would keep the original text within reach.
+// cleanError returns err with a sanitized message and the same kind, and keeps
+// whether nothing ran. It doesn't wrap err, which would keep the original text
+// within reach.
 //
 // An error that the end of ctx caused says why ctx ended: the error itself would
 // only say "context canceled", or that a command ran out of time. Any other
@@ -256,14 +266,14 @@ func readsFacts(err error) bool {
 // The message is cleaned before wp-agent's own lines are removed from it, as a
 // result's content is, so a character that cleaning removes can't hide them.
 func cleanError(ctx context.Context, what string, err error) error {
-	kind, msg := domain.KindOf(err), err.Error()
+	kind, msg, none := domain.KindOf(err), err.Error(), nothingRan(err)
 	if end := ending(ctx, what); end != "" && stoppedByEnd(err) {
 		msg = "stopped: " + end
 	}
 	if kind == domain.KindConnectionLost {
-		return &domain.ToolError{Kind: kind, Message: scrub(sanitize.KeepHosts(msg))}
+		return &domain.ToolError{Kind: kind, Message: scrub(sanitize.KeepHosts(msg)), NothingRan: none}
 	}
-	return &domain.ToolError{Kind: kind, Message: scrub(sanitize.Text(msg))}
+	return &domain.ToolError{Kind: kind, Message: scrub(sanitize.Text(msg)), NothingRan: none}
 }
 
 // stoppedByEnd reports whether err can come from a context that ended: a

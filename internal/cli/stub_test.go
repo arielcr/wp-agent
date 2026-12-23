@@ -52,7 +52,9 @@ case "$*" in
     [ ! -f 'DIR/fail-core' ] || { cat 'DIR/fail-core' >&2; exit 1; }
     cat "$f/core_check_update.json" ;;
   *"plugin list"*)
+    echo list >> 'DIR/lists'
     [ ! -f 'DIR/hang' ] || { touch 'DIR/hanging'; exec sleep 5; }
+    [ ! -f 'DIR/hang-second-list' ] || [ "$(wc -l < 'DIR/lists')" -lt 2 ] || { touch 'DIR/hanging'; exec sleep 5; }
     cat "$f/plugin_list.json" ;;
   *"db size"*) cat "$f/db_size.json" ;;
   *"--transients"*) cat "$f/option_list_transients.json" ;;

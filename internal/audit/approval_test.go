@@ -228,6 +228,24 @@ func TestAskRecordsEveryOutcome(t *testing.T) {
 			},
 		},
 		{
+			// A lost connection keeps its kind, which ends the run, but the
+			// call changed nothing, and the record says so.
+			name: "the connection is lost before anything changed", approval: domain.ApprovalAuto,
+			tool: func() *changingTool {
+				c := newChangingTool("Update acme.")
+				c.fakeTool.err = &domain.ToolError{
+					Kind: domain.KindConnectionLost, NothingRan: true,
+					Message: "The update did not run: the plugin list couldn't be read again: the connection to example-host was lost, token=" + secret,
+				}
+				return c
+			},
+			confirm: &fakeConfirmer{},
+			want: domain.Action{
+				Tool: "update_plugin", Description: "Update acme.", Params: `{}`, Outcome: domain.ActionDenied,
+				Reason: "The update did not run: the plugin list couldn't be read again: the connection to example-host was lost, token=[redacted]",
+			},
+		},
+		{
 			name: "no answer", approval: domain.ApprovalConfirm,
 			tool:    func() *changingTool { return newChangingTool("Update acme.") },
 			confirm: &fakeConfirmer{err: errors.New("cannot ask for approval in a non-interactive run")},

@@ -142,7 +142,7 @@ func (t *updatePlugin) Execute(ctx context.Context, raw json.RawMessage) (agent.
 	u, err := t.find(ctx, slug)
 	switch {
 	case err != nil:
-		return agent.Result{}, err
+		return agent.Result{}, notReadAgain(ctx, err)
 	case !ok:
 		return agent.Result{}, notUpdated("it was never shown for approval.")
 	case u.from != shown.from || u.to != shown.to:
@@ -153,7 +153,7 @@ func (t *updatePlugin) Execute(ctx context.Context, raw json.RawMessage) (agent.
 	before := t.home(ctx)
 	wp, err := t.set.wp(ctx)
 	if err != nil {
-		return agent.Result{}, err
+		return agent.Result{}, notReadAgain(ctx, err)
 	}
 	if ctx.Err() != nil {
 		return agent.Result{}, notUpdated("the run had ended.")
@@ -394,6 +394,24 @@ func (u pluginUpdate) failed(cause error, installed string, versionErr error, be
 
 // notUpdated is the error of a call that ran nothing. The loop reports it as
 // denied, with this message as the reason.
-func notUpdated(why string) error {
-	return &domain.ToolError{Kind: domain.KindDenied, Message: "The update did not run: " + why}
+func notUpdated(why string) *domain.ToolError {
+	return &domain.ToolError{Kind: domain.KindDenied, Message: "The update did not run: " + why, NothingRan: true}
+}
+
+// notReadAgain is the error of Execute when what it reads again before the
+// update fails: invalid parameters stay so, for the model to correct, and
+// anything else ran nothing, so it is denied. A lost connection keeps its
+// kind, which ends the run.
+func notReadAgain(ctx context.Context, err error) error {
+	switch {
+	case domain.KindOf(err) == domain.KindInvalidParams:
+		return err
+	case ctx.Err() != nil:
+		return notUpdated("the run had ended.")
+	}
+	e := notUpdated("the plugin list couldn't be read again: " + format.Clause(err.Error()) + ".")
+	if domain.KindOf(err) == domain.KindConnectionLost {
+		e.Kind = domain.KindConnectionLost
+	}
+	return e
 }

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"strings"
 	"testing"
 
@@ -133,4 +134,39 @@ func TestAuditNeverOffersUpdatePlugin(t *testing.T) {
 			assert.NotContains(t, s.wpCalls(), "plugin update")
 		})
 	}
+}
+
+// TestAskUpdateInterruptedBeforeItStartsIsDenied: Ctrl-C while update_plugin
+// reads the plugin list again, after the yes and before the update, runs
+// nothing. The report records the call as denied, and says nothing about
+// changes.
+func TestAskUpdateInterruptedBeforeItStartsIsDenied(t *testing.T) {
+	s := newStubSite(t)
+	s.write("hang-second-list", "")
+	newFakeClaude(t,
+		toolUse(1, "update_plugin", `{"plugin":"akismet"}`),
+		toolUse(2, "submit_report", `{"summary":"Interrupted."}`),
+	)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	go func() {
+		s.waitFor("hanging")
+		cancel()
+	}()
+	deps := askDeps{
+		wire: wire, mutating: (*tools.Set).Mutating, stdin: typed("y"),
+		interactive: true, stderrTerminal: true,
+	}
+	opts := askOptions{config: s.config, approval: approvalFlag(domain.ApprovalConfirm), failOn: failOnFlag(domain.SeverityCritical)}
+	var stdout, stderr bytes.Buffer
+
+	_ = runAsk(ctx, opts, "Update akismet.", deps, &stdout, &stderr)
+
+	t.Logf("stderr:\n%s\nstdout:\n%s", stderr.String(), stdout.String())
+	assert.Contains(t, stderr.String(), "Run it? Only y or yes runs it [y/N]: ", "the user said yes")
+	assert.NotContains(t, s.wpCalls(), "plugin update")
+	assert.Contains(t, stdout.String(), "\nChanges\n  No changes were made.\n"+
+		`  DENIED     update_plugin {"plugin":"akismet"}`+"\n")
+	assert.Contains(t, stdout.String(), "Reason: The update did not run: the run had ended.\n")
+	assert.NotContains(t, stdout.String(), "may be before these changes")
 }

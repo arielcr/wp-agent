@@ -308,6 +308,89 @@ func TestUpdatePluginOnceTheRunHasEnded(t *testing.T) {
 	assert.Len(t, r.Calls, before, "nothing ran")
 }
 
+// TestUpdatePluginFailsBeforeTheUpdateAsNotRun: when Execute can't read the
+// plugin list again, nothing ran, so the call is denied, with the reason. A
+// lost connection keeps its kind, which ends the run, and says that nothing
+// ran.
+func TestUpdatePluginFailsBeforeTheUpdateAsNotRun(t *testing.T) {
+	lost := &domain.ToolError{Kind: domain.KindConnectionLost, Message: "The SSH connection to example-host was lost."}
+	tests := []struct {
+		name string
+		// second answers the plugin list that Execute reads. It may end the run.
+		second   func(cancel context.CancelFunc) (Output, error)
+		wantKind domain.ErrorKind
+		want     string
+	}{
+		{
+			name:     "the list fails",
+			second:   func(context.CancelFunc) (Output, error) { return Output{ExitCode: 1, Stderr: "Error: nope"}, nil },
+			wantKind: domain.KindDenied,
+			want:     "The update did not run: the plugin list couldn't be read again: read the plugin list: wp exited with code 1: Error: nope.",
+		},
+		{
+			name: "Ctrl-C during the list",
+			second: func(cancel context.CancelFunc) (Output, error) {
+				cancel()
+				return Output{}, context.Canceled
+			},
+			wantKind: domain.KindDenied,
+			want:     "The update did not run: the run had ended.",
+		},
+		{
+			name:     "the connection is lost",
+			second:   func(context.CancelFunc) (Output, error) { return Output{}, lost },
+			wantKind: domain.KindConnectionLost,
+			want:     "The update did not run: the plugin list couldn't be read again: read the plugin list: The SSH connection to example-host was lost.",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			lists := 0
+			inner := updateRunner(t, "3.0")
+			r := &answerRunner{fakeRunner: inner, answer: func(c Command) *fakeAnswer {
+				if !strings.HasPrefix(subcommand(c.Argv), "plugin list") {
+					return nil
+				}
+				if lists++; lists < 2 {
+					return nil
+				}
+				out, err := tt.second(cancel)
+				return &fakeAnswer{out: out, err: err}
+			}}
+			tool := updateSet(r, homeAnswers(t, 200)).updatePlugin()
+			_, err := tool.Describe(ctx, []byte(akismet))
+			require.NoError(t, err)
+
+			_, err = tool.Execute(ctx, []byte(akismet))
+
+			require.Error(t, err)
+			assert.Equal(t, tt.wantKind, domain.KindOf(err))
+			assert.Equal(t, tt.want, err.Error())
+			var te *domain.ToolError
+			require.True(t, errors.As(err, &te))
+			assert.True(t, te.NothingRan, "the record says nothing ran")
+			assert.False(t, ran(inner, "plugin update"))
+		})
+	}
+}
+
+// answerRunner is a fakeRunner whose answer can come from a function instead:
+// when it returns one, the command is recorded and answered with it.
+type answerRunner struct {
+	*fakeRunner
+	answer func(c Command) *fakeAnswer
+}
+
+func (a *answerRunner) Run(ctx context.Context, c Command) (Output, error) {
+	if ans := a.answer(c); ans != nil {
+		a.Calls = append(a.Calls, c)
+		return ans.out, ans.err
+	}
+	return a.fakeRunner.Run(ctx, c)
+}
+
 // hookRunner is a fakeRunner that calls hook before each command.
 type hookRunner struct {
 	*fakeRunner
