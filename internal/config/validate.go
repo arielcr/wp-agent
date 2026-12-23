@@ -39,7 +39,7 @@ func (f file) validate() []string {
 	add := func(format string, args ...any) { problems = append(problems, fmt.Sprintf(format, args...)) }
 
 	if f.Model.Name != "" && !ValidModelName(f.Model.Name) {
-		add("model.name %q is not a model ID, such as claude-opus-5-5", f.Model.Name)
+		add("model.name %q is not a model ID, such as claude-sonnet-5-5", f.Model.Name)
 	}
 	if f.Model.Effort != "" && !slices.Contains(efforts, f.Model.Effort) {
 		add("model.effort is %q, but it must be one of: %s", f.Model.Effort, strings.Join(efforts, ", "))
@@ -162,7 +162,7 @@ func (c *Config) applyEnv(env func(string) string) error {
 		if ValidModelName(v) {
 			c.Model.Name, c.modelFromProject = v, false
 		} else {
-			add("%s is %q, but it must name a model, such as claude-opus-5-5", envModel, v)
+			add("%s is %q, but it must name a model, such as claude-sonnet-5-5", envModel, v)
 		}
 	}
 	if v := env(envEffort); v != "" {

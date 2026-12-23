@@ -255,7 +255,7 @@ func TestLoad_invalid(t *testing.T) {
 		{"iterations a float", "limits:\n  max_iterations: 3.0\n", "limits.max_iterations must be a whole number"},
 		{"iterations quoted", "limits:\n  max_iterations: '3'\n", "limits.max_iterations must be a whole number"},
 		{"tokens not whole", "limits:\n  max_tokens: 1.5e5\n", ":2: limits.max_tokens must be a whole number, such as 200000, not 1.5e5"},
-		{"model name", "model:\n  name: 'claude opus'\n", `model.name "claude opus" is not a model ID, such as claude-opus-5-5`},
+		{"model name", "model:\n  name: 'claude opus'\n", `model.name "claude opus" is not a model ID, such as claude-sonnet-5-5`},
 		{"model name escape", "model:\n  name: \"claude\\e[31m\"\n", "model.name"},
 		{"tokens zero", "limits:\n  max_tokens: 0\n", "max_tokens"},
 		{

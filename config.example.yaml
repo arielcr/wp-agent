@@ -15,7 +15,7 @@
 # The effort is high by default, because at medium claude-sonnet-5-5 tended
 # to submit its report after one round of tools.
 model:
-  name: claude-sonnet-5-5   # claude-opus-5-5 is available too
+  name: claude-sonnet-5-5
   effort: high              # low, medium, high, xhigh or max
 
 # Bounds for one run. max_iterations must be a whole number of at least 2,

@@ -63,7 +63,7 @@ A project file lets a repository carry the sites it is deployed to, so `wp-agent
 - **Standard error says what it chose.** When the project file defines the site in use, or names the model of a run that uses one, wp-agent prints one line before it connects:
 
   ```text
-  Using site staging and model claude-opus-5-5 from ./.wp-agent.yaml
+  Using site staging and model claude-sonnet-5-5 from ./.wp-agent.yaml
   ```
 
   It prints nothing when the project file chose neither, or when a flag or `WP_AGENT_MODEL` replaced its model.

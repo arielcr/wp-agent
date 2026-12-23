@@ -43,11 +43,11 @@ type Config struct {
 	modelFromProject bool
 }
 
-// modelName is what a model ID looks like, such as claude-opus-5-5.
+// modelName is what a model ID looks like, such as claude-sonnet-5-5.
 var modelName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]*$`)
 
 // ValidModelName reports whether name looks like a model ID, such as
-// claude-opus-5-5. --model, WP_AGENT_MODEL and model.name all take one.
+// claude-sonnet-5-5. --model, WP_AGENT_MODEL and model.name all take one.
 func ValidModelName(name string) bool { return modelName.MatchString(name) }
 
 // ModelFromProject reports whether the project file chose the model name,

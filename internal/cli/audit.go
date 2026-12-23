@@ -40,7 +40,7 @@ func checkModelFlags(changed func(string) bool, timeout time.Duration, maxIterat
 	case changed("max-iterations") && maxIterations < config.MinIterations:
 		return usageError(errors.New("--max-iterations must be at least 2, so the model has a turn to submit its report"))
 	case changed("model") && !config.ValidModelName(model):
-		return usageError(errors.New("--model must name a model, such as claude-opus-5-5"))
+		return usageError(errors.New("--model must name a model, such as claude-sonnet-5-5"))
 	}
 	return nil
 }

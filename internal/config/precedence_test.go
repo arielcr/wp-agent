@@ -366,7 +366,7 @@ func TestLoad_environment(t *testing.T) {
 	})
 
 	invalid := []struct{ name, value, want string }{
-		{"WP_AGENT_MODEL", "claude opus", `WP_AGENT_MODEL is "claude opus", but it must name a model, such as claude-opus-5-5`},
+		{"WP_AGENT_MODEL", "claude opus", `WP_AGENT_MODEL is "claude opus", but it must name a model, such as claude-sonnet-5-5`},
 		{"WP_AGENT_EFFORT", "extreme", `WP_AGENT_EFFORT is "extreme", but it must be one of: low, medium, high, xhigh, max`},
 		{"WP_AGENT_MAX_ITERATIONS", "2.5", `WP_AGENT_MAX_ITERATIONS is "2.5", but it must be a whole number of at least 2, so the model has a turn to submit its report`},
 		{"WP_AGENT_MAX_ITERATIONS", "1", `WP_AGENT_MAX_ITERATIONS is "1", but it must be a whole number of at least 2`},
