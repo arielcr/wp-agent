@@ -77,7 +77,7 @@ func (*updatePlugin) Description() string {
 	return "Update one installed plugin to the version that its update offers, as WordPress's own updater does. " +
 		"This tool changes the site, and every call needs the user's approval: call it only when the user asked for the update. " +
 		"No backup is made. Only a plugin that list_plugins shows with an update available can be updated, never one whose update is blocked. " +
-		"The updates are read again before the user is asked, and the call runs nothing if they changed after the user confirmed. " +
+		"The updates are read again before the user is asked, and the call runs nothing if the versions changed after they were shown for approval. " +
 		"The result gives the installed version, the home page's status, and the command that installs the previous version again."
 }
 
@@ -147,8 +147,9 @@ func (t *updatePlugin) Execute(ctx context.Context, raw json.RawMessage) (agent.
 	case !ok:
 		return agent.Result{}, notUpdated("it was never shown for approval.")
 	case u.from != shown.from || u.to != shown.to:
-		return agent.Result{}, notUpdated(fmt.Sprintf("the update changed after you confirmed it. You confirmed %s %s → %s, "+
-			"and the site now offers %s → %s. Call update_plugin again so the user can confirm the new versions.",
+		// In auto, nobody confirmed: the versions were shown for approval.
+		return agent.Result{}, notUpdated(fmt.Sprintf("the versions changed after they were shown for approval (%s %s → %s, now %s → %s). "+
+			"If the user still wants it, call update_plugin again: the new versions are shown first.",
 			slug, shown.from, shown.to, u.from, u.to))
 	}
 	before := t.home(ctx)
@@ -200,7 +201,7 @@ func (t *updatePlugin) Execute(ctx context.Context, raw json.RawMessage) (agent.
 	}
 	b.WriteString(homeLine(before, after) + "\n")
 	if interrupted {
-		b.WriteString("The run was interrupted while the update ran, and the update was left to finish.\n")
+		b.WriteString("The run was interrupted while the update or the checks after it ran, and they were left to finish.\n")
 	}
 	b.WriteString("No backup was made. " + u.restore() + "\n")
 	return agent.Result{Content: b.String(), Summary: u.summary(installed, versionErr, after), Warn: warn}, nil
@@ -394,10 +395,11 @@ func (u pluginUpdate) summary(installed string, versionErr error, after homeChec
 	return fmt.Sprintf("%s %s → %s; %s", u.slug, u.from, now, home)
 }
 
-// failed is the error of an update that failed: the restore command comes
-// first, so that a record that cuts the message keeps it. It doesn't wrap the
-// cause, so the message is never replaced by one about the run's end. A lost
-// connection keeps its kind, which ends the run.
+// failed is the error of an update that failed: the restore command, the
+// installed version and the home page come before the cause, so that a
+// record that cuts the message keeps them. It doesn't wrap the cause, so the
+// message is never replaced by one about the run's end. A lost connection
+// keeps its kind, which ends the run.
 func (u pluginUpdate) failed(cause error, installed string, versionErr error, before, after homeCheck) error {
 	kind := domain.KindFailed
 	if domain.KindOf(cause) == domain.KindConnectionLost {
@@ -405,8 +407,8 @@ func (u pluginUpdate) failed(cause error, installed string, versionErr error, be
 	}
 	return &domain.ToolError{
 		Kind: kind,
-		Message: fmt.Sprintf("The update of %s from %s to %s failed, and no backup was made. %s The cause: %s. %s %s",
-			u.slug, u.from, u.to, u.restore(), format.Clause(cause.Error()), installedLine(installed, versionErr), homeLine(before, after)),
+		Message: fmt.Sprintf("The update of %s from %s to %s failed, and no backup was made. %s %s %s The cause: %s.",
+			u.slug, u.from, u.to, u.restore(), installedLine(installed, versionErr), homeLine(before, after), format.Clause(cause.Error())),
 	}
 }
 

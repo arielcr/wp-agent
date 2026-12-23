@@ -119,7 +119,9 @@ func TestAskOffersMutatingToolsOnlyWhenApprovalAllows(t *testing.T) {
 			assert.True(t, report.MutatingOffered)
 			assert.Contains(t, system, "Some tools change the site, and their descriptions say so. "+
 				"Call one only when the user's question asks for that change.")
-			assert.Contains(t, system, "Each call needs the user's approval")
+			assert.Contains(t, system, "Each call needs the user's approval. A call that isn't run returns a denied error and changes nothing: "+
+				"don't call it again unless the error says to, and say in your answer what wasn't done.",
+				"a denial for versions that changed asks for the call again")
 			assert.NotContains(t, system, "Every tool is read-only")
 			assert.NotContains(t, system, "demo", "no site in the system prompt, so the cached prefix holds")
 		})

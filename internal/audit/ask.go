@@ -46,8 +46,8 @@ const askSystemPrompt = askPromptBase + `
 const askChangePrompt = askPromptBase + `
 
 Some tools change the site, and their descriptions say so. Call one only when the user's question asks for that change. ` +
-	`Each call needs the user's approval, and a call that isn't approved returns a denied error and changes nothing: ` +
-	`then don't call it again, and say in your answer what wasn't done.`
+	`Each call needs the user's approval. A call that isn't run returns a denied error and changes nothing: ` +
+	`don't call it again unless the error says to, and say in your answer what wasn't done.`
 
 // askFinishPrompt is sent once when the model ends its turn without calling a
 // tool.

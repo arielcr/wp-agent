@@ -257,11 +257,12 @@ func TestUpdatePluginRefusesAChangedUpdate(t *testing.T) {
 	for _, tt := range []struct{ name, now, want string }{
 		{
 			"a newer update", row("5.0", "5.7.3"),
-			"The update did not run: the update changed after you confirmed it. You confirmed akismet 5.0 → 5.7.2, and the site now offers 5.0 → 5.7.3. Call update_plugin again so the user can confirm the new versions.",
+			"The update did not run: the versions changed after they were shown for approval (akismet 5.0 → 5.7.2, now 5.0 → 5.7.3). " +
+				"If the user still wants it, call update_plugin again: the new versions are shown first.",
 		},
 		{
 			"another installed version", row("5.1", "5.7.2"),
-			"the update changed after you confirmed it. You confirmed akismet 5.0 → 5.7.2, and the site now offers 5.1 → 5.7.2.",
+			"the versions changed after they were shown for approval (akismet 5.0 → 5.7.2, now 5.1 → 5.7.2).",
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -470,7 +471,7 @@ func TestUpdatePluginIsNotCutHalfway(t *testing.T) {
 	assert.True(t, ran(r.fakeRunner, "plugin get"), "the installed version is still read")
 	assert.Equal(t, []string{"/", "/"}, p.Calls, "and the home page is still checked")
 	assert.Contains(t, res.Content, "Installed version now: 5.7.2.\n")
-	assert.Contains(t, res.Content, "The run was interrupted while the update ran, and the update was left to finish.\n")
+	assert.Contains(t, res.Content, "The run was interrupted while the update or the checks after it ran, and they were left to finish.\n")
 	assert.Equal(t, "akismet 5.0 → 5.7.2; home page 200", res.Summary)
 }
 
@@ -532,13 +533,13 @@ func TestUpdatePluginAfterwards(t *testing.T) {
 			name: "update failed", update: errorFixture(t, "3.0", "error_plugin_update.txt"), get: new(gotVersion("5.0")), home: []int{200, 200},
 			wantErr: domain.KindFailed,
 			want: []string{"The update of akismet from 5.0 to 5.7.2 failed, and no backup was made. " + akismetRestore +
-				" The cause: wp exited with code 1 and printed no error. Installed version now: 5.0. Home page: 200, as before the update."},
+				" Installed version now: 5.0. Home page: 200, as before the update. The cause: wp exited with code 1 and printed no error."},
 		},
 		{
 			name: "update timed out", update: Output{ExitCode: 124}, get: new(gotVersion("5.0")), home: []int{200, 200},
 			wantErr: domain.KindFailed,
 			want: []string{"The update of akismet from 5.0 to 5.7.2 failed, and no backup was made. " + akismetRestore +
-				" The cause: The command did not finish within 5m0s and was stopped."},
+				" Installed version now: 5.0. Home page: 200, as before the update. The cause: The command did not finish within 5m0s and was stopped."},
 		},
 		{
 			name: "connection lost", fail: &domain.ToolError{Kind: domain.KindConnectionLost, Message: "The SSH connection to example-host was lost."},
