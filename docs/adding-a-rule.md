@@ -6,7 +6,7 @@ The example is `multisite-network`, an info finding for a site that is a multisi
 
 ## How a rule runs
 
-- A `Rule` in [`internal/rules/rules.go`](../internal/rules/rules.go) has an `ID`, the `Needs` it declares, and a `Check` function from `domain.Facts` to findings. There is no engine and no DSL: `All()` returns a slice of them, in the order of the design's table.
+- A `Rule` in [`internal/rules/rules.go`](../internal/rules/rules.go) has an `ID`, the `Needs` it declares, and a `Check` function from `domain.Facts` to findings. There is no engine and no DSL: `All(now func() time.Time)` returns a slice of them, in the order of the design's table. The clock is for rules that depend on the date, and tests call `All(clock)`.
 - `rules.Evaluate` runs a rule only when every kind in `Needs` was gathered. Otherwise it doesn't call `Check`: it reports the rule as skipped, with one `domain.MissingFact` for each absent kind. The reason comes from the tool that tried to gather the fact, and a fact nobody tried to gather is explained by the audit, with the tool that would provide it. So a rule that lacks its facts is never skipped silently, and you write nothing for it.
 - `Check` can rely on the facts it declared: `f.Site` is not nil in a rule that needs `FactSite`.
 - The model never sets a severity. It can only explain a finding by its ID in `submit_report`, so a rule's text should be as complete as the finding needs to be without the model.

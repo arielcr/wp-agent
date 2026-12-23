@@ -49,7 +49,7 @@ go install github.com/arielcr/wp-agent/cmd/wp-agent@latest
 wp-agent version
 ```
 
-There are no release binaries or Homebrew formula yet: see the [roadmap](#roadmap). `go install ...@latest` installs the latest release, v0.1.0, which has no `init`, `--output json`, project file or `WP_AGENT_*` variables yet: they are in the [changelog](CHANGELOG.md#unreleased) under Unreleased, and come with the next release. To use them now, build from a clone with `make build`, as in the [quick start](#quick-start).
+There are no release binaries or Homebrew formula yet: see the [roadmap](#roadmap). The latest release predates the features marked (next release), which are listed under Unreleased in the [changelog](CHANGELOG.md#unreleased). To use them now, build from a clone with `make build`, as in the [quick start](#quick-start).
 
 To audit a site, you also need:
 
@@ -77,13 +77,13 @@ bin/wp-agent audit --no-llm --site demo --config config.example.yaml
 
 The images and the cache plugins are pinned, so you should see the same kinds of findings as in the recording. Update data comes live from wordpress.org, so the versions that updates offer can differ. Then try `--strict-read-only`, `--verbose` or `--fail-on none`, and remove the demo with `make demo-down`.
 
-To set up your own site, run `wp-agent init`. It asks for the site's name, how to reach it (SSH or docker), the WordPress path on the server and the site's URL. It tests the connection with one read-only command, writes the global config file and tells you what to run next. It never asks for a password, key or token. See [`init`](#init).
+To set up your own site, run `wp-agent init` (next release). It asks for the site's name, how to reach it (SSH or docker), the WordPress path on the server and the site's URL. It tests the connection with one read-only command, writes the global config file and tells you what to run next. It never asks for a password, key or token. See [`init`](#init-next-release).
 
 ## Usage
 
 `--site` can be left out when the config has only one site. Progress goes to standard error, and only the report goes to standard output. For scripts and CI, `--output json` writes the report as JSON: see [JSON output](docs/json-output.md).
 
-### `init`
+### `init` (next release)
 
 `wp-agent init` sets up your first site, or adds another, by asking five questions: the site's name, the transport (`ssh` or `docker`), the SSH host (an alias from `~/.ssh/config`, or `user@host`) or the container name, the WordPress path on the server and the site's URL.
 
@@ -122,7 +122,7 @@ Connects to a site, runs eight read-only checks and applies the rules. Then Clau
 | `wp-agent audit --site staging` | The checks, then the investigation |
 | `wp-agent audit --site staging --no-llm` | The checks only, without a model or an API key |
 | `wp-agent audit --site staging --no-llm --fail-on warning` | For CI: exit code 1 on any warning or critical finding |
-| `wp-agent audit --site staging --no-llm --output json` | The checks as JSON, for scripts: `... \| jq '.findings[].title'` |
+| `wp-agent audit --site staging --no-llm --output json` | (next release) The checks as JSON, for scripts: `... \| jq '.findings[].title'` |
 | `wp-agent audit --site staging --strict-read-only` | No update refresh, and plugins and the theme aren't loaded |
 
 Without `--no-llm`, the model investigates after the checks. In this real run on the demo, the progress shows its tool calls, two rounds of them before it submitted its report:
@@ -183,9 +183,9 @@ Claude answers a question about the site by calling the read-only tools it choos
 | `--config string` | configuration file, read instead of ~/.config/wp-agent/config.yaml and ./.wp-agent.yaml |
 | `-h, --help` | help for audit or ask |
 | `--max-iterations int` | most model turns, at least 2 (default: WP_AGENT_MAX_ITERATIONS, then limits.max_iterations in the configuration) |
-| `--model string` | Claude model that investigates or answers, such as claude-opus-5-5 (default: WP_AGENT_MODEL, then model.name in the configuration) |
-| `--non-interactive` | never ask anything, whatever standard input is (this flag is global, and every command accepts it) |
-| `--output format` | report format on standard output: `text` (default), or `json` for scripts and CI. See [JSON output](docs/json-output.md). Progress always goes to standard error as text |
+| `--model string` | Claude model that investigates or answers (default: WP_AGENT_MODEL, then model.name in the configuration) |
+| `--non-interactive` | (next release) never ask anything, whatever standard input is (this flag is global, and every command accepts it) |
+| `--output format` | (next release) report format on standard output: `text` (default), or `json` for scripts and CI. See [JSON output](docs/json-output.md). Progress always goes to standard error as text |
 | `--site string` | site to audit or ask about (default: WP_AGENT_SITE); not needed when the configuration has only one |
 | `--strict-read-only` | don't refresh update data and don't load plugins or the theme |
 | `--timeout duration` | time limit, counted from when the connection is open, such as 90s or 10m (default: WP_AGENT_TIMEOUT, then limits.timeout in the configuration) |
@@ -199,12 +199,12 @@ Only `audit` uses these two:
 ### Other commands
 
 - `wp-agent version` prints the version.
-- `wp-agent init` sets up a site: see [`init`](#init).
+- `wp-agent init` (next release) sets up a site: see [`init`](#init-next-release).
 - `wp-agent completion bash|zsh|fish|powershell` prints a shell completion script.
 
 ### Scheduled audits
 
-`audit --no-llm` needs no API key and gives the same result for an unchanged site, so it suits a nightly job. With the default `--fail-on critical`, exit code 1 means at least one critical finding: that is the one to alert on. Use `--fail-on warning` to alert on warnings too, or `--fail-on none` to never alert on findings. Codes 2 and 3 mean the audit itself didn't run or didn't complete: see [Exit codes](#exit-codes).
+`audit --no-llm` needs no API key and gives the same result for an unchanged site, so it suits a nightly job. This example uses `--output json`, which is new in the next release. With the default `--fail-on critical`, exit code 1 means at least one critical finding: that is the one to alert on. Use `--fail-on warning` to alert on warnings too, or `--fail-on none` to never alert on findings. Codes 2 and 3 mean the audit itself didn't run or didn't complete: see [Exit codes](#exit-codes).
 
 A crontab line, with a full path because cron's `PATH` is short:
 
@@ -212,11 +212,13 @@ A crontab line, with a full path because cron's `PATH` is short:
 0 3 * * * /usr/local/bin/nightly-audit.sh
 ```
 
-And a wrapper, `nightly-audit.sh`, that needs `jq` and a `mail` command:
+And a wrapper, `nightly-audit.sh`, that needs `jq` and a `mail` command. It mails every finding, info and warning included, whenever the exit code is 1:
 
 ```sh
 #!/bin/sh
 # Audit a site every night and send mail when something needs attention.
+# cron's PATH is short. Adjust this to where wp-agent is: `go install` puts it in $(go env GOPATH)/bin.
+PATH=/usr/local/bin:/usr/bin:/bin
 site=staging
 to=ops@example.com
 report=$(mktemp) || exit 1
@@ -233,11 +235,11 @@ case $code in
 esac
 ```
 
-Standard output holds the JSON report, or, for a run that ends without one, an error document with the same exit code: see [JSON output](docs/json-output.md). The job never prompts, because wp-agent uses `ssh` in batch mode: the key must work without a passphrase prompt, for example through an agent or a key made for this job.
+Standard output holds the JSON report, or, for a run that ends without one, an error document with the same exit code: see [JSON output](docs/json-output.md). wp-agent never prompts, because it uses `ssh` in batch mode, so from cron the SSH key must work without a prompt: an unencrypted key made for this job, or an agent that cron can reach.
 
 ## Configuration
 
-wp-agent reads the global file, `~/.config/wp-agent/config.yaml` (`$XDG_CONFIG_HOME/wp-agent/config.yaml` when `XDG_CONFIG_HOME` is set), and a project file, `.wp-agent.yaml` in the directory you run it from, when there is one. `--config` names a file that replaces both. The files hold no secrets, and wp-agent refuses one that its group or others can write to, or, unless you named it with `--config`, that neither you nor root owns. A site reached over SSH needs four keys:
+wp-agent reads the global file, `~/.config/wp-agent/config.yaml` (`$XDG_CONFIG_HOME/wp-agent/config.yaml` when `XDG_CONFIG_HOME` is set), and a project file (next release), `.wp-agent.yaml` in the directory you run it from, when there is one. `--config` names a file that replaces both. The files hold no secrets, and wp-agent refuses one that its group or others can write to, or, unless you named it with `--config`, that neither you nor root owns. A site reached over SSH needs four keys:
 
 ```yaml
 sites:
@@ -260,9 +262,9 @@ sites:
 
 [`config.example.yaml`](config.example.yaml) is commented line by line and includes the demo site.
 
-Flags come first, then the environment variables `WP_AGENT_MODEL`, `WP_AGENT_EFFORT`, `WP_AGENT_SITE`, `WP_AGENT_MAX_ITERATIONS` and `WP_AGENT_TIMEOUT`, then the project file, then the global file, then the defaults. Sites merge by name. wp-agent looks for `.wp-agent.yaml` in the working directory only, never in its parents.
+Flags come first, then the environment variables (next release) `WP_AGENT_MODEL`, `WP_AGENT_EFFORT`, `WP_AGENT_SITE`, `WP_AGENT_MAX_ITERATIONS` and `WP_AGENT_TIMEOUT`, then the project file, then the global file, then the defaults. Sites merge by name. wp-agent looks for `.wp-agent.yaml` in the working directory only, never in its parents.
 
-A project file can come from a cloned repository, so wp-agent treats it as untrusted:
+The project file (next release) can come from a cloned repository, so wp-agent treats it as untrusted:
 
 - It can't set `wp_path`, `error_log` or `http_auth`. Those stay in the global file.
 - A site it defines replaces the global site of the same name entirely, so it inherits no credentials.
