@@ -176,10 +176,15 @@ func TestAskUpdateInterruptedBeforeItStartsIsDenied(t *testing.T) {
 }
 
 // TestAskSaysOnCtrlCThatAnUpdateRunsToItsEnd: after Ctrl-C, a plugin update
-// runs to its end, up to 5 minutes, and the run reports afterwards. So an ask
-// that offers changes says so on standard error once, at the first signal.
-// One that offers none says nothing.
+// runs to its end, up to 5 minutes and its runner's grace, then its checks,
+// up to another minute, and the run reports afterwards. So an ask that offers
+// changes says so on standard error once, at the first signal, without a
+// bound that the update and its checks could pass. One that offers none says
+// nothing.
 func TestAskSaysOnCtrlCThatAnUpdateRunsToItsEnd(t *testing.T) {
+	assert.Equal(t, "Interrupted: finishing the current step. If a plugin update is running, it finishes first, "+
+		"with its checks, which can take a few minutes. Press Ctrl-C again to quit without the report.", interruptNotice)
+
 	for _, tt := range []struct {
 		approval     domain.Approval
 		call, params string

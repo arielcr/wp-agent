@@ -82,10 +82,11 @@ const (
 	// autoNotice is what ask says once, at the start, with --approval auto.
 	autoNotice = "--approval auto: tools that change the site will run without asking you. The report lists every change."
 	// interruptNotice is what an ask that offers changes says at the first
-	// Ctrl-C: a plugin update that started runs to its end, so the run can
+	// Ctrl-C: a plugin update that started runs to its end, up to 5 minutes
+	// and its runner's grace, then its checks, up to a minute, so the run can
 	// take minutes to stop, and a second Ctrl-C ends the program.
 	interruptNotice = "Interrupted: finishing the current step. If a plugin update is running, it finishes first, " +
-		"which can take up to 5 minutes. Press Ctrl-C again to quit without the report."
+		"with its checks, which can take a few minutes. Press Ctrl-C again to quit without the report."
 )
 
 // syncWriter serializes writes to w: the notice of an interruption can come
