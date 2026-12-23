@@ -112,23 +112,57 @@ WP_AGENT_REQUIRE_DEMO=1 make integration
 
 ## Releasing
 
-Only the owner releases. The tap repository `arielcr/homebrew-tap` and the secret below must exist first. The workflow fails at its first step if the secret is empty, but it can't tell whether the tap repository exists or the token can write to it: check both before you tag.
+Only the owner releases. The tap repository `arielcr/homebrew-tap` and the secret below must exist first. The workflow checks that the secret is set and that its token can reach the tap, but that proves access, not write scope: confirm that the token has Contents set to read and write before you tag.
 
-1. In `CHANGELOG.md`, rename `[Unreleased]` to the new version with its date, and add a fresh empty `[Unreleased]` above it.
-2. In `README.md`, remove the "(next release)" tags and the note in Installation that says the latest release predates them.
-3. Run `make lint test release-check snapshot`, commit, then tag and push the tag: `git tag v0.2.0 && git push origin v0.2.0`.
+The `HOMEBREW_TAP_GITHUB_TOKEN` repository secret is a fine-grained personal access token limited to the `arielcr/homebrew-tap` repository, with Contents set to read and write. The workflow's own `GITHUB_TOKEN` can't write to another repository. Fine-grained tokens expire, and the workflow fails its check when one has: note the expiry date when you create the token, and renew it before the next release.
 
-The `HOMEBREW_TAP_GITHUB_TOKEN` repository secret is a fine-grained personal access token limited to the `arielcr/homebrew-tap` repository, with Contents set to read and write. The workflow's own `GITHUB_TOKEN` can't write to another repository.
+A tag is never moved or deleted. The Go module proxy and sum.golang.org remember the first commit a tag pointed to, and `go install ...@latest` is in the README, so a moved tag serves stale code or fails the checksum.
 
-If the cask push fails, the GitHub release already exists, because GoReleaser publishes it first. Fix the tap or the secret, then retry one of two ways:
+### Steps
 
-- **Re-run the failed job** from the Actions tab, if its `setup-go` step reports the same Go version as `go version -m wp-agent` on a binary from the release. The config sets `release.replace_existing_artifacts`, so GoReleaser reuses the release, keeps its notes and replaces the assets with byte-identical ones: the build is reproducible with the same GoReleaser and Go versions.
-- **Otherwise, delete the release and the tag, and tag again.** That is the way when a Go patch release came out in between, since `setup-go` takes the latest patch of the Go in `go.mod` and the bytes would differ, or when the re-run still errors because of the release:
+Use the new version in place of `0.2.0` below.
 
-```sh
-gh release delete v0.2.0 --repo arielcr/wp-agent --cleanup-tag --yes
-git tag -d v0.2.0
-git tag v0.2.0 && git push origin v0.2.0
-```
+1. In `CHANGELOG.md`, rename `[Unreleased]` to `[0.2.0] - <date>`, with the date as `YYYY-MM-DD`, and add a fresh empty `[Unreleased]` above it. Drop from "Not yet built" what now exists. Fix the links at the bottom: `[Unreleased]` compares `v0.2.0...HEAD`, and `[0.2.0]` compares `v0.1.0...v0.2.0`. The release notes on GitHub are this section, so the workflow fails if it is missing or empty.
+2. Remove what says the features are unreleased:
+   - the "(next release)" tags in `README.md`, and in `docs/` if there are any;
+   - the `#init-next-release` links in `README.md`, which break when the `init` heading loses its tag: change them to `#init`;
+   - the sentence that says the `WP_AGENT_*` variables and `./.wp-agent.yaml` are (next release), as a whole;
+   - "which is new in the next release" in the cron example's text;
+   - the paragraph in Installation that says the latest release predates the features and that the cask and the archives don't exist yet.
+3. Check that nothing is left. This command must print nothing:
 
-The Release workflow ([`release.yml`](.github/workflows/release.yml)) runs the tests, then GoReleaser. GoReleaser builds the six binaries, packs the archives with `checksums.txt`, creates the GitHub release with a changelog grouped from the commit types, and commits the cask to the tap. A prerelease tag such as `v0.3.0-rc1` is released on GitHub but leaves the tap alone. When you raise the GoReleaser version, change it in the Makefile and in both workflows.
+   ```sh
+   grep -rn -e 'next release' -e 'init-next-release' -e '#unreleased' README.md docs/*.md
+   ```
+
+   If another sentence names a version and the release makes it false, fix it so it stays true.
+4. Run `make lint test release-check snapshot` and commit. A snapshot builds with your local Go, as the release does.
+5. Push `main`, and wait until CI is green on that commit: `git push origin main`, then `gh run watch --repo arielcr/wp-agent`. CI doesn't run on tags.
+6. Tag that commit with an annotated tag, and push the tag: `git tag -a v0.2.0 -m "v0.2.0" <sha> && git push origin v0.2.0`.
+
+The Release workflow ([`release.yml`](.github/workflows/release.yml)) runs the tests in a job without secrets. The release job then checks the tap token, takes the notes from the changelog, and runs GoReleaser, which builds the six binaries, packs the archives with `checksums.txt`, creates the GitHub release, and commits the cask to the tap. A prerelease tag such as `v0.3.0-rc1` is released on GitHub but leaves the tap alone. The archives are reproducible: file modes, owners and times are fixed in `.goreleaser.yaml`, so the same commit, GoReleaser and Go give the same bytes. When you raise the GoReleaser version, change it in the Makefile and in both workflows.
+
+### When a release fails
+
+Find where the run stopped. In every case the tag stays on the same commit.
+
+- **It failed before the GitHub release existed** (the token check, the tests or the build): fix the cause, such as the secret, and re-run the job from the Actions tab. Nothing is public yet.
+- **The release is published but the cask push failed.** GoReleaser writes the cask before it publishes anything, and the workflow uploads it as the `wp-agent-cask` artifact when the job fails. It points at the published archives and their checksums, so nothing is rebuilt. Commit it to the tap. Take the run ID from the URL of the failed run, or from `gh run list --repo arielcr/wp-agent --workflow Release`:
+
+  ```sh
+  gh run download <run-id> --repo arielcr/wp-agent --name wp-agent-cask --dir cask
+  gh repo clone arielcr/homebrew-tap
+  mkdir -p homebrew-tap/Casks
+  cp cask/wp-agent.rb homebrew-tap/Casks/wp-agent.rb
+  git -C homebrew-tap add Casks/wp-agent.rb
+  git -C homebrew-tap commit -m "wp-agent 0.2.0"
+  git -C homebrew-tap push
+  ```
+
+- **The release is broken or half-uploaded:** delete the GitHub release only, keeping the tag, then re-run the job. A re-run builds the same commit. Don't pass `--cleanup-tag`.
+
+  ```sh
+  gh release delete v0.2.0 --repo arielcr/wp-agent --yes
+  ```
+
+A fix that needs a new commit is a new patch version, such as v0.2.1: the proxy remembers the first commit v0.2.0 pointed to.
