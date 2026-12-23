@@ -27,10 +27,20 @@ func ChangesDemo(t testing.TB) {
 	lockDemo(t, syscall.LOCK_SH)
 }
 
-// HoldDemoStill waits until no test changes the demo, and keeps them waiting
-// until this test ends. Use it in a test that compares the whole database
-// before and after. Such a test must not call ChangesDemo: it would wait for
-// itself.
+// ReadsDemo marks a test that reads the demo's files or database, and that a
+// test holding the demo still could disturb: one that updates a plugin
+// changes its files for a moment. Such tests don't wait for each other either.
+func ReadsDemo(t testing.TB) {
+	t.Helper()
+	lockDemo(t, syscall.LOCK_SH)
+}
+
+// HoldDemoStill waits until no test reads or changes the demo, and keeps them
+// waiting until this test ends. Use it in a test that compares the whole
+// database before and after, or that changes what other tests read and puts
+// it back, such as a plugin update. Such a test must not call ChangesDemo or
+// ReadsDemo: it would wait for itself. Tests in one package run one at a time,
+// so only tests of other packages need to mark themselves.
 func HoldDemoStill(t testing.TB) {
 	t.Helper()
 	lockDemo(t, syscall.LOCK_EX)

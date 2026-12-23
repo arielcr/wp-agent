@@ -8,6 +8,9 @@ import "testing"
 // it does nothing.
 func ChangesDemo(testing.TB) {}
 
+// ReadsDemo marks a test that reads the demo. Without flock, it does nothing.
+func ReadsDemo(testing.TB) {}
+
 // HoldDemoStill skips the test: without flock, the tests that change the
 // demo can't be kept waiting.
 func HoldDemoStill(t testing.TB) {

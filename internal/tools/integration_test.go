@@ -149,6 +149,7 @@ func TestIntegrationDemoLogMatchesItsCode(t *testing.T) {
 		testenv.Unavailable(t, "the demo container is not running (%v): run `make demo-up`", err)
 	}
 	t.Cleanup(func() { _ = r.Close() })
+	testenv.ReadsDemo(t)
 	siteURL, err := url.Parse(demoURL)
 	require.NoError(t, err)
 	set := tools.New(tools.Env{
@@ -237,6 +238,7 @@ func TestIntegrationInvestigationToolsAgainstDemo(t *testing.T) {
 		testenv.Unavailable(t, "the demo container is not running (%v): run `make demo-up`", err)
 	}
 	t.Cleanup(func() { _ = r.Close() })
+	testenv.ReadsDemo(t)
 
 	set := tools.New(tools.Env{Runner: r, WP: wpcli.Builder{Path: "/var/www/html"}})
 	byName := map[string]agent.Tool{}
