@@ -201,8 +201,7 @@ func TestAskSaysOnCtrlCThatAnUpdateRunsToItsEnd(t *testing.T) {
 			_ = runAsk(ctx, opts, "Update akismet.", deps, &stdout, &stderr)
 
 			t.Logf("stderr:\n%s", stderr.String())
-			assert.Equal(t, tt.want, strings.Count(stderr.String(), "Interrupted: finishing the current step. "+
-				"A plugin update runs to its end, up to 5 minutes. Press Ctrl-C again to quit without the report.\n"))
+			assert.Equal(t, tt.want, strings.Count(stderr.String(), interruptNotice+"\n"))
 		})
 	}
 }

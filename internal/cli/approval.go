@@ -84,8 +84,8 @@ const (
 	// interruptNotice is what an ask that offers changes says at the first
 	// Ctrl-C: a plugin update that started runs to its end, so the run can
 	// take minutes to stop, and a second Ctrl-C ends the program.
-	interruptNotice = "Interrupted: finishing the current step. A plugin update runs to its end, up to 5 minutes. " +
-		"Press Ctrl-C again to quit without the report."
+	interruptNotice = "Interrupted: finishing the current step. If a plugin update is running, it finishes first, " +
+		"which can take up to 5 minutes. Press Ctrl-C again to quit without the report."
 )
 
 // syncWriter serializes writes to w: the notice of an interruption can come
