@@ -74,6 +74,41 @@ func TestCLIInfoFailureIsCached(t *testing.T) {
 	}
 }
 
+// TestCLIInfoTimeoutIsNotCached checks that a "wp cli info" that timed out is
+// tried again by the next tool while the run's context is live: a slow host
+// may answer the next time, and every tool that loads WordPress needs it.
+func TestCLIInfoTimeoutIsNotCached(t *testing.T) {
+	tests := []struct {
+		name string
+		out  Output
+		err  error
+	}{
+		{name: "the host's timeout", out: Output{ExitCode: 124}},
+		{name: "the runner's timeout", err: &domain.ToolError{Kind: domain.KindTimeout, Message: "wp did not finish within 30s"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := newFakeRunner(t).Answer(cliInfoArgv, tt.out)
+			if tt.err != nil {
+				r.Fail(cliInfoArgv, tt.err)
+			}
+			s := testSet(t, r)
+
+			_, err := s.cliInfo(context.Background())
+			require.Error(t, err)
+			require.Equal(t, domain.KindTimeout, domain.KindOf(err))
+
+			r.Answer(cliInfoArgv, Output{Stdout: fixture(t, "3.0", "cli_info.json")})
+			info, err := s.cliInfo(context.Background())
+			require.NoError(t, err)
+			assert.Equal(t, "3.0.1", info.WPCLIVersion)
+			_, err = s.cliInfo(context.Background())
+			require.NoError(t, err)
+			assert.Equal(t, 2, r.Count(cliInfoArgv), "tried again once, then the success is kept")
+		})
+	}
+}
+
 // TestCLIInfoFailureOfAnEndedContextIsNotCached checks that a "wp cli info"
 // that failed because the run's context ended is not kept: it says nothing
 // about WP-CLI, and the last turn of an investigation gets a context with

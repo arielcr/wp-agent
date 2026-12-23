@@ -148,7 +148,9 @@ type cliInfoData struct {
 // cliInfo returns the output of "wp cli info". The first answer is kept for
 // the run, and so is a failure: every tool that loads WordPress needs it
 // first, and would otherwise run it again over SSH only to fail the same way.
-// A failure because ctx ended is not kept, since it says nothing about WP-CLI.
+// Two failures are not kept. A timeout may not happen again on a slow host, so
+// the next tool tries again. A failure because ctx ended says nothing about
+// WP-CLI.
 func (s *Set) cliInfo(ctx context.Context) (cliInfoData, error) {
 	switch {
 	case s.info != nil:
@@ -158,7 +160,7 @@ func (s *Set) cliInfo(ctx context.Context) (cliInfoData, error) {
 	}
 	info, err := s.readCLIInfo(ctx)
 	if err != nil {
-		if ctx.Err() == nil {
+		if ctx.Err() == nil && domain.KindOf(err) != domain.KindTimeout {
 			s.infoErr = err
 		}
 		return cliInfoData{}, err
