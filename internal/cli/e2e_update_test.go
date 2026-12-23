@@ -6,7 +6,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/hex"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -240,6 +243,177 @@ func TestE2EUpdatePluginDemo(t *testing.T) {
 	requireDemo(t)
 	requireRecentSeed(t)
 	testenv.HoldDemoStill(t)
+
+	updateDemo(t, "docker", "docker wp-agent-demo-cli", typed("y"))
+}
+
+// TestE2EUpdatePluginDemoOverSSH is TestE2EUpdatePluginDemo over the demo's
+// SSH server, with the connection through a ProxyCommand, as with a jump host.
+// ssh starts the proxy before the master goes to the background, and the
+// proxy keeps the group of the ssh that wp-agent started. So when the question
+// is asked, the test checks that the master and its proxy are both in a
+// process group other than its own: a Ctrl-C at the terminal, which goes to
+// the test's group, can't reach them and cut the update's connection. Over
+// SSH, WP-CLI keeps its downloads in the SSH account's home, which the test
+// puts back too.
+func TestE2EUpdatePluginDemoOverSSH(t *testing.T) {
+	requireDemo(t)
+	requireRecentSeed(t)
+	nc, err := exec.LookPath("nc")
+	if err != nil {
+		testenv.Unavailable(t, "nc is not installed, and the test connects through it")
+	}
+	bin := t.TempDir()
+	pidFile := filepath.Join(bin, "proxy.pid")
+	proxy := filepath.Join(bin, "proxy")
+	script := "#!/bin/sh\necho $$ > '" + pidFile + "'\nexec '" + nc + "' \"$1\" \"$2\"\n"
+	require.NoError(t, os.WriteFile(proxy, []byte(script), 0o700)) //nolint:gosec // The proxy must be executable.
+	// In the configuration, as a user's would have it: the runner's own
+	// ProxyCommand=false, for the commands that go through the master, comes
+	// first on the command line and wins there.
+	demoSSHSetupWith(t, "Host wp-agent-demo\n  ProxyCommand '"+proxy+"' %h %p\n")
+	// ssh runs the ProxyCommand with $SHELL, which must not read the user's
+	// shell configuration.
+	t.Setenv("SHELL", "/bin/sh")
+	// Short, because the path of the control socket is limited.
+	tmp, err := os.MkdirTemp("/tmp", "wpa-e2e-")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = os.RemoveAll(tmp) })
+	t.Setenv("TMPDIR", tmp)
+	testenv.HoldDemoStill(t)
+	cacheBefore, err := sshdDownloads(t.Context())
+	require.NoError(t, err)
+	t.Cleanup(func() { putBackSSHDownloads(t, cacheBefore) })
+
+	at := &atQuestion{answer: "y\n", check: func() groups { return groupsOf(t, tmp, pidFile) }}
+	updateDemo(t, "ssh", "ssh wp-agent-demo", at)
+
+	g := at.seen
+	require.True(t, at.asked, "the question was asked")
+	t.Logf("at the question: the test's group %d, the master %d in group %d, the proxy %d (%s) in group %d",
+		g.test, g.master, g.masterGroup, g.proxy, g.proxyArgs, g.proxyGroup)
+	require.Positive(t, g.master)
+	require.Positive(t, g.proxy)
+	assert.NotEqual(t, g.test, g.masterGroup, "the master is out of the test's process group")
+	assert.NotEqual(t, g.test, g.proxyGroup, "the proxy is out of the test's process group")
+	assert.Equal(t, 1, strings.Count(g.proxyArgs, "nc"), "the pid is the proxy's: %q", g.proxyArgs)
+	entries, err := os.ReadDir(tmp)
+	require.NoError(t, err)
+	assert.Empty(t, entries, "the control directory is still there")
+	assert.Eventually(t, func() bool { return errors.Is(syscall.Kill(g.master, 0), syscall.ESRCH) },
+		5*time.Second, 100*time.Millisecond, "the master is still running")
+	assert.Eventually(t, func() bool { return errors.Is(syscall.Kill(g.proxy, 0), syscall.ESRCH) },
+		5*time.Second, 100*time.Millisecond, "the proxy is still running")
+	cacheAfter, err := sshdDownloads(t.Context())
+	require.NoError(t, err)
+	assert.NotEqual(t, cacheBefore, cacheAfter, "the update downloaded akismet over SSH")
+}
+
+// groups are the processes of the SSH connection when the question is asked,
+// and their process groups, with the test's own group.
+type groups struct {
+	test, master, masterGroup, proxy, proxyGroup int
+	proxyArgs                                    string
+}
+
+// groupsOf finds the master of the one connection in tmp, with "ssh -O check",
+// and the proxy by the process ID that it wrote, and reads their groups. It
+// signals nothing.
+func groupsOf(t *testing.T, tmp, pidFile string) groups {
+	t.Helper()
+	g := groups{test: syscall.Getpgrp()}
+	sockets, err := filepath.Glob(filepath.Join(tmp, "w-*", "s"))
+	require.NoError(t, err)
+	require.Len(t, sockets, 1, "one control socket")
+	var stderr bytes.Buffer
+	check := exec.CommandContext(t.Context(), "ssh", "-O", "check", "-o", "ControlPath="+sockets[0], "--", "wp-agent-demo") //nolint:gosec // A fixed program; the socket is in the test's own directory.
+	check.Stderr = &stderr
+	require.NoError(t, check.Run(), stderr.String())
+	m := regexp.MustCompile(`Master running \(pid=(\d+)\)`).FindStringSubmatch(stderr.String())
+	require.NotNil(t, m, stderr.String())
+	g.master, _ = strconv.Atoi(m[1])
+	g.masterGroup, err = syscall.Getpgid(g.master)
+	require.NoError(t, err)
+
+	b, err := os.ReadFile(pidFile) //nolint:gosec // The test's own file.
+	require.NoError(t, err)
+	g.proxy, err = strconv.Atoi(strings.TrimSpace(string(b)))
+	require.NoError(t, err)
+	g.proxyGroup, err = syscall.Getpgid(g.proxy)
+	require.NoError(t, err)
+	args, err := exec.CommandContext(t.Context(), "ps", "-o", "args=", "-p", strconv.Itoa(g.proxy)).Output() //nolint:gosec // A fixed program and a process ID.
+	require.NoError(t, err)
+	g.proxyArgs = strings.TrimSpace(string(args))
+	return g
+}
+
+// atQuestion is standard input that runs check when the question is first
+// read for, while the run waits for the answer, and then gives the answer.
+type atQuestion struct {
+	answer string
+	check  func() groups
+	asked  bool
+	seen   groups
+}
+
+func (a *atQuestion) Read(p []byte) (int, error) {
+	if !a.asked {
+		a.asked = true
+		a.seen = a.check()
+	}
+	if a.answer == "" {
+		return 0, io.EOF
+	}
+	n := copy(p, a.answer)
+	a.answer = a.answer[n:]
+	return n, nil
+}
+
+// sshdHome is the home of the demo's SSH account, where WP-CLI keeps its
+// downloads over SSH.
+const sshdHome = "/home/wpuser"
+
+// sshdDownloads lists what WP-CLI keeps in the SSH account's home.
+func sshdDownloads(ctx context.Context) (string, error) {
+	out, err := exec.CommandContext(ctx, "docker", "exec", "-u", "wpuser", demoSSHD, //nolint:gosec // A fixed program and the test's own arguments.
+		"sh", "-c", "find "+sshdHome+"/.wp-cli 2>/dev/null | sort").Output()
+	return string(out), err
+}
+
+// putBackSSHDownloads removes what WP-CLI downloaded over SSH since before.
+func putBackSSHDownloads(t *testing.T, before string) {
+	t.Helper()
+	ctx := context.Background()
+	now, err := sshdDownloads(ctx)
+	if err != nil {
+		t.Errorf("list WP-CLI's downloads over SSH: %v", err)
+		return
+	}
+	known := strings.Fields(before)
+	var added []string
+	for _, f := range strings.Fields(now) {
+		if !slices.Contains(known, f) {
+			added = append(added, f)
+		}
+	}
+	if len(added) == 0 {
+		return
+	}
+	// Longest first, so a file goes before its directory.
+	slices.SortFunc(added, func(a, b string) int { return len(b) - len(a) })
+	args := append([]string{"exec", "-u", "wpuser", demoSSHD, "rm", "-rf", "--"}, added...)
+	if out, err := exec.CommandContext(ctx, "docker", args...).CombinedOutput(); err != nil { //nolint:gosec // A fixed program and paths the test listed.
+		t.Errorf("remove WP-CLI's downloads over SSH: %v: %s", err, out)
+	}
+}
+
+// updateDemo updates the demo's akismet on site, which demoConfig defines
+// and where names how the question shows it, with ask --approval confirm and
+// the answer on stdin. Then it installs akismet 5.0 again with the command
+// the result gives, puts back what the update wrote and checks that the demo
+// is as before, byte for byte. The caller holds the demo still.
+func updateDemo(t *testing.T, site, where string, stdin io.Reader) {
+	t.Helper()
 	version, err := demoRun(t.Context(), "wp", "--path="+demoPath, "--context=cli", "--skip-plugins", "--skip-themes", "plugin", "get", "akismet", "--field=version")
 	require.NoError(t, err)
 	require.Equal(t, "5.0", strings.TrimSpace(version), "the seed pins akismet 5.0: run demo/seed.sh")
@@ -254,17 +428,17 @@ func TestE2EUpdatePluginDemo(t *testing.T) {
 		toolUse(2, "submit_report", `{"summary":"akismet is updated."}`),
 	)
 	deps := askDeps{
-		wire: wire, mutating: (*tools.Set).Mutating, stdin: typed("y"),
+		wire: wire, mutating: (*tools.Set).Mutating, stdin: stdin,
 		interactive: true, stderrTerminal: true,
 	}
-	opts := askOptions{config: config, site: "docker", approval: approvalFlag(domain.ApprovalConfirm), failOn: failOnFlag(domain.SeverityCritical)}
+	opts := askOptions{config: config, site: site, approval: approvalFlag(domain.ApprovalConfirm), failOn: failOnFlag(domain.SeverityCritical)}
 	var stdout, stderr bytes.Buffer
 
 	err = runAsk(t.Context(), opts, "Update akismet.", deps, &stdout, &stderr)
 
 	t.Logf("stderr:\n%s\nstdout:\n%s", stderr.String(), stdout.String())
 	require.NoError(t, err)
-	prompt := regexp.MustCompile(`\n  Site        docker \(docker wp-agent-demo-cli, /var/www/html, http://localhost:8080\)\n` +
+	prompt := regexp.MustCompile(`\n  Site        ` + regexp.QuoteMeta(site+" ("+where+", /var/www/html, http://localhost:8080)") + `\n` +
 		`  Tool        update_plugin\n` +
 		`  Action      Update the plugin akismet from 5\.0 to (\d[0-9A-Za-z.-]*)\. No backup is made\. ` +
 		`To go back: wp plugin install akismet --version=5\.0 --force \(works only for plugins from WordPress\.org\)\.\n` +

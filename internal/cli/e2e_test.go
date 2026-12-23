@@ -28,6 +28,8 @@ const (
 	demoURL = "http://localhost:8080"
 	demoSSH = "127.0.0.1:2222"
 	demoCLI = "wp-agent-demo-cli"
+	// demoSSHD is the container of the demo's SSH server.
+	demoSSHD = "wp-agent-demo-sshd"
 )
 
 const demoConfig = `sites:
@@ -65,6 +67,13 @@ func requireDemo(t *testing.T) {
 // test when the demo's SSH server doesn't answer.
 func demoSSHSetup(t *testing.T) {
 	t.Helper()
+	demoSSHSetupWith(t, "")
+}
+
+// demoSSHSetupWith is demoSSHSetup with extra lines of configuration before
+// the demo's own, which they win over.
+func demoSSHSetupWith(t *testing.T, extra string) {
+	t.Helper()
 	conn, err := net.DialTimeout("tcp", demoSSH, time.Second)
 	if err != nil {
 		testenv.Unavailable(t, "the demo SSH server is not running (%v): run `make demo-ssh-up`", err)
@@ -77,6 +86,12 @@ func demoSSHSetup(t *testing.T) {
 	require.FileExists(t, config)
 
 	bin := t.TempDir()
+	if extra != "" {
+		demo, err := os.ReadFile(config) //nolint:gosec // The demo's own configuration.
+		require.NoError(t, err)
+		config = filepath.Join(bin, "config")
+		require.NoError(t, os.WriteFile(config, []byte(extra+"\n"+string(demo)), 0o600)) //nolint:gosec // The path is in the test's own temp directory.
+	}
 	script := "#!/bin/sh\nexec '" + realSSH + "' -F '" + config + "' \"$@\"\n"
 	require.NoError(t, os.WriteFile(filepath.Join(bin, "ssh"), []byte(script), 0o700)) //nolint:gosec // The wrapper must be executable.
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
