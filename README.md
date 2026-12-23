@@ -81,7 +81,7 @@ To set up your own site, run `wp-agent init` (next release). It asks for the sit
 
 ## Usage
 
-`--site` can be left out when the config has only one site. Progress goes to standard error, and only the report goes to standard output. For scripts and CI, `--output json` writes the report as JSON: see [JSON output](docs/json-output.md).
+`--site` can be left out when the config has only one site. Progress goes to standard error, and only the report goes to standard output. For scripts and CI, `--output json` (next release) writes the report as JSON: see [JSON output](docs/json-output.md).
 
 ### `init` (next release)
 
@@ -176,7 +176,7 @@ Claude answers a question about the site by calling the read-only tools it choos
 
 ### Flags
 
-`audit` and `ask` share these flags:
+`audit` and `ask` share these flags. The `WP_AGENT_*` variables and `./.wp-agent.yaml` in this table are (next release).
 
 | Flag | Description |
 |---|---|
@@ -217,8 +217,9 @@ And a wrapper, `nightly-audit.sh`, that needs `jq` and a `mail` command. It mail
 ```sh
 #!/bin/sh
 # Audit a site every night and send mail when something needs attention.
-# cron's PATH is short. Adjust this to where wp-agent is: `go install` puts it in $(go env GOPATH)/bin.
-PATH=/usr/local/bin:/usr/bin:/bin
+# cron's PATH is short. It must cover both wp-agent and jq. `go install` puts wp-agent in
+# $(go env GOPATH)/bin, and Homebrew's jq is in /opt/homebrew/bin on Apple silicon.
+PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin
 site=staging
 to=ops@example.com
 report=$(mktemp) || exit 1
@@ -229,8 +230,11 @@ code=$?
 
 case $code in
 0) ;;
-1) jq -r '.findings[] | "\(.severity | ascii_upcase)  \(.title)"' "$report" |
-     mail -s "wp-agent: findings on $site" "$to" ;;
+1) if list=$(jq -r '.findings[] | "\(.severity | ascii_upcase)  \(.title)"' "$report"); then
+     printf '%s\n' "$list" | mail -s "wp-agent: findings on $site" "$to"
+   else
+     mail -s "wp-agent: findings on $site, but the report could not be read" "$to" <"$report"
+   fi ;;
 *) mail -s "wp-agent: the audit of $site did not complete (exit $code)" "$to" <"$report" ;;
 esac
 ```
@@ -335,14 +339,14 @@ The details, including how the token limit is counted and what a declined reques
 | 2 | Usage or configuration error, such as no Claude credentials without `--no-llm` | Usage or configuration error |
 | 3 | Not complete: no connection, or a check failed and nothing reached `--fail-on` | No answer: no connection, or the model ended without one |
 
-Only the rules' findings count. A failed or incomplete investigation never changes the exit code of `audit`, and `ask` ignores `--fail-on`. `--output json` doesn't change the codes. When a run ends without a report, standard output holds a JSON error document with the same code: see [JSON output](docs/json-output.md#error-document).
+Only the rules' findings count. A failed or incomplete investigation never changes the exit code of `audit`, and `ask` ignores `--fail-on`. `--output json` (next release) doesn't change the codes. When a run ends without a report, standard output holds a JSON error document with the same code: see [JSON output](docs/json-output.md#error-document).
 
 ## Known limitations
 
 - **Windows is untested.** Windows OpenSSH has no connection sharing, so wp-agent opens one connection per command there. That path is covered only by tests that pretend to be Windows. It has never run on a real Windows machine.
 - **OpenSSH 7.x is untested.** wp-agent is written for OpenSSH 7.6 or later and has been tried only with newer versions. It doesn't check the version: it only adds a hint when ssh refuses an option.
 - **The model's text can contain mistakes.** It can mistype a name, such as a function or an option it searched for, or take an inference further than its evidence goes. That is why everything the model writes is labeled as the model's, and why it never affects a finding's severity or the exit code: only the rules decide those.
-- **Only `claude-sonnet-5-5` has been run.** It made the sample above. Every real run so far was an audit or a question about the demo site. `--model`, `WP_AGENT_MODEL` and `model.name` accept other model IDs, but those are untested. Whatever the model, the adapter always asks for server-side fallbacks and checks the tool schemas against Claude 5.5's limits for strict tool use.
+- **Only `claude-sonnet-5-5` has been run.** It made the sample above. Every real run so far was an audit or a question about the demo site. `--model`, `WP_AGENT_MODEL` (next release) and `model.name` accept other model IDs, but those are untested. Whatever the model, the adapter always asks for server-side fallbacks and checks the tool schemas against Claude 5.5's limits for strict tool use.
 - **On a multisite network, only the main site is audited.** The report says so.
 - **Some commercial plugin updates can be missed.** WP-CLI loads WordPress as a command-line run with no user logged in, so a plugin whose updater runs only in wp-admin, or only for a logged-in administrator, reports no update.
 
