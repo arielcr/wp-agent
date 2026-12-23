@@ -206,3 +206,26 @@ func TestAskSaysOnCtrlCThatAnUpdateRunsToItsEnd(t *testing.T) {
 		})
 	}
 }
+
+// TestAskUpdateThatCantBeDescribedIsDenied: when update_plugin's Describe
+// fails for a reason other than invalid parameters, here the site's code
+// crashing, the call is denied with the reason, and no question is shown.
+func TestAskUpdateThatCantBeDescribedIsDenied(t *testing.T) {
+	s := newStubSite(t)
+	s.write("crash", "")
+	newFakeClaude(t,
+		toolUse(1, "update_plugin", `{"plugin":"akismet"}`),
+		toolUse(2, "submit_report", `{"summary":"The site crashes."}`),
+	)
+
+	r := askUpdates(t, s, "y")
+
+	require.NoError(t, r.err)
+	assert.NotContains(t, r.stderr, "Run it?", "no question")
+	assert.NotContains(t, s.wpCalls(), "plugin update")
+	assert.Contains(t, r.stdout, "\nChanges\n  No changes were made.\n"+
+		`  DENIED     update_plugin {"plugin":"akismet"}`+"\n"+
+		"             Reason: describing it failed: The site's code crashes when WordPress loads (")
+	assert.Contains(t, strings.Join(strings.Fields(r.stdout), " "),
+		"so wp-agent updates no plugin on it. Fix the crash first, or update the plugin by hand.")
+}

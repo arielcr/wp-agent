@@ -55,6 +55,13 @@ case "$*" in
     echo list >> 'DIR/lists'
     [ ! -f 'DIR/hang' ] || { touch 'DIR/hanging'; exec sleep 5; }
     [ ! -f 'DIR/hang-second-list' ] || [ "$(wc -l < 'DIR/lists')" -lt 2 ] || { touch 'DIR/hanging'; exec sleep 5; }
+    # With 'crash', the site's code dies with the fatal error captured from the demo.
+    if [ -f 'DIR/crash' ]; then
+      case "$*" in
+        *--skip-plugins*) ;;
+        *) sed -n '/^--- stderr ---$/,/^--- exit code ---$/p' "$f/error_fatal.txt" | sed '1d;$d' >&2; exit 1 ;;
+      esac
+    fi
     cat "$f/plugin_list.json" ;;
   *"db size"*) cat "$f/db_size.json" ;;
   *"--transients"*) cat "$f/option_list_transients.json" ;;
