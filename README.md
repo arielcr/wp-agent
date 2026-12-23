@@ -392,6 +392,8 @@ Only the rules' findings count. A failed or incomplete investigation never chang
 - **Only `claude-sonnet-5-5` has been run.** It made the sample above. Every real run so far was an audit or a question about the demo site. `--model`, `WP_AGENT_MODEL` and `model.name` accept other model IDs, but those are untested. Whatever the model, the adapter always asks for server-side fallbacks and checks the tool schemas against Claude 5.5's limits for strict tool use.
 - **On a multisite network, only the main site is audited.** The report says so.
 - **Some commercial plugin updates can be missed.** WP-CLI loads WordPress as a command-line run with no user logged in, so a plugin whose updater runs only in wp-admin, or only for a logged-in administrator, reports no update.
+- **`update_plugin` has run only on the demo site (next release).** Its tests update the demo's akismet over `docker exec` and over SSH, through a ProxyCommand too, and put the demo back byte for byte. It has never run on a real site, and it hasn't been tried on Windows.
+- **On a multisite network, `update_plugin` updates the plugin for every site of the network (next release).** WordPress keeps one copy of a plugin's files for the whole network, and the question doesn't say so.
 
 ## Roadmap
 
