@@ -91,11 +91,18 @@ func newSession(ctx context.Context, opts sessionOptions, wire wireFunc, stderr 
 	s.log = newLogger(stderr, opts.verbose)
 
 	s.log.Debug("connecting", "site", site.Name, "transport", site.Transport)
+	// Close works on a connection that never opened. It runs on every way out
+	// but success, a panic in Open included, so no SSH master is left behind.
+	opened := false
+	defer func() {
+		if !opened {
+			s.close()
+		}
+	}()
 	if err := open(ctx, s.conn, s.log); err != nil {
-		// Close works on a connection that never opened.
-		s.close()
 		return nil, connectionError(err)
 	}
+	opened = true
 	return s, nil
 }
 

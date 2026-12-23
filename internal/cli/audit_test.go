@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/arielcr/wp-agent/internal/agent"
 	"github.com/arielcr/wp-agent/internal/config"
 	"github.com/arielcr/wp-agent/internal/domain"
 	"github.com/arielcr/wp-agent/internal/testenv"
@@ -335,14 +336,22 @@ func TestUseColor(t *testing.T) {
 }
 
 // fakeConnection is a connection that records Close. Every command fails.
+// With openPanic, Open panics with it, as a bug could halfway through Open,
+// once the SSH master is up.
 type fakeConnection struct {
-	openErr error
-	closed  int
+	openErr   error
+	openPanic any
+	closed    int
 }
 
-func (c *fakeConnection) Open(context.Context) error { return c.openErr }
-func (c *fakeConnection) Close() error               { c.closed++; return nil }
-func (c *fakeConnection) HasTimeout() bool           { return true }
+func (c *fakeConnection) Open(context.Context) error {
+	if c.openPanic != nil {
+		panic(c.openPanic)
+	}
+	return c.openErr
+}
+func (c *fakeConnection) Close() error     { c.closed++; return nil }
+func (c *fakeConnection) HasTimeout() bool { return true }
 func (c *fakeConnection) Run(context.Context, tools.Command) (tools.Output, error) {
 	return tools.Output{ExitCode: 1, Stderr: "Error: nope"}, nil
 }
@@ -369,6 +378,36 @@ func TestAuditClosesTheConnection(t *testing.T) {
 			assert.Equal(t, 1, conn.closed)
 		})
 	}
+}
+
+// TestAPanicClosesTheConnection: the connection is closed on every way out,
+// a panic included, in Open or after it, so no SSH master is left running.
+func TestAPanicClosesTheConnection(t *testing.T) {
+	s := newStubSite(t)
+	t.Run("in Open", func(t *testing.T) {
+		conn := &fakeConnection{openPanic: "a bug"}
+		var fake wireFunc = func(config.Site, bool) (connection, *tools.Set, error) {
+			return conn, tools.New(tools.Env{Runner: conn, Prober: downProber{}}), nil
+		}
+		opts := auditOptions{config: s.config, noLLM: true, failOn: failOnFlag(domain.SeverityCritical)}
+
+		assert.PanicsWithValue(t, "a bug", func() { _ = runAudit(t.Context(), opts, fake, io.Discard, io.Discard) })
+		assert.Equal(t, 1, conn.closed)
+	})
+	t.Run("after Open", func(t *testing.T) {
+		newFakeClaude(t)
+		conn := &fakeConnection{}
+		deps := askDeps{
+			wire: func(config.Site, bool) (connection, *tools.Set, error) {
+				return conn, tools.New(tools.Env{Runner: conn, Prober: downProber{}}), nil
+			},
+			mutating: func(*tools.Set) []agent.Tool { panic("a bug") },
+		}
+		opts := askOptions{config: s.config, approval: approvalFlag(domain.ApprovalAuto)}
+
+		assert.PanicsWithValue(t, "a bug", func() { _ = runAsk(t.Context(), opts, "q", deps, io.Discard, io.Discard) })
+		assert.Equal(t, 1, conn.closed)
+	})
 }
 
 // TestProgressColorComesFromStderr checks each stream against its own

@@ -100,9 +100,9 @@ func New(host string, secretEnv []string) *Runner {
 func (r *Runner) environ() []string { return process.Environ(r.secretEnv) }
 
 // Open starts the master connection, checks that commands survive the host's
-// login shell and detects the timeout utility. If any step fails nothing is
-// left behind: no master, no directory.
-func (r *Runner) Open(ctx context.Context) (err error) {
+// login shell and detects the timeout utility. If any step fails, or panics,
+// nothing is left behind: no master, no directory.
+func (r *Runner) Open(ctx context.Context) error {
 	if err := r.validate(); err != nil {
 		return err
 	}
@@ -110,7 +110,7 @@ func (r *Runner) Open(ctx context.Context) (err error) {
 		return &domain.ToolError{Kind: domain.KindFailed, Message: "The SSH connection is already open."}
 	}
 	defer func() {
-		if err != nil {
+		if !r.opened {
 			_ = r.shutdown()
 		}
 	}()
