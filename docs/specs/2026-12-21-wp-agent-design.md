@@ -299,6 +299,7 @@ type Rule struct {
 | `list_autoloaded_options` | no | `prefix`, `limit` | `option list`: names and sizes, never values |
 | `find_in_code` | no | `text`, `limit` | fixed-string search in `wp-content` |
 | `submit_report` | no | see 3.3 | none |
+| `update_plugin` | no, and only in `ask` with `--approval confirm` or `auto` | `plugin` | `plugin list`, `plugin update`, `plugin get`, and the home page over HTTP: see 8 |
 
 A narrowing parameter changes only what the model reads, never the facts. Otherwise a filtered log could hide a finding. For `http_check`, only the home page produces facts.
 
@@ -466,6 +467,12 @@ A project config can come from a cloned repository, so it is treated as untruste
 ## 8. The mutating tool: `update_plugin`
 
 Last milestone. It takes one plugin slug, which must be in the installed list and have an installable update. The confirmation shows the site, the plugin and both versions. Afterwards the tool checks the installed version and the home page, and gives the command that would restore the previous version. It makes no backup, and the prompt says so.
+
+- The slug is letters, digits, dots, hyphens and underscores, at most 80 characters, and never starts with `-`. Both versions must be plain version numbers, because the old one goes into the restore command, `wp plugin install <slug> --version=<old> --force`, which works only for plugins from WordPress.org. A slug that isn't installed, has no update or a blocked one is `invalid_params`. With WP-CLI before 2.12 the confirmation says the update may not be installable. On a site whose code crashes when WordPress loads, the tool updates nothing.
+- The plugin list is read again in `Describe`, right before the prompt, and again in `Execute`, which runs nothing if either version differs from what the prompt showed. The update is `wp plugin update <slug>` with the site's code loaded, as `list_plugins` reads the list, and never `--version`.
+- Once it starts, the update has 5 minutes of its own, detached from the run's deadline and from Ctrl-C, and its program runs in a process group of its own, so the terminal's Ctrl-C doesn't reach it. The checks afterwards are detached too.
+- The home page is requested before and after the update. A failed update, or a home page that answered 200 before and no longer does, is a failed call whose message starts with the restore command. A version other than the confirmed one, a version that can't be read, or a home page that didn't answer 200 before either, is a result that says so.
+- `--strict-read-only` with `--approval confirm` or `auto` is a usage error in `ask`. The report's "Changes" section says, when a change ran, that the findings may predate it: a rule judges what its tools read the first time they ran.
 
 The report lists every call of a mutating tool and its outcome, performed, failed or denied with the reason, as the tool layer recorded it, never from the model's text.
 

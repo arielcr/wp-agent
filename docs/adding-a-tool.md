@@ -196,7 +196,7 @@ What each part is for:
 - **`Name`** is what the model calls. It is also the key of `Provides`, the progress line and the logs.
 - **`Description`** is the only thing that tells the model when to use the tool. Say what it returns and what it never returns, and end with "Takes no parameters." when that is true, as the other tools do.
 - **`Schema`** is the JSON Schema of the parameters. `emptySchema()` is the schema of a tool without parameters. Together with `noParams(raw)`, which is `DecodeParams[struct{}]`, any parameter is an `invalid_params` error. The Anthropic adapter sends schemas as strict tool schemas, which don't allow `minimum`, `maximum`, `minLength` or `maxLength`, so a bound belongs in the description and in your code, as `list_autoloaded_options` does with `limit`.
-- **`Permission`** is `PermissionReadOnly` for every tool that exists. A tool that changes the site is a different design: raise it first.
+- **`Permission`** is `PermissionReadOnly` for every tool that only reads. A tool that changes the site is `PermissionMutating`, and needs more: see [When the tool changes the site](#when-the-tool-changes-the-site). Raise a new one first.
 - **`Execute`** validates, runs, decodes and describes.
   - `t.set.wp(ctx)` returns the WP-CLI builder for commands that load WordPress. It reads `wp cli info` once per run and passes `--context=cli` when WP-CLI supports it, so WP-CLI 3.0 doesn't log in an administrator. Use `t.set.env.WP` only for `cli info`, `core version` and `config list`.
   - `wp.Args(loadCode, ...)` builds the command line and adds `--format=json`. Pass `false` unless the tool needs plugins and the theme loaded: that is what keeps code from the site out of the run.
@@ -270,3 +270,19 @@ An investigation tool fills no facts. A tool whose output the rules judge is dif
 4. A place in `Baseline()` if the audit must always run it. `TestEveryBaselineToolProvidesFacts` in `set_test.go` runs each baseline tool and checks that the kinds it gathers are those of `Provides`.
 
 Then write the rule: see [Adding a rule](adding-a-rule.md).
+
+## When the tool changes the site
+
+A tool with `domain.PermissionMutating` goes in `Set.Mutating()`, never in `Baseline()` or `Investigation()`: only `ask` offers it, and only with `--approval confirm` or `auto`. The loop approves every call before it runs, and the recorder records each one for the report's "Changes" section. `update_plugin` in [`internal/tools/update_plugin.go`](../internal/tools/update_plugin.go) is the example, and nothing in `internal/agent` knows it.
+
+- **The `Describe` hook.** Give the tool the optional method
+
+  ```go
+  func (t *myTool) Describe(ctx context.Context, params json.RawMessage) (string, error)
+  ```
+
+  which the loop calls before it asks the user, in `confirm` and in `auto` alike. Its text is what the question shows next to "Action", and what the report records: say what the call would do, with the values from the site that the user approves, such as both versions, and whether there is a backup and how to go back. The recorder's wrapper forwards it and sanitizes the text. A `Describe` that fails, panics or returns blank text denies the call. Return `invalid_params` for a call that can't be done, so the model can correct it and no question appears.
+- **Validate twice, run what was shown.** Validate the parameters and read the site again in `Describe`, and again in `Execute`. Keep what `Describe` showed, and run nothing when the site changed in between: the user approved those values, not others.
+- **Don't let the run cut it off halfway.** `Execute` gets the run's context, which ends with Ctrl-C or the timeout. Check `ctx.Err()` first. Once the change starts, give it a context of its own, `context.WithTimeout(context.WithoutCancel(ctx), ...)`, and a `Command.Timeout`, so it ends by its own limit.
+- **Check and say how to go back.** Afterwards, read what changed, say so when it isn't what the user approved, and give the command that undoes it, also in an error. A refusal that ran nothing is `domain.KindDenied`, which the report records as denied. Any other error is a failed call, which may have changed the site partway.
+- **Tests.** Test the question through the recorder's wrapper and the terminal confirmer, as `TestAskConfirmUpdatesAPlugin` in `internal/cli/update_test.go` does, not only on the bare tool. An integration test that changes the demo must hold it still with `testenv.HoldDemoStill` and put back everything it changed, as `TestE2EUpdatePluginDemo` does.

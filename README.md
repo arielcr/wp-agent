@@ -191,12 +191,26 @@ The report ends with the model's summary, its observations and how the investiga
 wp-agent ask [flags] question
 ```
 
-Claude answers a question about the site by calling the read-only tools it chooses. The rules judge what those tools read, so the findings that come up keep the severity the rules gave them. The report has the answer first, then the findings, then the rules that no call gave facts for, grouped by the tool that would. A question is up to 4,000 characters.
+Claude answers a question about the site by calling the read-only tools it chooses. The rules judge what those tools read, so the findings that come up keep the severity the rules gave them. The report has the answer first, then the findings, then the rules that no call gave facts for, grouped by the tool that would. A question is up to 4,000 characters. With `--approval confirm` or `auto` (next release), the model can also update a plugin, as [Safety](#safety) describes.
 
 | Example | What it does |
 |---|---|
 | `wp-agent ask --site staging "Why is the site slow?"` | Answers from what the tools read |
 | `wp-agent ask --site staging "What do the errors in the error log mean, and which should I fix first?"` | The model picks its tools, such as the error log and a code search |
+| `wp-agent ask --site staging --approval confirm "Update akismet."` | (next release) The model may call `update_plugin`, and you confirm each update on the terminal |
+
+With `--approval confirm` (next release), the question before an update looks like this, on standard error:
+
+```
+wp-agent asks before a tool changes the site. This call hasn't run yet.
+  Site        staging (ssh deploy@example.com, /var/www/html, https://staging.example.com)
+  Tool        update_plugin
+  Action      Update the plugin akismet from 5.0 to 5.7.2. No backup is made. To go back: wp plugin install akismet --version=5.0 --force (works only for plugins from WordPress.org).
+  Parameters  plugin: akismet
+Run it? Only y or yes runs it [y/N]: 
+```
+
+The report then lists the update under "Changes", with what came of it, such as `akismet 5.0 → 5.7.2; home page 200`.
 
 ### Flags
 
@@ -336,7 +350,7 @@ flowchart TD
 1. **Baseline.** Eight checks run in the same order every time: `site_info`, `check_core_updates`, `list_plugins`, `list_themes`, `db_overview`, `list_cron_events`, `read_error_log` and `http_check`. No model is involved.
 2. **Recorder and sanitizer.** Every tool call goes through one wrapper. It sanitizes the output before the model, the logs or the report see it, and keeps the typed facts for the rules. A tool that fails or panics becomes a failed call, never a crash.
 3. **Rules.** 21 rules turn the facts into findings. A rule whose facts are missing is listed as not evaluated, with the reason. **Findings, severities and the exit code are final here.**
-4. **Agent loop.** The model reads the findings and the checks' output, then calls tools one at a time: any baseline tool, `read_error_log` and `http_check` with parameters that narrow them, plus `list_autoloaded_options` and `find_in_code`. The loop runs until the model calls `submit_report`, or a limit on turns, tokens or time is reached. Near a limit, the model is told to submit.
+4. **Agent loop.** The model reads the findings and the checks' output, then calls tools one at a time: any baseline tool, `read_error_log` and `http_check` with parameters that narrow them, plus `list_autoloaded_options` and `find_in_code`. In `ask` with `--approval confirm` or `auto` (next release), it can also call `update_plugin`, the one tool that changes the site. The loop runs until the model calls `submit_report`, or a limit on turns, tokens or time is reached. Near a limit, the model is told to submit.
 5. **`submit_report`.** The model's report has a summary, an explanation for each finding ID, and observations with their evidence. It has no severity field, and an unknown finding ID is returned to the model as an error to correct.
 6. **Report.** The rules' findings come first. The model's text is added under each one and in sections of its own, each labeled as the model's, with the investigation's status and token usage.
 
@@ -344,14 +358,14 @@ flowchart TD
 
 ## Safety
 
-**Read-only.** wp-agent doesn't change content, configuration or code, with two exceptions:
+**Read-only.** Unless you let `ask` update a plugin, as described below, wp-agent doesn't change content, configuration or code, with two exceptions:
 
 1. Listing plugins, themes and core updates refreshes the update data that WordPress caches in its database, as the dashboard does.
 2. WP-CLI loads WordPress, and listing plugins and themes also loads the plugins and the active theme. That code does whatever it does on any page load, which can include writing its own options.
 
 `--strict-read-only` keeps both to a minimum: no update refresh, no plugins or theme loaded, and no core update check, because WP-CLI can't run it without a refresh. The report says what that left out. WordPress and its must-use plugins still load, and the HTTP checks are ordinary page views.
 
-**Changes need your approval (next release).** No tool that changes the site exists yet: the first, `update_plugin`, is on the [roadmap](#roadmap). Only `ask` offers such tools, and only with `--approval confirm`, which asks on the terminal before each call and shows the site, the tool, what the call would do and its parameters, or `--approval auto`, which runs them without asking. Only `y` or `yes` confirms, and only when typed after the question. Unless standard input and standard error are both terminals, `confirm` denies every call. `auto` says once at the start that changes will run without asking. Only the flag sets the mode: `approval:` in a config file and `WP_AGENT_APPROVAL` are errors. `audit` never offers these tools. After Ctrl-C or the timeout, and on the last turn, every such call is denied, even one you said yes to as the run ended. The report lists every call and what came of it, under "Changes".
+**Changes need your approval (next release).** One tool changes the site: `update_plugin`, which updates one plugin to the version its update offers. Only `ask` offers it, and only with `--approval confirm`, which asks on the terminal before each call and shows the site, the tool, what the call would do and its parameters, or `--approval auto`, which runs it without asking. The question names the plugin and both versions, and says that no backup is made and how to go back: `wp plugin install <plugin> --version=<old> --force`, which works only for plugins from WordPress.org. The update data is read again right before the question, and the update runs only if the versions are still the ones you confirmed. Once it starts, an update runs to its end, or to its own limit of 5 minutes, even after Ctrl-C or the timeout. Afterwards the tool reads the installed version and requests the home page. `--strict-read-only` can't be combined with `confirm` or `auto`. Only `y` or `yes` confirms, and only when typed after the question. Unless standard input and standard error are both terminals, `confirm` denies every call. `auto` says once at the start that changes will run without asking. Only the flag sets the mode: `approval:` in a config file and `WP_AGENT_APPROVAL` are errors. `audit` never offers these tools. After Ctrl-C or the timeout, and on the last turn, every such call is denied, even one you said yes to as the run ended. The report lists every call and what came of it, under "Changes".
 
 **What is sent to the LLM provider.** With `--no-llm`, nothing is sent to anyone. Otherwise Anthropic receives the site's name and URL, the sanitized output of the checks and of every tool the model calls, the findings, your site notes and your question. Secrets, tokens and email addresses are masked first, `find_in_code` returns file names and line numbers but never code, and `list_autoloaded_options` returns names and sizes but never values. Sanitizing is pattern-based: if a site's logs hold something that can't go to a third party, use `--no-llm`.
 
@@ -383,7 +397,7 @@ Only the rules' findings count. A failed or incomplete investigation never chang
 
 None of this exists yet. Planned next:
 
-- **A first mutating tool:** `update_plugin` in `ask`, behind the approval modes of `--approval` (next release), with a confirmation that shows the site, the plugin, both versions and that no backup is made.
+- **macOS code signing and notarization** of the release binaries.
 
 Later, outside the current design: an MCP server mode, Gemini and OpenAI adapters, multisite networks, file integrity checks, and moving the default model to `claude-sonnet-5-6`. Until then the default stays `claude-sonnet-5-5`.
 

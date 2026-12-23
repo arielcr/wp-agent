@@ -25,7 +25,7 @@ No API key is needed: no test calls Claude.
 | `make demo-gif` | Records [`docs/demo.gif`](docs/demo.gif) from [`docs/demo.tape`](docs/demo.tape) with [VHS](https://github.com/charmbracelet/vhs). Needs a running demo |
 | `make release-check` | Checks [`.goreleaser.yaml`](.goreleaser.yaml) with the GoReleaser version pinned in the Makefile |
 | `make snapshot` | Builds a release into `dist/` without publishing anything |
-| `make capture-fixtures` | Captures WP-CLI output from the demo as test fixtures |
+| `make capture-fixtures` | Captures WP-CLI output from the demo as test fixtures. It updates the demo's akismet once, for `update_plugin`'s fixtures, then installs akismet 5.0 again |
 
 Run `make lint test` before every commit.
 
@@ -66,7 +66,7 @@ make demo-up demo-ssh-up
 make integration
 ```
 
-The packages run at the same time against the one demo, so every test only reads from it. A test that refreshes update data, as an audit does, calls `testenv.ChangesDemo` first. The end-to-end audit test holds the audit to that: every table but `wp_options`, where WordPress caches update data, keeps its rows, its next ID and its checksum. So even a row that is added and deleted again fails it, on a fresh demo or one audited a hundred times. A strict audit, run after the update data is deleted, must keep every table as it was, `wp_options` included. That subtest calls `testenv.HoldDemoStill`, which waits until no other test changes the demo.
+The packages run at the same time against the one demo, so every test only reads from it, but one, below. A test that refreshes update data, as an audit does, calls `testenv.ChangesDemo` first. The end-to-end audit test holds the audit to that: every table but `wp_options`, where WordPress caches update data, keeps its rows, its next ID and its checksum. So even a row that is added and deleted again fails it, on a fresh demo or one audited a hundred times. A strict audit, run after the update data is deleted, must keep every table as it was, `wp_options` included. That subtest calls `testenv.HoldDemoStill`, which waits until no other test changes the demo. So does the one test that changes what other tests read, `TestE2EUpdatePluginDemo`: it updates akismet with `update_plugin`, then installs akismet 5.0 again with the command the result gives, and puts back every row the update wrote, so every file and every table is as before. A test in another package that reads the demo's files calls `testenv.ReadsDemo`, so it waits meanwhile. Tests in one package run one at a time.
 
 Without the demo, these tests skip with a hint. CI sets `WP_AGENT_REQUIRE_DEMO=1`, which turns every such skip into a failure, so a job whose demo never came up can't pass. Set it yourself to be sure your run tested everything:
 

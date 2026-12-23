@@ -85,7 +85,7 @@ sequenceDiagram
     M->>L: submit_report
 ```
 
-- **Tools.** The model can call any baseline tool again, `read_error_log` and `http_check` with parameters that narrow them, plus two tools only it uses: `list_autoloaded_options`, for option names and sizes, and `find_in_code`, a fixed-string search of the installed PHP code that returns files and line numbers. Calls run one at a time, in order.
+- **Tools.** The model can call any baseline tool again, `read_error_log` and `http_check` with parameters that narrow them, plus two tools only it uses: `list_autoloaded_options`, for option names and sizes, and `find_in_code`, a fixed-string search of the installed PHP code that returns files and line numbers. Calls run one at a time, in order. An investigation never gets `update_plugin`, the one tool that changes the site: only `ask` offers it, with `--approval confirm` or `auto` (next release).
 - **Failures.** A failed call goes back to the model as an error with a kind it can react to, such as `invalid_params` for a value to correct. A lost connection ends the investigation, because every later call would fail too.
 - **Limits.** The loop stops at the iteration limit, the token budget or the timeout. When one is close, the last tool result tells the model to submit its report now, so what it learned isn't lost.
 - **Interruptions.** Ctrl-C stops the running tool, closes the connection and prints what is known so far. A second Ctrl-C ends the program.

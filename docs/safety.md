@@ -14,11 +14,12 @@ The model can only call wp-agent's own tools, and each tool checks its parameter
 | `list_autoloaded_options` | `prefix`, `limit` | Option names and sizes, never their values |
 | `find_in_code` | `text`, `limit` | A fixed-string search of the PHP files in `plugins`, `themes` and `mu-plugins`: 3 to 200 characters, at most 50 matches, 20 seconds, and 20 searches per run. It returns files and line numbers, never the code |
 | `submit_report` | The summary, explanations and observations | No severity field. An unknown finding ID is returned as an error for the model to correct |
+| `update_plugin` | `plugin` | Changes the site, so only `ask` offers it, and only with `--approval confirm` or `auto`: see [Updating a plugin](#updating-a-plugin) |
 
 - **Findings are final before the model starts.** The rules evaluate the checks' facts first. Nothing the model does afterwards changes a finding, its severity or the exit code of `audit`.
 - **Site content is untrusted.** Logs, option names and pages can contain text that reads like instructions. The model gets site data inside a block marked as untrusted, and the two lines wp-agent itself adds to tool results, the one that announces new findings and the last-step notice, are removed from site output so they can't be forged.
 - **Arguments are quoted in one place.** Tools hand over argument lists. Over SSH, one function quotes every argument for a POSIX shell, and it is tested with hostile inputs, a round trip through a real `sh` and a fuzz test. Over Docker there is no shell at all.
-- **No tool that changes the site exists yet.** The approval modes below are in place for the first one, `update_plugin`, which is on the [roadmap](../README.md#roadmap).
+- **One tool changes the site.** `update_plugin` updates one plugin, only in `ask`, and only as the approval modes below allow.
 
 ## Tools that change the site
 
@@ -38,10 +39,32 @@ Every tool declares whether it only reads or can change the site. `--approval` d
 - **Nothing runs once the run has ended.** After Ctrl-C or the timeout, wp-agent finishes the turn the model was in, and every call in it that could change the site is denied, in every mode, `auto` included. No question appears then, and a yes given as the run ends still denies. A call on the last turn, after the model was told to submit its report, is denied too, with the reason "the run is ending". The time you take to answer counts towards `--timeout`.
 - **The report lists every call.** In `ask`, a "Changes" section lists each call of a tool that can change the site: performed, failed or denied, with the reason, and the tool's own one-line result for one that ran. Failed means the tool ran and returned an error, so the site may have changed partway. A call whose parameters the tool refused is denied, with the reason "invalid parameters". Each parameter is cleaned and masked after it is decoded, so a JSON escape can't hide a control character or a secret. It says "No changes were made" when none ran. It comes from what the tools did, never from the model's text. In JSON it is the `actions` list: see [JSON output](json-output.md#actions).
 - **The model is told to use them only when asked.** When they are offered, the system prompt says to call one only when your question asks for that change, and that each call needs your approval.
+- **`--strict-read-only` can't be combined with `confirm` or `auto`.** A run that promises not to write can't offer a tool that writes, so `ask` stops with exit code 2 (kind `usage`) before it connects. `audit` offers no such tool, so it accepts both.
+
+## Updating a plugin
+
+`update_plugin` is the one tool that changes the site. It runs `wp plugin update <plugin> --format=json`, as WordPress's own updater would, with the site's code loaded as `list_plugins` loads it, so it installs the update that the list offers, a commercial plugin's included.
+
+What it can do:
+
+- **Update one installed plugin to the version its update offers.** The model gives only the plugin's name, which must look like one (letters, digits, dots, hyphens and underscores, at most 80 characters, never starting with `-`) and be in the installed list, exactly. It can't choose a version, a file or a package: `--version` is never passed.
+- **Only an installable update.** A plugin that isn't installed, has no update, or has an update that is blocked, such as one that needs a newer PHP, is refused as invalid parameters, with the reason, and nothing runs. The versions must be plain version numbers, such as 5.0 and 5.7.2, because the old one goes into the command to go back. With WP-CLI older than 2.12, which can't tell a blocked update from an installable one, the question says that the update may not be installable. On a site whose code crashes when WordPress loads, it updates nothing.
+- **Only what you confirmed.** The update data is read again right before the question, which names the plugin and both versions, and again right before the update. If the installed version or the update's version changed in between, nothing runs, and the model is told "the update changed after you confirmed it". One yes is one update.
+- **To its end.** Once it starts, an update runs to its end, or to its own limit of 5 minutes, whatever happens to the run: Ctrl-C and `--timeout` don't cut it off, because a plugin cut off halfway can be missing. The program that runs it is kept out of the terminal's Ctrl-C. A second Ctrl-C still ends wp-agent, but not the update on the server. While an active plugin updates, WordPress shows its maintenance page.
+
+What it checks afterwards: the installed version, with `wp plugin get <plugin> --format=json`, and the home page, at the address in the config, once before the update and once after. The result says which version is installed, and says so when it isn't the one you confirmed. The one-line result in the report reads like `akismet 5.0 → 5.7.2; home page 200`. A failed update, or a home page that answered 200 before and no longer does, is a failed call, whose reason starts with the command to go back.
+
+What it can't do: **no backup is made**, of the plugin's files or of the database. The question says so. To go back, the result gives:
+
+```sh
+wp plugin install <plugin> --version=<old> --force
+```
+
+It works only for plugins from WordPress.org, which keeps every version. A commercial plugin's old version has to come from its vendor. An update that changes the database, as some plugins do when they first run after an update, isn't undone by installing the old files again. Take a backup first when that matters.
 
 ## What "read-only" means
 
-wp-agent doesn't change content, configuration or code. There are two exceptions:
+Unless you let `ask` update a plugin, wp-agent doesn't change content, configuration or code. There are two exceptions:
 
 1. **Update data.** Listing plugins, themes and core updates refreshes the update data that WordPress caches in its database, as the dashboard does.
 2. **Site code runs.** WP-CLI loads WordPress, and listing plugins and themes also loads the plugins and the active theme, because commercial plugins only report their updates when loaded. Every other WP-CLI call skips them (`--skip-plugins --skip-themes`). Loaded code does whatever it does on any page load, which can include writing its own options. WordPress loads as for any command-line run, with no user logged in (`--context=cli`): by default, WP-CLI 3.0 runs plugin and theme commands as an administrator, which writes a login session to the database and loads `wp-admin`. So a commercial plugin whose updater runs only in `wp-admin`, or only for a logged-in administrator, reports no update. Under `--strict-read-only`, if the WP-CLI version can't be read, wp-agent can't tell whether WP-CLI supports `--context=cli`, so it loads no WordPress at all, and the checks that need it say so.
@@ -74,7 +97,7 @@ Sanitizing is pattern-based, so it can't catch what it doesn't recognize. If a s
 - **A project file is untrusted.** `.wp-agent.yaml` in the working directory can come from a cloned repository, so it can't set `wp_path`, `error_log` or `http_auth`, can't raise a limit, can't define a site that your global config already has (so it can't redirect an audit of one of your sites), and is refused when neither you nor root owns it. When it adds the site in use or chooses the model, standard error says so before anything connects. A project site still decides which WordPress install's PHP runs on the server (its `path`, and so which log `read_error_log` reads) and where the HTTP checks go (its `url`), which is why that line shows the transport, host or container, path and URL. See [The project file](configuration.md#the-project-file).
 - **ssh and docker don't get your secrets.** They run without any `ANTHROPIC_*` or `WP_AGENT_*` variable and without the variables named in `http_auth`, so a `SendEnv` in your SSH configuration can't pass them to the host.
 - **Basic-auth credentials go only to the site's own host.** A redirect that leaves the site is reported, not followed.
-- **`audit` and `ask` write nothing,** except a private temporary directory for the SSH connection's socket, which they remove at the end of the run. The report goes to standard output. Only `init` writes a file: the config file you point it at (or the global one), never anything on the site.
+- **`audit` and `ask` write nothing on your machine,** except a private temporary directory for the SSH connection's socket, which they remove at the end of the run. The report goes to standard output. Only `init` writes a file: the config file you point it at (or the global one), never anything on the site.
 
 ## Cost
 
