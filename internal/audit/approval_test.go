@@ -265,3 +265,21 @@ func TestAskWithoutChangesHasNoActions(t *testing.T) {
 	assert.Empty(t, report.Actions)
 	assert.True(t, report.MutatingOffered)
 }
+
+// TestAskActionParamsAreCleanedValueByValue: the parameters come from the
+// model, and JSON escapes can spell a control character or a secret that no
+// pattern sees in the raw text. So each key and string is decoded and cleaned,
+// in order and with nothing dropped, before the text is capped.
+func TestAskActionParamsAreCleanedValueByValue(t *testing.T) {
+	raw := `{"plugin":"acme\u001b[2J\u202e","note":"password\u003d` + secret + `","n\u001bote":1.50,"plugin":"twice","list":[true,null,"tok\u0065n=` + secret + `"]}`
+	model := script(t, calls("update_plugin", raw), submit(`{"summary":"s"}`))
+
+	report := askChanging(model, domain.ApprovalAuto, nil, newChangingTool("Update acme.")).Ask(t.Context(), "Update acme")
+
+	require.Len(t, report.Actions, 1)
+	got := report.Actions[0].Params
+	assert.Equal(t, `{"plugin":"acme","note":"password=[redacted]","note":1.50,"plugin":"twice","list":[true,null,"token=[redacted]"]}`, got,
+		"cleaned value by value, in order, duplicates kept")
+	assert.NotContains(t, got, `\u`)
+	assert.NotContains(t, got, secret)
+}

@@ -5,8 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/arielcr/wp-agent/internal/agent"
@@ -55,7 +57,7 @@ func (r *recorder) recordAction(e agent.ToolEvent) {
 	a := domain.Action{
 		Tool:        sanitize.Cut(format.OneLine(e.Name), maxActionTool),
 		Description: sanitize.Cut(strings.TrimSpace(sanitize.Text(e.Description)), maxActionText),
-		Params:      sanitize.Cut(compactJSON(e.Params), maxActionParams),
+		Params:      sanitize.Cut(cleanParams(e.Params), maxActionParams),
 	}
 	switch {
 	case e.Denied != "":
@@ -73,13 +75,83 @@ func oneLine(s string) string {
 	return sanitize.Cut(format.OneLine(sanitize.Text(s)), maxActionLine)
 }
 
-// compactJSON is raw as compact JSON text, or as it is when it isn't JSON.
-func compactJSON(raw json.RawMessage) string {
-	var b bytes.Buffer
-	if json.Compact(&b, raw) == nil {
-		return b.String()
+// cleanParams is the parameters of a call as compact JSON text, each key and
+// string cleaned as it decodes, so that an escape such as \u001b, or a secret
+// spelled with escapes, doesn't get past the sanitizer. Keys keep their order
+// and duplicates stay, so the record shows everything the model sent. Text
+// that isn't one JSON value is cleaned as it is.
+func cleanParams(raw json.RawMessage) string {
+	if clean, ok := cleanJSON(raw); ok {
+		return clean
 	}
-	return string(raw)
+	return sanitize.Text(string(raw))
+}
+
+// cleanJSON re-encodes one JSON value token by token, with every string
+// cleaned. It reports false when raw isn't one JSON value.
+func cleanJSON(raw json.RawMessage) (string, bool) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	type frame struct {
+		object bool
+		n      int // keys and values written so far
+	}
+	var (
+		b     strings.Builder
+		stack []frame
+		done  bool
+	)
+	write := func(s string) {
+		if n := len(stack); n > 0 {
+			top := &stack[n-1]
+			switch {
+			case top.object && top.n%2 == 1:
+				b.WriteString(":")
+			case top.n > 0:
+				b.WriteString(",")
+			}
+			top.n++
+		}
+		b.WriteString(s)
+	}
+	for {
+		tok, err := dec.Token()
+		if errors.Is(err, io.EOF) {
+			return b.String(), done
+		}
+		if err != nil || done {
+			return "", false
+		}
+		switch t := tok.(type) {
+		case json.Delim:
+			switch t {
+			case '{', '[':
+				write(string(t))
+				stack = append(stack, frame{object: t == '{'})
+			default:
+				stack = stack[:len(stack)-1]
+				b.WriteString(string(t))
+			}
+		case string:
+			write(quoteJSON(sanitize.Text(t)))
+		case json.Number:
+			write(t.String())
+		case bool:
+			write(strconv.FormatBool(t))
+		case nil:
+			write("null")
+		}
+		done = len(stack) == 0
+	}
+}
+
+// quoteJSON is s as a JSON string, without HTML escapes.
+func quoteJSON(s string) string {
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(s) // A string always encodes.
+	return strings.TrimSuffix(b.String(), "\n")
 }
 
 // describer is an optional method of a tool: it says what a call would do, for
