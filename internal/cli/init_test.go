@@ -223,6 +223,10 @@ func TestInitAsksAgainWithTheReason(t *testing.T) {
 		{"empty path", "acme\nssh\nexample-host\n", "", "path is required", "/var/www/html\nhttps://example.com\n"},
 		{"url scheme", "acme\nssh\nexample-host\n/var/www/html\n", "ftp://example.com", "http or https", "https://example.com\n"},
 		{"url credentials", "acme\nssh\nexample-host\n/var/www/html\n", "https://u:p@example.com", "must not contain credentials", "https://example.com\n"},
+		{"url fragment", "acme\nssh\nexample-host\n/var/www/html\n", "https://example.com/#top", "must not have a fragment", "https://example.com\n"},
+		{"url fragment without a path", "acme\nssh\nexample-host\n/var/www/html\n", "https://example.com#top", "must not have a fragment", "https://example.com\n"},
+		{"url query", "acme\nssh\nexample-host\n/var/www/html\n", "https://example.com/?a=1", "query string", "https://example.com\n"},
+		{"url port", "acme\nssh\nexample-host\n/var/www/html\n", "https://example.com:99999", "port must be between", "https://example.com\n"},
 		{"empty url", "acme\nssh\nexample-host\n/var/www/html\n", "", "url is required", "https://example.com\n"},
 	}
 	for _, tc := range tests {
@@ -717,4 +721,98 @@ func assertNoTemp(t *testing.T, dir string) {
 	for _, e := range entries {
 		assert.NotContains(t, e.Name(), ".tmp", "a temporary file is left")
 	}
+}
+
+// A config that can't take the site is found right after the name, before
+// the other questions and the connection test.
+func TestInitFindsAConfigItCannotChangeBeforeAsking(t *testing.T) {
+	t.Run("sites in flow style", func(t *testing.T) {
+		h := newInitTest(t)
+		const flow = "sites: {one: {url: \"https://one.example.com\", transport: ssh, ssh: {host: one}, path: /srv/one}}\n"
+		h.write(flow, 0o600)
+
+		out, err := h.run(initOptions{}, acmeAnswers)
+
+		e := requireExit(t, err, exitUsage, kindConfig)
+		assert.Contains(t, e.Error(), "add the site by hand")
+		assert.Contains(t, out, "Site name")
+		assert.NotContains(t, out, "Transport")
+		assert.Zero(t, h.conn.opened)
+		assert.Equal(t, flow, h.read())
+	})
+	t.Run("a directory that can't be written", func(t *testing.T) {
+		if runtime.GOOS == "windows" || os.Getuid() == 0 {
+			t.Skip("needs a directory that the user can't write to")
+		}
+		h := newInitTest(t)
+		require.NoError(t, os.Chmod(h.xdg, 0o500))       //nolint:gosec // A directory that can't be written is the point.
+		t.Cleanup(func() { _ = os.Chmod(h.xdg, 0o700) }) //nolint:gosec // Back so that the test directory can be removed.
+
+		out, err := h.run(initOptions{}, acmeAnswers)
+
+		e := requireExit(t, err, exitUsage, kindConfig)
+		assert.Contains(t, e.Error(), "can't write the config file")
+		assert.NotContains(t, out, "Transport")
+		assert.Zero(t, h.conn.opened)
+	})
+	t.Run("a config directory that can't be written", func(t *testing.T) {
+		if runtime.GOOS == "windows" || os.Getuid() == 0 {
+			t.Skip("needs a directory that the user can't write to")
+		}
+		h := newInitTest(t)
+		h.write(existingConfig, 0o600)
+		dir := filepath.Dir(h.path)
+		require.NoError(t, os.Chmod(dir, 0o500))       //nolint:gosec // A directory that can't be written is the point.
+		t.Cleanup(func() { _ = os.Chmod(dir, 0o700) }) //nolint:gosec // Back so that the test directory can be removed.
+
+		out, err := h.run(initOptions{}, acmeAnswers)
+
+		_ = requireExit(t, err, exitUsage, kindConfig)
+		assert.NotContains(t, out, "Transport")
+		assert.Equal(t, existingConfig, h.read())
+	})
+}
+
+// A directory that init created for a file it then removed goes too, if it is
+// empty. One that was there before stays.
+func TestInitRestoreRemovesTheDirectoryItCreated(t *testing.T) {
+	t.Run("created", func(t *testing.T) {
+		h := newInitTest(t)
+		h.failLoadFrom = 1
+
+		_, err := h.run(initOptions{}, acmeAnswers)
+
+		_ = requireExit(t, err, exitUsage, kindConfig)
+		assert.NoDirExists(t, filepath.Dir(h.path))
+		assert.DirExists(t, h.xdg, "what was there before stays")
+	})
+	t.Run("created, several levels", func(t *testing.T) {
+		h := newInitTest(t)
+		h.failLoadFrom = 1
+		custom := filepath.Join(h.xdg, "a", "b", "sites.yaml")
+
+		_, err := h.run(initOptions{config: custom}, acmeAnswers)
+
+		_ = requireExit(t, err, exitUsage, kindConfig)
+		assert.NoDirExists(t, filepath.Join(h.xdg, "a"))
+		assert.DirExists(t, h.xdg)
+	})
+	t.Run("there before", func(t *testing.T) {
+		h := newInitTest(t)
+		require.NoError(t, os.MkdirAll(filepath.Dir(h.path), 0o700))
+		h.failLoadFrom = 1
+
+		_, err := h.run(initOptions{}, acmeAnswers)
+
+		_ = requireExit(t, err, exitUsage, kindConfig)
+		assert.DirExists(t, filepath.Dir(h.path))
+	})
+}
+
+func TestInitHelpSaysTheExitCodes(t *testing.T) {
+	_, stdout, _ := runCLI(t.Context(), "init", "--help")
+
+	assert.Contains(t, stdout, "Exit codes:")
+	assert.Regexp(t, `(?m)^  2 .*(end of input|input ends)`, stdout)
+	assert.Regexp(t, `(?m)^  3 .*Ctrl-C`, stdout)
 }

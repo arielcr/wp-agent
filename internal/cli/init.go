@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -68,7 +69,14 @@ another. An existing file keeps its comments and order: the site is added under
 
 wp_path, error_log, notes and http_auth are not asked: the last message says
 how to add them. It needs a terminal: with --non-interactive, or when standard
-input is not a terminal, it exits with code 2.`,
+input is not a terminal, it exits with code 2. It doesn't lock the file, so an
+edit made by hand while init runs can be lost.
+
+Exit codes:
+  0  the site was saved
+  2  usage or configuration error: no terminal, the input ended (end of input)
+     before the questions were answered, or the config can't take the site
+  3  not complete: Ctrl-C, or the connection test failed and the site was not saved`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			deps := defaultInitDeps()
@@ -144,8 +152,22 @@ func runInit(ctx context.Context, opts initOptions, deps initDeps, stdin io.Read
 		return configError(fmt.Errorf("can't read the config file %s: %w", path, err))
 	}
 
+	// A config that can't take the site is found as soon as the name is known,
+	// before the other questions and the connection test.
+	created := missingDirs(filepath.Dir(target))
+	canChange := func(name string, replace bool) error {
+		probe := siteAnswers{Name: name, Transport: config.TransportSSH, Host: "placeholder", Path: "/", URL: "https://example.com"}
+		if _, err := addSite(string(original), probe, replace); err != nil {
+			return configError(err)
+		}
+		if err := checkWritable(filepath.Dir(target)); err != nil {
+			return configError(fmt.Errorf("can't write the config file %s: %w", path, err))
+		}
+		return nil
+	}
+
 	p := &prompter{ctx: ctx, in: bufio.NewReader(stdin), out: out}
-	answers, replace, err := askSite(p, path, existing)
+	answers, replace, err := askSite(p, path, existing, canChange)
 	if err != nil {
 		return err
 	}
@@ -162,7 +184,7 @@ func runInit(ctx context.Context, opts initOptions, deps initDeps, stdin io.Read
 		return configError(fmt.Errorf("can't write the config file %s: %w", path, err))
 	}
 	if err := checkWritten(deps, loadOpts, answers); err != nil {
-		return restore(target, original, mode, isNew, path, err)
+		return restore(target, original, mode, isNew, created, path, err)
 	}
 	finalMessage(out, opts, path, answers, verified)
 	return nil
@@ -170,7 +192,7 @@ func runInit(ctx context.Context, opts initOptions, deps initDeps, stdin io.Read
 
 // askSite asks the five questions, in order. replace is true when the user
 // agreed to replace a site of the same name.
-func askSite(p *prompter, path string, existing map[string]config.Site) (a siteAnswers, replace bool, err error) {
+func askSite(p *prompter, path string, existing map[string]config.Site, canChange func(name string, replace bool) error) (a siteAnswers, replace bool, err error) {
 	for {
 		if a.Name, err = p.askValid("Site name: ", config.CheckSiteName); err != nil {
 			return a, false, err
@@ -186,6 +208,9 @@ func askSite(p *prompter, path string, existing map[string]config.Site) (a siteA
 			return a, false, p.failure(p.ctx.Err())
 		}
 		_, _ = fmt.Fprintln(p.out, "Pick another name.")
+	}
+	if err := canChange(a.Name, replace); err != nil {
+		return a, false, err
 	}
 
 	transport, err := p.askValid(`Transport, "ssh" or "docker" [ssh]: `, func(s string) string {
@@ -273,10 +298,16 @@ func checkWritten(deps initDeps, opts config.Options, a siteAnswers) error {
 
 // restore puts the original file back after Load refused the new one, or
 // removes the file when there was none.
-func restore(target string, original []byte, mode fs.FileMode, isNew bool, path string, cause error) error {
+func restore(target string, original []byte, mode fs.FileMode, isNew bool, created []string, path string, cause error) error {
 	var err error
 	if isNew {
 		err = os.Remove(target)
+		// The directories init made for it go too, when they are empty.
+		for _, d := range created {
+			if os.Remove(d) != nil {
+				break
+			}
+		}
 	} else {
 		err = writeFileAtomically(target, original, mode)
 	}
@@ -287,6 +318,37 @@ func restore(target string, original []byte, mode fs.FileMode, isNew bool, path 
 		return configError(fmt.Errorf("the config file %s was written, but Load refuses it: %w. The file didn't exist before, so it was removed", path, cause))
 	}
 	return configError(fmt.Errorf("the config file %s was written, but Load refuses it: %w. The original file is back", path, cause))
+}
+
+// missingDirs lists the directories that don't exist yet on the way to dir,
+// the deepest first: the ones a write creates.
+func missingDirs(dir string) []string {
+	var missing []string
+	for {
+		if _, err := os.Stat(dir); err == nil {
+			return missing
+		}
+		missing = append(missing, dir)
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return missing
+		}
+		dir = parent
+	}
+}
+
+// checkWritable checks that a file can be created in dir, or in the nearest
+// directory above it that exists, where a write would create dir.
+func checkWritable(dir string) error {
+	if m := missingDirs(dir); len(m) > 0 {
+		dir = filepath.Dir(m[len(m)-1])
+	}
+	f, err := os.CreateTemp(dir, ".wp-agent-probe-*.tmp")
+	if err != nil {
+		return err
+	}
+	_ = f.Close()
+	return os.Remove(f.Name())
 }
 
 // finalMessage says what was saved and what to do next.
