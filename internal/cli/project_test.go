@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -49,7 +50,7 @@ const (
     path: /var/www/html
 `
 	projectStaging = `sites:
-  staging:
+  review:
     url: https://acme-staging.example.com
     transport: docker
     docker: {container: acme-cli}
@@ -78,15 +79,15 @@ func TestProjectNotice(t *testing.T) {
 	}{
 		{
 			"the site", globalStaging, projectStaging,
-			auditOptions{noLLM: true},
+			auditOptions{noLLM: true, site: "review"},
 			nil,
-			"Using site staging (docker acme-cli, /var/www/html, https://acme-staging.example.com) from ./.wp-agent.yaml\n",
+			"Using site review (docker acme-cli, /var/www/html, https://acme-staging.example.com) from ./.wp-agent.yaml\n",
 		},
 		{
 			"the site, named with --site", globalStaging, projectStaging,
-			auditOptions{noLLM: true, site: "staging"},
+			auditOptions{noLLM: true, site: "review"},
 			nil,
-			"Using site staging (docker acme-cli, /var/www/html, https://acme-staging.example.com) from ./.wp-agent.yaml\n",
+			"Using site review (docker acme-cli, /var/www/html, https://acme-staging.example.com) from ./.wp-agent.yaml\n",
 		},
 		{
 			"the model", globalStaging, projectModel,
@@ -98,7 +99,7 @@ func TestProjectNotice(t *testing.T) {
 			"both", "", projectStaging + projectModel,
 			auditOptions{},
 			nil,
-			"Using site staging (docker acme-cli, /var/www/html, https://acme-staging.example.com) and model claude-opus-5-5 from ./.wp-agent.yaml\n",
+			"Using site review (docker acme-cli, /var/www/html, https://acme-staging.example.com) and model claude-opus-5-5 from ./.wp-agent.yaml\n",
 		},
 		{"neither", globalStaging, "model:\n  effort: low\nlimits:\n  max_iterations: 5\n", auditOptions{}, nil, ""},
 		{"a project site that isn't in use", globalStaging, projectOther, auditOptions{noLLM: true, site: "staging"}, nil, ""},
@@ -137,10 +138,10 @@ func TestProjectNotice(t *testing.T) {
 		inProject(t, globalStaging, projectStaging+projectModel)
 		var stderr bytes.Buffer
 
-		err := runAsk(t.Context(), askOptions{}, "Why is the site slow?", unreachable, &bytes.Buffer{}, &stderr)
+		err := runAsk(t.Context(), askOptions{site: "review"}, "Why is the site slow?", unreachable, &bytes.Buffer{}, &stderr)
 
 		require.Error(t, err)
-		assert.Equal(t, "Using site staging (docker acme-cli, /var/www/html, https://acme-staging.example.com) and model claude-opus-5-5 from ./.wp-agent.yaml\n", stderr.String())
+		assert.Equal(t, "Using site review (docker acme-cli, /var/www/html, https://acme-staging.example.com) and model claude-opus-5-5 from ./.wp-agent.yaml\n", stderr.String())
 	})
 	t.Run("--config leaves the project file out", func(t *testing.T) {
 		inProject(t, "", projectStaging)
@@ -155,6 +156,54 @@ func TestProjectNotice(t *testing.T) {
 	})
 }
 
+// projectClash defines staging, which globalStaging has.
+const projectClash = `sites:
+  staging:
+    url: https://acme-staging.example.com
+    transport: docker
+    docker: {container: acme-cli}
+    path: /var/www/html
+`
+
+func TestProjectSiteReplacingYoursIsAConfigError(t *testing.T) {
+	const want = `.wp-agent.yaml: it defines site "staging", which your global config already has. ` +
+		`A project file can add sites but not replace yours, so a cloned repository can't send an audit of "staging" somewhere else.`
+	t.Run("text", func(t *testing.T) {
+		inProject(t, globalStaging, projectClash)
+
+		code, stdout, stderr := runCLI(t.Context(), "audit", "--no-llm")
+
+		assert.Equal(t, 2, code)
+		assert.Empty(t, stdout)
+		assert.Contains(t, stderr, want)
+	})
+	t.Run("json", func(t *testing.T) {
+		inProject(t, globalStaging, projectClash)
+
+		code, stdout, _ := runCLI(t.Context(), "audit", "--no-llm", "--output", "json")
+
+		assert.Equal(t, 2, code)
+		var doc struct {
+			Error    struct{ Kind, Message string }
+			ExitCode int `json:"exit_code"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(stdout), &doc), stdout)
+		assert.Equal(t, "config", doc.Error.Kind)
+		assert.Equal(t, 2, doc.ExitCode)
+		assert.Contains(t, doc.Error.Message, want)
+	})
+	t.Run("--config reads no project file", func(t *testing.T) {
+		inProject(t, "", projectClash)
+		explicit := filepath.Join(t.TempDir(), "config.yaml")
+		require.NoError(t, os.WriteFile(explicit, []byte(globalStaging), 0o600))
+
+		err := runAudit(t.Context(), auditOptions{config: explicit, noLLM: true}, unreachable, &bytes.Buffer{}, &bytes.Buffer{})
+
+		require.Error(t, err)
+		assert.Equal(t, "no way in", err.Error())
+	})
+}
+
 func TestProjectFileUsageErrors(t *testing.T) {
 	inProject(t, globalStaging, projectStaging+"    wp_path: /usr/local/bin/wp\n")
 
@@ -162,7 +211,7 @@ func TestProjectFileUsageErrors(t *testing.T) {
 
 	assert.Equal(t, 2, code)
 	assert.Empty(t, stdout)
-	assert.Contains(t, stderr, `.wp-agent.yaml: site "staging": wp_path is accepted only in the global config`)
+	assert.Contains(t, stderr, `.wp-agent.yaml: site "review": wp_path is accepted only in the global config`)
 }
 
 // TestFlagsOverEnvironment checks flag > WP_AGENT_ variable. The order of the

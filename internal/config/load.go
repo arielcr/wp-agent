@@ -297,6 +297,7 @@ func loadProject(path string, global *source, globalPath string) (*source, error
 	}
 	problems := f.validate()
 	problems = append(problems, f.globalOnly(globalPath)...)
+	problems = append(problems, f.clashes(global)...)
 	var allowed fileLimits
 	if global != nil {
 		allowed = global.f.Limits
@@ -530,7 +531,8 @@ func yamlError(path string, err error) error {
 }
 
 // merge returns the configuration of the files: the defaults, then the
-// global file's values, then the project file's. Either may be nil. Every
+// global file's values, then the project file's, which loadProject has
+// checked adds sites but replaces none. Either may be nil. Every
 // value is known to be valid.
 func merge(global, project *source) Config {
 	c := Config{

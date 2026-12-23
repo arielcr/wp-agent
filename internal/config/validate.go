@@ -106,6 +106,25 @@ func (f file) globalOnly(globalPath string) []string {
 	return problems
 }
 
+// clashes returns a problem for each site of the project file that the global
+// file has too, even an identical one: a project file can add sites but not
+// replace yours, so a cloned repository can't send an audit of one of your
+// sites somewhere else. global is nil when there is no global file.
+func (f file) clashes(global *source) []string {
+	if global == nil {
+		return nil
+	}
+	var problems []string
+	for _, name := range sortedKeys(f.Sites) {
+		if _, ok := global.f.Sites[name]; ok {
+			problems = append(problems, fmt.Sprintf("it defines site %q, which your global config already has. "+
+				"A project file can add sites but not replace yours, so a cloned repository can't send an audit of %q somewhere else. "+
+				"Rename the site in this file, or remove it", name, name))
+		}
+	}
+	return problems
+}
+
 // raisedAbove returns a problem for each limit of the project file that is
 // higher than what the global file allows: its own value, or the default when
 // it leaves the key out. A cloned repository must not let a run spend more of

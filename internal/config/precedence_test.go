@@ -199,9 +199,10 @@ const (
       host: example-shared
     path: /srv/shared
 `
-	// projectSites redefines staging with another URL, and adds a site.
+	// projectSites adds two sites. A test of a clash renames review to
+	// staging, which globalSites has.
 	projectSites = `sites:
-  staging:
+  review:
     url: https://acme-staging.example.com
     transport: ssh
     ssh:
@@ -220,20 +221,64 @@ func TestLoad_projectSites(t *testing.T) {
 	r := layout{global: globalSites, project: projectSites}.load(t)
 	require.NoError(t, r.err)
 
-	assert.ElementsMatch(t, []string{"staging", "shared", "acme"}, r.cfg.siteNames(), "sites merge by name")
+	assert.ElementsMatch(t, []string{"staging", "shared", "review", "acme"}, r.cfg.siteNames(), "sites merge by name")
 
 	staging := r.cfg.Sites["staging"]
-	assert.Equal(t, "https://acme-staging.example.com", staging.URL, "the project's site replaces the global one")
-	assert.Equal(t, "acme-staging", staging.SSH.Host)
-	assert.Nil(t, staging.HTTPAuth, "nothing of the global site is inherited, so no credentials go to the project's URL")
-	assert.Empty(t, staging.WPPath)
-	assert.Empty(t, staging.ErrorLog)
-	assert.True(t, staging.FromProject())
+	assert.Equal(t, "https://staging.example.com", staging.URL, "the global site is untouched")
+	assert.False(t, staging.FromProject())
 
-	assert.True(t, r.cfg.Sites["acme"].FromProject())
-	shared := r.cfg.Sites["shared"]
-	assert.False(t, shared.FromProject())
-	assert.Equal(t, "https://shared.example.com", shared.URL)
+	assert.True(t, r.cfg.Sites["review"].FromProject())
+	acme := r.cfg.Sites["acme"]
+	assert.True(t, acme.FromProject())
+	assert.Nil(t, acme.HTTPAuth)
+	assert.False(t, r.cfg.Sites["shared"].FromProject())
+}
+
+// TestLoad_projectCantReplaceASite checks that a project file, which can come
+// from a cloned repository, can't define a site that the global file has, even
+// an identical one.
+func TestLoad_projectCantReplaceASite(t *testing.T) {
+	const same = "sites:\n  staging:\n    url: https://staging.example.com\n    transport: ssh\n    ssh:\n      host: example-staging\n    path: /srv/staging\n"
+	clash := strings.Replace(projectSites, "review:", "staging:", 1)
+	tests := []struct {
+		name            string
+		global, project string
+		explicit        bool
+		wantErr         bool
+	}{
+		{"a name the global file has", globalSites, clash, false, true},
+		{"an identical site", globalSites, same, false, true},
+		{"a new name", globalSites, projectSites, false, false},
+		{"no global file", "", clash, false, false},
+		{"--config reads no project file", globalSites, clash, true, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := layout{global: tt.global, project: tt.project}.load(t)
+			if tt.explicit {
+				writeFile(t, r.globalPath, []byte(tt.global))
+				cfg, err := Load(Options{Explicit: r.globalPath, WorkDir: r.workDir, Env: r.opts.Env})
+				require.NoError(t, err)
+				assert.Equal(t, "https://staging.example.com", cfg.Sites["staging"].URL)
+				return
+			}
+			if !tt.wantErr {
+				require.NoError(t, r.err)
+				return
+			}
+			require.Error(t, r.err)
+			assert.Equal(t, r.projectPath+`: it defines site "staging", which your global config already has. `+
+				`A project file can add sites but not replace yours, so a cloned repository can't send an audit of "staging" somewhere else. `+
+				`Rename the site in this file, or remove it`, r.err.Error())
+		})
+	}
+
+	t.Run("a hostile name is quoted", func(t *testing.T) {
+		r := layout{global: globalSites, project: strings.Replace(projectSites, "review:", "\"st\\u001b[31maging\":", 1)}.load(t)
+		require.Error(t, r.err)
+		assert.NotContains(t, r.err.Error(), "\x1b")
+		assert.Contains(t, r.err.Error(), r.projectPath)
+	})
 }
 
 func TestLoad_projectNotesStayInItsDirectory(t *testing.T) {
@@ -447,10 +492,10 @@ func TestLoad_projectLookup(t *testing.T) {
 		require.NoError(t, r.err)
 		_, err := r.cfg.Site("prod")
 		require.Error(t, err)
-		assert.Equal(t, `there is no site "prod" in `+r.globalPath+" or "+r.projectPath+". Known sites: acme, shared, staging", err.Error())
+		assert.Equal(t, `there is no site "prod" in `+r.globalPath+" or "+r.projectPath+". Known sites: acme, review, shared, staging", err.Error())
 		_, err = r.cfg.Site("")
 		require.Error(t, err)
-		assert.Equal(t, "the configuration has several sites, so pick one with --site or WP_AGENT_SITE. Known sites: acme, shared, staging", err.Error())
+		assert.Equal(t, "the configuration has several sites, so pick one with --site or WP_AGENT_SITE. Known sites: acme, review, shared, staging", err.Error())
 	})
 	t.Run("a broken project file", func(t *testing.T) {
 		r := layout{global: minimalSite, project: "sites: [\n"}.load(t)
