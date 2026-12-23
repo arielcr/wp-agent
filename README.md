@@ -55,7 +55,7 @@ With Homebrew (next release):
 brew install arielcr/tap/wp-agent
 ```
 
-Or download the archive for your system from the [releases page](https://github.com/arielcr/wp-agent/releases) (next release), check it against `checksums.txt` and unpack it. The archives are named `wp-agent_<version>_<os>_<arch>.tar.gz`, or `.zip` on Windows, and each holds the binary, `LICENSE`, `README.md` and `CHANGELOG.md`. The binary isn't signed. This checks and unpacks one archive on Linux:
+Or download the archive for your system from the [releases page](https://github.com/arielcr/wp-agent/releases) (next release), check it against `checksums.txt` and unpack it. The archives are named `wp-agent_<version>_<os>_<arch>.tar.gz`, or `.zip` on Windows, and each holds the binary, `LICENSE`, `README.md` and `CHANGELOG.md`. The binary isn't signed. The archives are reproducible from the tagged commit: building it again gives the same files. This checks and unpacks one archive on Linux:
 
 ```sh
 sha256sum --ignore-missing -c checksums.txt

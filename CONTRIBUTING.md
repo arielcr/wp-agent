@@ -120,7 +120,7 @@ Only the owner releases. The tap repository `arielcr/homebrew-tap` and the secre
 
 The `HOMEBREW_TAP_GITHUB_TOKEN` repository secret is a fine-grained personal access token limited to the `arielcr/homebrew-tap` repository, with Contents set to read and write. The workflow's own `GITHUB_TOKEN` can't write to another repository.
 
-If the cask push fails, the GitHub release already exists, because GoReleaser publishes it first. Fix the tap or the secret, then re-run the failed job from the Actions tab. The config sets `release.replace_existing_artifacts`, so GoReleaser reuses the release and replaces its assets, and it keeps the release notes. If the re-run still errors because of the release, delete the release and the tag, and tag again:
+If the cask push fails, the GitHub release already exists, because GoReleaser publishes it first. Fix the tap or the secret, then re-run the failed job from the Actions tab. The config sets `release.replace_existing_artifacts`, so GoReleaser reuses the release and replaces its assets, and it keeps the release notes. The replacement files are byte-identical to the ones they replace, because the build is reproducible: the binaries, the archive timestamps and the file owners all come from the commit. If the re-run still errors because of the release, delete the release and the tag, and tag again:
 
 ```sh
 gh release delete v0.2.0 --repo arielcr/wp-agent --cleanup-tag --yes
