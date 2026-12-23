@@ -33,6 +33,9 @@ const (
 	maxDescription = 500
 	// maxParams is the most parameters listed.
 	maxParams = 10
+	// maxAnswer is the longest answer read, in bytes, without its line break.
+	// A longer line is a no, whatever it holds.
+	maxAnswer = 64
 )
 
 // label is the width of the labels of the prompt, such as "Parameters  ".
@@ -43,13 +46,18 @@ const label = 12
 // standard output holds the report, and reads one line of answer.
 //
 // Only "y" or "yes", in any case, runs the call. An empty answer, anything
-// else, the end of the input, a read error and a context that ends deny it.
+// else, a line over 64 bytes, the end of the input, a read error and a context
+// that ends deny it. What was typed before a question is dropped first, so a
+// line typed ahead, while an earlier change ran, never answers it.
 //
 // It implements agent.Confirmer. It asks one question at a time.
 type Confirmer struct {
 	in   *bufio.Reader
 	out  io.Writer
 	site string
+	// file is the input when it is a file, a terminal in the CLI, whose
+	// pending input the system holds and is flushed before each question.
+	file interface{ Fd() uintptr }
 
 	mu sync.Mutex
 	// abandoned is true once a read was left behind by a context that ended.
@@ -60,15 +68,23 @@ type Confirmer struct {
 // New returns a Confirmer that reads answers from in and writes its questions
 // to out. site and where name the site in every question: where says how it
 // is reached, such as "ssh deploy@example.com, /var/www/html".
+//
+// When in is a file, such as standard input, it must be a terminal: what was
+// typed on it before a question is flushed, and a question is denied when that
+// fails, as on a pipe.
 func New(in io.Reader, out io.Writer, site domain.SiteRef, where string) *Confirmer {
 	line := site.Name + " (" + where + ", " + site.URL + ")"
-	return &Confirmer{
+	c := &Confirmer{
 		in:  bufio.NewReader(in),
 		out: out,
 		// A host is what the user checks, so it isn't masked as an email
 		// address.
 		site: sanitize.CutKeepHosts(format.OneLine(sanitize.KeepHosts(line)), maxValue),
 	}
+	if f, ok := in.(interface{ Fd() uintptr }); ok {
+		c.file = f
+	}
+	return c
 }
 
 // Errors of a question that got no answer.
@@ -94,6 +110,9 @@ func (c *Confirmer) Confirm(ctx context.Context, a agent.Action) (bool, error) {
 	if c.abandoned {
 		return false, errAbandoned
 	}
+	if err := c.clearInput(); err != nil {
+		return false, err
+	}
 	if _, err := io.WriteString(c.out, c.prompt(a)); err != nil {
 		return false, fmt.Errorf("can't write the question: %w", err)
 	}
@@ -104,6 +123,21 @@ func (c *Confirmer) Confirm(ctx context.Context, a agent.Action) (bool, error) {
 		return false, err
 	}
 	return isYes(line), nil
+}
+
+// clearInput drops what was typed before the question: what the reader holds,
+// and what the terminal holds and nobody read yet. Only a line typed after the
+// question may answer it.
+func (c *Confirmer) clearInput() error {
+	// Discarding what is buffered can't fail.
+	_, _ = c.in.Discard(c.in.Buffered())
+	if c.file == nil {
+		return nil
+	}
+	if err := flushInput(c.file.Fd()); err != nil {
+		return fmt.Errorf("can't clear what was typed before the question, so it isn't asked: %w", err)
+	}
+	return nil
 }
 
 // isYes reports whether an answer is "y" or "yes", in any case, with spaces
@@ -127,7 +161,7 @@ type lineResult struct {
 func (c *Confirmer) readLine(ctx context.Context) (string, error) {
 	ch := make(chan lineResult, 1)
 	go func() {
-		line, err := c.in.ReadString('\n')
+		line, err := readAnswer(c.in)
 		ch <- lineResult{line, err}
 	}()
 	select {
@@ -145,11 +179,34 @@ func (c *Confirmer) readLine(ctx context.Context) (string, error) {
 	}
 }
 
+// readAnswer reads one line, with its line break. A line longer than maxAnswer
+// bytes reads as "", which is a no: it is read to its end, but not kept.
+func readAnswer(r *bufio.Reader) (string, error) {
+	var line []byte
+	long := false
+	for {
+		chunk, err := r.ReadSlice('\n')
+		if !long {
+			line = append(line, chunk...)
+			if len(bytes.TrimRight(line, "\r\n")) > maxAnswer {
+				long, line = true, nil
+			}
+		}
+		switch {
+		case errors.Is(err, bufio.ErrBufferFull):
+			continue
+		case err != nil:
+			return "", err
+		}
+		return string(line), nil
+	}
+}
+
 // prompt is the question about a: the site, the tool, what the call would do
 // and its parameters, each cleaned and capped, then the question itself.
 func (c *Confirmer) prompt(a agent.Action) string {
 	var b strings.Builder
-	b.WriteString("\nwp-agent asks before a tool changes the site. Nothing has changed yet.\n")
+	b.WriteString("\nwp-agent asks before a tool changes the site. This call hasn't run yet.\n")
 	field(&b, "Site", []string{c.site})
 	field(&b, "Tool", []string{value(a.Tool, maxValue)})
 	if d := value(a.Description, maxDescription); d != "" {

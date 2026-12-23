@@ -5,7 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -59,9 +61,16 @@ func TestOnlyYOrYesConfirms(t *testing.T) {
 		{"", false, "the input ended without an answer"},
 		{"y", false, "the input ended without an answer"}, // no line break: the line was never finished
 		{"yes", false, "the input ended without an answer"},
+		{"y" + strings.Repeat(" ", 64) + "\n", false, ""}, // longer than 64 bytes: a no, whatever it holds
+		{strings.Repeat(" ", 61) + "yes\n", true, ""},     // 64 bytes
+		{strings.Repeat("y", 1<<20) + "\n", false, ""},
 	}
 	for _, tt := range tests {
-		t.Run(strings.ReplaceAll(tt.input, "\n", `\n`), func(t *testing.T) {
+		name := strings.ReplaceAll(tt.input, "\n", `\n`)
+		if len(name) > 40 {
+			name = name[:20] + fmt.Sprintf("... (%d bytes)", len(tt.input))
+		}
+		t.Run(name, func(t *testing.T) {
 			var out bytes.Buffer
 			c := New(strings.NewReader(tt.input), &out, demo, where)
 
@@ -76,6 +85,41 @@ func TestOnlyYOrYesConfirms(t *testing.T) {
 			assert.Contains(t, out.String(), "Run it? Only y or yes runs it [y/N]: ")
 		})
 	}
+}
+
+// TestTypedAheadLineNeverAnswersTheNextQuestion: a line typed while an
+// earlier change ran, or left over from the last answer, is dropped before the
+// next question, so only a line typed after the question can confirm it.
+func TestTypedAheadLineNeverAnswersTheNextQuestion(t *testing.T) {
+	var out bytes.Buffer
+	c := New(strings.NewReader("y\ny\n"), &out, demo, where)
+
+	first, err := c.Confirm(t.Context(), update)
+	require.NoError(t, err)
+	second, err := c.Confirm(t.Context(), update)
+
+	assert.True(t, first)
+	assert.False(t, second, "the second y was typed before the second question")
+	require.EqualError(t, err, "the input ended without an answer")
+	assert.Equal(t, 2, strings.Count(out.String(), "Run it?"))
+}
+
+// TestInputThatCantBeClearedDenies: when the input is a file whose pending
+// input can't be flushed, such as a pipe, a stale line could answer, so the
+// call is denied with the reason and nothing is read.
+func TestInputThatCantBeClearedDenies(t *testing.T) {
+	r, w, err := os.Pipe()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = r.Close(); _ = w.Close() })
+	_, err = io.WriteString(w, "yes\n")
+	require.NoError(t, err)
+	var out bytes.Buffer
+
+	ok, err := New(r, &out, demo, where).Confirm(t.Context(), update)
+
+	assert.False(t, ok)
+	require.ErrorContains(t, err, "can't clear what was typed before the question")
+	assert.NotContains(t, out.String(), "Run it?", "no question that can't be answered safely")
 }
 
 // failingReader fails every read.
@@ -150,7 +194,7 @@ func TestPrompt(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.Equal(t, `
-wp-agent asks before a tool changes the site. Nothing has changed yet.
+wp-agent asks before a tool changes the site. This call hasn't run yet.
   Site        staging (ssh deploy@example.com, /var/www/html, https://staging.example.com)
   Tool        update_plugin
   Action      Update the plugin acme-forms from 1.2.0 to 1.3.0. No backup is made.
