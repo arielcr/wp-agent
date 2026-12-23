@@ -140,6 +140,50 @@ func TestLoad_yamlErrors(t *testing.T) {
 	}
 }
 
+// TestLoad_oneDocument checks that a file with a second YAML document is
+// refused, whatever the first one holds: an empty first document used to hide
+// the second, and a second document that didn't decode was ignored.
+func TestLoad_oneDocument(t *testing.T) {
+	refused := []struct {
+		name, content string
+		line          int
+	}{
+		{"a second document", minimalSite + "---\nmodel:\n  name: other\n", 9},
+		{"an empty first document", "---\n---\n" + minimalSite, 2},
+		{"a second document that doesn't decode", minimalSite + "---\nmodel: 1\nmodel: 2\n", 9},
+		{"a broken second document", minimalSite + "---\nsites: [\n", 9},
+		{"an empty second document", minimalSite + "---\n", 9},
+		{"a document after the end marker", minimalSite + "...\n---\nmodel:\n  name: other\n", 10},
+		{"content after the end marker", minimalSite + "...\nmodel:\n  name: other\n", 10},
+	}
+	for _, tt := range refused {
+		t.Run(tt.name, func(t *testing.T) {
+			path := writeConfig(t, tt.content)
+			_, err := Load(path)
+			require.Error(t, err)
+			assert.Equal(t, fmt.Sprintf("%s:%d: the file has more than one YAML document, and a config file holds one. "+
+				"Merge them, or remove all but one", path, tt.line), err.Error())
+		})
+	}
+
+	accepted := []struct{ name, content string }{
+		{"a start marker", "---\n" + minimalSite},
+		{"an end marker", minimalSite + "...\n"},
+		{"a comment after the end marker", minimalSite + "...\n# the end\n"},
+		{"a directive", "%YAML 1.2\n---\n" + minimalSite},
+		{"a marker in a comment", "# ---\n" + minimalSite},
+		{"a marker in a quoted value", minimalSite + "    notes: '---'\n"},
+		{"a marker in a block value", minimalSite + "    notes: |\n      ---\n"},
+	}
+	for _, tt := range accepted {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg, err := loadString(t, tt.content)
+			require.NoError(t, err)
+			assert.Contains(t, cfg.Sites, "demo")
+		})
+	}
+}
+
 func site(extra string) string {
 	return "sites:\n  s:\n" + extra
 }
@@ -158,7 +202,6 @@ func TestLoad_invalid(t *testing.T) {
 		{"ssh host semicolon", site("    url: https://example.com\n    transport: ssh\n    ssh:\n      host: 'h;x'\n    path: /var/www\n"), "~/.ssh/config"},
 		{"ssh host option after user", site("    url: https://example.com\n    transport: ssh\n    ssh:\n      host: u@-h\n    path: /var/www\n"), "~/.ssh/config"},
 		{"ssh host url", site("    url: https://example.com\n    transport: ssh\n    ssh:\n      host: ssh://h\n    path: /var/www\n"), "~/.ssh/config"},
-		{"second document", minimalSite + "---\nmodel:\n  name: other\n", "one YAML document"},
 		{"site name", "sites:\n  'bad name':\n    url: http://localhost\n", `site "bad name"`},
 		{"url missing", site("    transport: docker\n"), "url"},
 		{"url scheme", site("    url: ftp://example.com\n"), "http or https"},

@@ -14,6 +14,7 @@ import (
 
 	"github.com/goccy/go-yaml"
 	"github.com/goccy/go-yaml/ast"
+	"github.com/goccy/go-yaml/lexer"
 	"github.com/goccy/go-yaml/token"
 )
 
@@ -245,6 +246,9 @@ func checkDirMode(dir string) error {
 // second document.
 func parse(path string, data []byte) (file, error) {
 	data = bytes.TrimPrefix(data, []byte("\xEF\xBB\xBF"))
+	if line := secondDocument(string(data)); line > 0 {
+		return file{}, fmt.Errorf("%s:%d: the file has more than one YAML document, and a config file holds one. Merge them, or remove all but one", path, line)
+	}
 	dec := yaml.NewDecoder(bytes.NewReader(data), yaml.Strict())
 
 	var f file
@@ -254,11 +258,40 @@ func parse(path string, data []byte) (file, error) {
 		}
 		return file{}, yamlError(path, err)
 	}
-	var extra any
-	if err := dec.Decode(&extra); err == nil {
-		return file{}, fmt.Errorf("%s: the file has more than one YAML document. Keep one and remove everything after the first \"---\"", path)
-	}
 	return f, nil
+}
+
+// secondDocument returns the line where a second YAML document starts, or 0
+// when the source has at most one. It reads the tokens, because the decoder
+// stops after the first document, and when that one is empty it doesn't see
+// the next. A "---" may open the file, after directives and comments, and a
+// "..." may close it, followed only by comments.
+func secondDocument(src string) int {
+	var started, content, ended bool
+	directive := -1 // the line of a directive: its words are tokens too
+	for _, tok := range lexer.Tokenize(src) {
+		if tok.Position == nil {
+			continue
+		}
+		line := tok.Position.Line
+		switch {
+		case tok.Type == token.CommentType || line == directive:
+		case tok.Type == token.DirectiveType:
+			directive = line
+		case ended:
+			return line
+		case tok.Type == token.DocumentEndType:
+			ended = true
+		case tok.Type == token.DocumentHeaderType:
+			if started || content {
+				return line
+			}
+			started = true
+		default:
+			content = true
+		}
+	}
+	return 0
 }
 
 // yamlError turns a decoder error into one line with the file and line, and
