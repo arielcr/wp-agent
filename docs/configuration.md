@@ -16,6 +16,11 @@ The global file is optional when a project file exists. With neither, wp-agent s
 
 To create the file by answering questions, run `wp-agent init`: it asks for the first site, tests the connection and writes the global file with mode 0600 (and its directory with 0700). On an existing file it adds the site under `sites:` and keeps your comments and order; if the name is taken it asks before replacing it. It never asks for a secret, and it doesn't ask for `wp_path`, `error_log`, `notes` or `http_auth`: add those by hand. It needs a terminal, so in a script or on a machine you reach only over a pipe, edit the file instead.
 
+- The connection test runs `wp core version`, which doesn't load WordPress, so a broken database or `wp-config.php` still passes it, and the first audit will show the problem.
+- `init` doesn't lock the file, so an edit made by hand while `init` runs can be lost.
+- A config that `init` can't change, such as one that writes `sites:` in flow style, or a directory it can't write to, is found right after the site's name is asked.
+- Exit codes: 0 when the site was saved; 2 for a usage or configuration error, including no terminal and the end of input before the questions were answered (no answer); 3 when it is not complete: Ctrl-C (as for an interrupted audit), or a failed connection test that you chose not to save.
+
 To start from the example instead:
 
 ```sh

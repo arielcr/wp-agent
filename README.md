@@ -104,6 +104,7 @@ Saved site "staging" to ~/.config/wp-agent/config.yaml.
 - The connection test runs `wp core version` and nothing else. If it fails, `init` shows the error and asks whether to save anyway; the default is no.
 - An existing file keeps its comments and order: the new site is added under `sites:`. If the name exists, `init` asks before replacing it, and only `y` or `yes` counts as a yes.
 - A new file is created with mode 0600, and a new directory with 0700. The file is written atomically, then loaded again: if wp-agent would refuse it, the original comes back.
+- The connection test runs `wp core version`, which doesn't load WordPress, so a broken database or `wp-config.php` still passes it, and the first audit will show the problem. `init` doesn't lock the file, so an edit made by hand while it runs can be lost.
 - It never calls a model, and never asks for or stores a secret. `wp_path`, `error_log`, `notes` and `http_auth` are not asked: the last message says how to add them.
 - It needs a terminal. With `--non-interactive`, or when standard input isn't a terminal, it exits with code 2 and names the file to edit instead.
 - `--config file` writes that file instead of the global one.
