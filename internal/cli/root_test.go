@@ -54,7 +54,9 @@ func TestVersion(t *testing.T) {
 		want  string
 	}{
 		{"a release sets the version", "v0.2.0", "v0.2.0"},
-		{"a snapshot is marked as one", "v0.2.0-SNAPSHOT-abc1234", "v0.2.0-SNAPSHOT-abc1234"},
+		{"a snapshot sets its marked version", "v0.2.1-SNAPSHOT-abc1234", "v0.2.1-SNAPSHOT-abc1234"},
+		// A test binary has no module version, so this is the "dev" path.
+		{"without a version set it falls back to the build information", "", "dev"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -70,11 +72,4 @@ func TestVersion(t *testing.T) {
 			assert.Equal(t, "wp-agent "+tt.want+"\n", out.String())
 		})
 	}
-
-	t.Run("without a release version it falls back to the build information", func(t *testing.T) {
-		old := buildVersion
-		t.Cleanup(func() { buildVersion = old })
-		buildVersion = ""
-		assert.NotEmpty(t, version())
-	})
 }
