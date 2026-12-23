@@ -49,7 +49,21 @@ go install github.com/arielcr/wp-agent/cmd/wp-agent@latest
 wp-agent version
 ```
 
-There are no release binaries or Homebrew formula yet: see the [roadmap](#roadmap). The latest release predates the features marked (next release), which are listed under Unreleased in the [changelog](CHANGELOG.md#unreleased). To use them now, build from a clone with `make build`, as in the [quick start](#quick-start).
+With Homebrew (next release):
+
+```sh
+brew install arielcr/tap/wp-agent
+```
+
+Or download the archive for your system from the [releases page](https://github.com/arielcr/wp-agent/releases) (next release), check it against `checksums.txt` and unpack it. The archives are named `wp-agent_<version>_<os>_<arch>.tar.gz`, or `.zip` on Windows, and each holds the binary, `LICENSE`, `README.md` and `CHANGELOG.md`. The binary isn't signed. This checks one archive on Linux, and `shasum -a 256 -c` does the same on macOS:
+
+```sh
+sha256sum --ignore-missing -c checksums.txt
+tar -xzf wp-agent_<version>_linux_amd64.tar.gz
+./wp-agent version
+```
+
+The latest release predates the features marked (next release), which are listed under Unreleased in the [changelog](CHANGELOG.md#unreleased). Neither the Homebrew formula nor the archives exist before the next release. To use the new features now, build from a clone with `make build`, as in the [quick start](#quick-start).
 
 To audit a site, you also need:
 
@@ -356,7 +370,6 @@ Only the rules' findings count. A failed or incomplete investigation never chang
 
 None of this exists yet. Planned next:
 
-- **Releases:** binaries for macOS, Linux and Windows built with GoReleaser, and a Homebrew tap.
 - **A first mutating tool:** `update_plugin` in `ask`, behind approval modes (`--approval read-only|confirm|auto`), with a confirmation that shows the site, the plugin and both versions.
 
 Later, outside the current design: an MCP server mode, Gemini and OpenAI adapters, multisite networks, file integrity checks, and moving the default model to `claude-sonnet-5-6`. Until then the default stays `claude-sonnet-5-5`.

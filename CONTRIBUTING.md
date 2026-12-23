@@ -23,6 +23,8 @@ No API key is needed: no test calls Claude.
 | `make demo-ssh-up` | Also starts an SSH server next to the demo, for the SSH integration tests |
 | `make demo-down` | Removes the demo, its volumes included |
 | `make demo-gif` | Records [`docs/demo.gif`](docs/demo.gif) from [`docs/demo.tape`](docs/demo.tape) with [VHS](https://github.com/charmbracelet/vhs). Needs a running demo |
+| `make release-check` | Checks [`.goreleaser.yaml`](.goreleaser.yaml) with the GoReleaser version pinned in the Makefile |
+| `make snapshot` | Builds a release into `dist/` without publishing anything |
 | `make capture-fixtures` | Captures WP-CLI output from the demo as test fixtures |
 
 Run `make lint test` before every commit.
@@ -107,3 +109,15 @@ WP_AGENT_REQUIRE_DEMO=1 make integration
 - [Conventional commits](https://www.conventionalcommits.org), one logical step each, such as `fix(rules): …` or `docs: …`.
 - Examples use `example.com` and the fictional `acme` plugins. Never add data from a real site: no domains, paths, usernames, hostnames, credentials or client names, in code, fixtures, tests or commit messages.
 - Never commit credentials. API keys come from environment variables.
+
+## Releasing
+
+Only the owner releases. The tap repository `arielcr/homebrew-tap` and the secret below must exist first.
+
+1. In `CHANGELOG.md`, rename `[Unreleased]` to the new version with its date, and add a fresh empty `[Unreleased]` above it.
+2. In `README.md`, remove the "(next release)" tags and the note in Installation that says the latest release predates them.
+3. Run `make lint test release-check snapshot`, commit, then tag and push the tag: `git tag v0.2.0 && git push origin v0.2.0`.
+
+The `HOMEBREW_TAP_GITHUB_TOKEN` repository secret is a fine-grained personal access token limited to the `arielcr/homebrew-tap` repository, with Contents set to read and write. The workflow's own `GITHUB_TOKEN` can't write to another repository.
+
+The Release workflow ([`release.yml`](.github/workflows/release.yml)) runs the tests, then GoReleaser. GoReleaser builds the six binaries, packs the archives with `checksums.txt`, creates the GitHub release with a changelog grouped from the commit types, and commits the cask to the tap. A prerelease tag such as `v0.3.0-rc1` is released on GitHub but leaves the tap alone. When you raise the GoReleaser version, change it in the Makefile and in both workflows.

@@ -1,4 +1,7 @@
-.PHONY: build test lint integration demo-up demo-ssh-up demo-down demo-gif capture-fixtures
+.PHONY: build test lint integration demo-up demo-ssh-up demo-down demo-gif capture-fixtures release-check snapshot
+
+# Keep in step with the version in .github/workflows/.
+GORELEASER = go run github.com/goreleaser/goreleaser/v2@v2.20.7
 
 build:
 	go build -o bin/wp-agent ./cmd/wp-agent
@@ -31,3 +34,11 @@ demo-gif:
 
 capture-fixtures:
 	scripts/capture-fixtures.sh
+
+# Checks .goreleaser.yaml.
+release-check:
+	$(GORELEASER) check
+
+# Builds a release into dist/ without publishing anything.
+snapshot:
+	$(GORELEASER) release --snapshot --clean

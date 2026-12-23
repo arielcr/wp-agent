@@ -1,0 +1,84 @@
+# yaml-language-server: $schema=https://goreleaser.com/static/schema.json
+# Releases are built by .github/workflows/release.yml on a v*.*.* tag.
+# Check this file with `make release-check`, and try a release without
+# publishing anything with `make snapshot`.
+version: 2
+
+project_name: wp-agent
+
+builds:
+  - id: wp-agent
+    main: ./cmd/wp-agent
+    binary: wp-agent
+    env:
+      - CGO_ENABLED=0
+    flags:
+      - -trimpath
+    goos: [darwin, linux, windows]
+    goarch: [amd64, arm64]
+    ldflags:
+      - -s -w
+      # A release prints "v0.2.0", as `go install` does. A snapshot prints
+      # "v0.2.0-SNAPSHOT-<commit>".
+      - -X github.com/arielcr/wp-agent/internal/cli.buildVersion=v{{ .Version }}
+
+archives:
+  - id: wp-agent
+    formats: [tar.gz]
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    files:
+      - LICENSE
+      - README.md
+      - CHANGELOG.md
+
+checksum:
+  name_template: checksums.txt
+  algorithm: sha256
+
+release:
+  prerelease: auto
+
+changelog:
+  sort: asc
+  groups:
+    - title: Features
+      regexp: '^.*?feat(\([[:word:]]+\))??!?:.+$'
+      order: 0
+    - title: Bug fixes
+      regexp: '^.*?fix(\([[:word:]]+\))??!?:.+$'
+      order: 1
+  filters:
+    exclude:
+      - '^docs(\(.+\))?!?:'
+      - '^test(\(.+\))?!?:'
+      - '^ci(\(.+\))?!?:'
+      - '^chore(\(.+\))?!?:'
+      - '^refactor(\(.+\))?!?:'
+
+# Homebrew publishes pre-built binaries as a cask. The "brews" formula
+# publisher is deprecated in GoReleaser v2.
+homebrew_casks:
+  - name: wp-agent
+    ids: [wp-agent]
+    binaries: [wp-agent]
+    description: "An AI agent for WordPress sites, written in Go."
+    homepage: "https://github.com/arielcr/wp-agent"
+    license: MIT
+    repository:
+      owner: arielcr
+      name: homebrew-tap
+      token: "{{ .Env.HOMEBREW_TAP_GITHUB_TOKEN }}"
+    # A tag such as v0.3.0-rc1 doesn't update the tap. A snapshot never
+    # publishes anything.
+    skip_upload: auto
+    # The binary isn't signed or notarized, so macOS would block it
+    # after a download. Remove the quarantine flag on install.
+    hooks:
+      post:
+        install_steps: |
+          on_macos do
+            run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{ .StagedPath }}/wp-agent"]
+          end
