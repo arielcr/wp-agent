@@ -120,7 +120,10 @@ Only the owner releases. The tap repository `arielcr/homebrew-tap` and the secre
 
 The `HOMEBREW_TAP_GITHUB_TOKEN` repository secret is a fine-grained personal access token limited to the `arielcr/homebrew-tap` repository, with Contents set to read and write. The workflow's own `GITHUB_TOKEN` can't write to another repository.
 
-If the cask push fails, the GitHub release already exists, because GoReleaser publishes it first. Fix the tap or the secret, then re-run the failed job from the Actions tab. The config sets `release.replace_existing_artifacts`, so GoReleaser reuses the release and replaces its assets, and it keeps the release notes. The build is reproducible, so a re-run soon after the failure replaces the files with identical ones. That holds only while the runner's Go version is the one that built the release, and `setup-go` takes the latest patch release of the Go in `go.mod`. If a Go patch release came out in between, which you see when `go version -m wp-agent` on a downloaded binary differs from the Go version in the re-run's log, don't re-run: delete the release and the tag, and tag again. If the re-run still errors because of the release, delete the release and the tag, and tag again:
+If the cask push fails, the GitHub release already exists, because GoReleaser publishes it first. Fix the tap or the secret, then retry one of two ways:
+
+- **Re-run the failed job** from the Actions tab, if its `setup-go` step reports the same Go version as `go version -m wp-agent` on a binary from the release. The config sets `release.replace_existing_artifacts`, so GoReleaser reuses the release, keeps its notes and replaces the assets with byte-identical ones: the build is reproducible with the same GoReleaser and Go versions.
+- **Otherwise, delete the release and the tag, and tag again.** That is the way when a Go patch release came out in between, since `setup-go` takes the latest patch of the Go in `go.mod` and the bytes would differ, or when the re-run still errors because of the release:
 
 ```sh
 gh release delete v0.2.0 --repo arielcr/wp-agent --cleanup-tag --yes
