@@ -8,7 +8,10 @@ wp-agent audit --site staging --no-llm --output json | jq '.findings[] | select(
 
 ## What goes where
 
-- Standard output holds exactly one JSON document and a final newline, and nothing else. That holds when the run fails: you then get the [error document](#error-document) instead of a report.
+- Standard output holds exactly one JSON document and a final newline, and nothing else. That holds when the run fails: you then get the [error document](#error-document) instead of a report. There are three exceptions:
+  - `--help` (and `help audit`) prints the help text on standard output and exits 0, with or without `--output json`.
+  - A repeated `--output` uses the last value, so `--output json --output text` writes the text report when the run succeeds. When it fails, the error is still a JSON document, because wp-agent looks for `--output json` in the raw arguments.
+  - `init` prints nothing on standard output when it succeeds, because it has no report. Its conversation goes to standard error. With `--output json`, a failure is an error document.
 - Progress and logs go to standard error as text, with or without `--output json`.
 - The exit code is the one of the text report. See [exit codes](../README.md#exit-codes). The JSON never changes it. A script that wants the verdict can read `$?`, or the document.
 - Every text in the document went through the same masking as the text report: secrets, tokens and email addresses are `[redacted]` or `[email]`.
@@ -318,6 +321,7 @@ When a run ends without a report, standard output holds this instead, and standa
 | `usage` | 2 | A wrong flag, argument or question: an unknown flag, `--fail-on high`, an empty question. |
 | `config` | 2 | The configuration, the site or the credentials: a missing or invalid file, an unknown site, a missing environment variable, no Claude credentials. |
 | `connection` | 3 | No connection to the site, or the run was interrupted while connecting. |
+| `interrupted` | 3 | `init` was stopped with Ctrl-C or SIGTERM, and wrote nothing. |
 | `internal` | 3 | A bug: the program panicked. Standard error has the stack. Please report it. |
 
 A run that has a report always writes the report, even when it ends with exit code 1 or 3: an interrupted audit, a model that failed, a check that failed. An error document and a report never appear together. To tell them apart, look for the `error` key.

@@ -55,7 +55,7 @@ Sanitizing is pattern-based, so it can't catch what it doesn't recognize. If a s
 - **A project file is untrusted.** `.wp-agent.yaml` in the working directory can come from a cloned repository, so it can't set `wp_path`, `error_log` or `http_auth`, can't raise a limit, inherits nothing from a global site of the same name, and is refused when neither you nor root owns it. When it chooses the site or the model, standard error says so before anything connects. A project site still decides which WordPress install's PHP runs on the server (its `path`, and so which log `read_error_log` reads) and where the HTTP checks go (its `url`), which is why that line shows the transport, host or container, path and URL. See [The project file](configuration.md#the-project-file).
 - **ssh and docker don't get your secrets.** They run without any `ANTHROPIC_*` or `WP_AGENT_*` variable and without the variables named in `http_auth`, so a `SendEnv` in your SSH configuration can't pass them to the host.
 - **Basic-auth credentials go only to the site's own host.** A redirect that leaves the site is reported, not followed.
-- **wp-agent writes no files of its own,** except a private temporary directory for the SSH connection's socket, which it removes at the end of the run. The report goes to standard output.
+- **`audit` and `ask` write nothing,** except a private temporary directory for the SSH connection's socket, which they remove at the end of the run. The report goes to standard output. Only `init` writes a file: the config file you point it at (or the global one), never anything on the site.
 
 ## Cost
 

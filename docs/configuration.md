@@ -78,7 +78,7 @@ A project file lets a repository carry the sites it is deployed to, so `wp-agent
 A config file chooses programs and files on your servers, so on Unix wp-agent refuses:
 
 - a file that its group or others can write to. The error gives the fix, such as `chmod go-w ~/.config/wp-agent/config.yaml`;
-- a global or project file, or a symlink to one, that neither you nor root owns, because another user may have put it there, as in a shared directory such as `/tmp`. The error names the owner. The file of `--config` is exempt, because you named it;
+- a global or project file, or a symlink to one, that neither you nor root owns, because another user may have put it there, as in a shared directory such as `/tmp`. The error names the owner. The file of `--config` is exempt, because you named it. On Debian, Ubuntu and Fedora the default umask is 002, so `git clone` checks out `.wp-agent.yaml` as group-writable (0664), and the first rule above refuses it. Run `chmod go-w .wp-agent.yaml`, which the error also says;
 - a file in a directory that others can write to, unless the directory has the sticky bit;
 - anything but a regular file, such as a named pipe.
 
