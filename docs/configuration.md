@@ -68,12 +68,13 @@ A project file lets a repository carry the sites it is deployed to, so `wp-agent
 A config file chooses programs and files on your servers, so on Unix wp-agent refuses:
 
 - a file that its group or others can write to. The error gives the fix, such as `chmod go-w ~/.config/wp-agent/config.yaml`;
+- a global or project file, or a symlink to one, that neither you nor root owns, because another user may have put it there, as in a shared directory such as `/tmp`. The error names the owner. The file of `--config` is exempt, because you named it;
 - a file in a directory that others can write to, unless the directory has the sticky bit;
 - anything but a regular file, such as a named pipe.
 
 A symlinked config is followed, so dotfile setups work. The checks apply to the real file, and to the directories of both the link and the file. Notes are found next to the real file.
 
-The YAML is read strictly: an unknown key, a second document or a file over 1 MB is an error, and a syntax error names its line. A file holds one YAML document: it may start with `---` and end with `...`, but a second document is an error that gives the line where it starts, even when the first one is empty. `max_iterations` and `max_tokens` must be whole numbers: `2.5`, `3.0` and a quoted `'3'` are errors. The values are checked together, so every problem with them is reported at once.
+The YAML is read strictly: an unknown key, a second document with content or a file over 1 MB is an error, and a syntax error names its line. A file holds one YAML document with content. Empty documents, such as a trailing `---` or a `---` line before the content, which editors and `yq` write, are fine. A second document with content is an error that gives the line of the `---` or `...` that ends the first. `max_iterations` and `max_tokens` must be whole numbers: `2.5`, `3.0` and a quoted `'3'` are errors. The values are checked together, so every problem with them is reported at once.
 
 ## `model`
 

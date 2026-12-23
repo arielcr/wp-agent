@@ -6,9 +6,12 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
@@ -84,6 +87,18 @@ type Site struct {
 
 	dir     string // the directory of the config file, the root for Notes
 	project bool   // whether the project file defines it
+}
+
+// notesError says why the notes file can't be read, without the system
+// call's name: a symlink that leaves the directory fails as
+// "statat link.md: path escapes from parent".
+func (s Site) notesError(err error) error {
+	var pe *fs.PathError
+	if errors.As(err, &pe) {
+		err = pe.Err
+	}
+	return fmt.Errorf("site %q: can't read notes file %q, which must be a file inside %s, the directory of the config file that names it: %w",
+		s.Name, s.Notes, s.dir, err)
 }
 
 // FromProject reports whether the project file defines the site. It replaces
@@ -169,21 +184,25 @@ func (s Site) ReadNotes() (string, error) {
 	if s.Notes == "" {
 		return "", nil
 	}
+	if !filepath.IsLocal(s.Notes) {
+		return "", fmt.Errorf("site %q: notes file %q is not inside %s, the directory of the config file that names it. "+
+			"Notes must be inside that directory", s.Name, s.Notes, s.dir)
+	}
 	root, err := os.OpenRoot(s.dir)
 	if err != nil {
-		return "", fmt.Errorf("site %q: can't open the config directory to read its notes: %w", s.Name, err)
+		return "", fmt.Errorf("site %q: can't open the config directory %s to read its notes: %w", s.Name, s.dir, err)
 	}
 	defer root.Close() //nolint:errcheck // Read-only use.
 
 	// Check before opening: opening a named pipe waits for a writer.
 	if info, err := root.Stat(s.Notes); err != nil {
-		return "", fmt.Errorf("site %q: can't read notes file %q. It must be a file inside the directory of the config file: %w", s.Name, s.Notes, err)
+		return "", s.notesError(err)
 	} else if !info.Mode().IsRegular() {
 		return "", fmt.Errorf("site %q: notes file %q is not a regular file", s.Name, s.Notes)
 	}
 	f, err := root.Open(s.Notes)
 	if err != nil {
-		return "", fmt.Errorf("site %q: can't read notes file %q. It must be a file inside the directory of the config file: %w", s.Name, s.Notes, err)
+		return "", s.notesError(err)
 	}
 	defer f.Close() //nolint:errcheck // Read-only use.
 

@@ -459,7 +459,8 @@ A project config can come from a cloned repository, so it is treated as untruste
 - `notes` must be inside the directory of the config file that names it, and has a size limit.
 - Host and container names are validated and can't start with `-`.
 - No setting runs a command on the user's machine.
-- A file holds one YAML document, and a limit that isn't a whole number is an error.
+- A file holds one YAML document with content: empty documents are fine, a second one with content is an error. A limit that isn't a whole number is an error.
+- On Unix, the global and project files, and a symlink to either, must belong to the user or root, so another user can't plant one, as in a sticky shared directory like `/tmp`. The file of `--config` is exempt, because the user named it.
 - On Unix, a config file that its group or others can write to is refused, and so is a directory that others can write to without the sticky bit, because the file chooses programs and files on servers. A symlinked config is followed: the checks apply to the real file and to the directories of both, and notes are relative to the real file. Anything but a regular file, such as a named pipe, is refused before it is opened.
 
 ## 8. The mutating tool: `update_plugin`

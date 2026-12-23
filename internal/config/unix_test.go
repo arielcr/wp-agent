@@ -3,8 +3,11 @@
 package config
 
 import (
+	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"syscall"
 	"testing"
 	"time"
@@ -186,5 +189,94 @@ func TestLoad_projectFileChecks(t *testing.T) {
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), "not a regular file")
 		})
+	})
+}
+
+// fakeInfo is a file whose owner is uid.
+type fakeInfo struct {
+	fs.FileInfo
+	uid uint32
+}
+
+func (f fakeInfo) Sys() any { return &syscall.Stat_t{Uid: f.uid} }
+
+func TestCheckOwner(t *testing.T) {
+	const me = 501
+	for _, tt := range []struct {
+		name string
+		uid  uint32
+		ok   bool
+	}{
+		{"mine", me, true},
+		{"root's", 0, true},
+		{"another user's", 4242, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			err := checkOwner("/tmp/acme/.wp-agent.yaml", fakeInfo{uid: tt.uid}, me)
+			if tt.ok {
+				require.NoError(t, err)
+				return
+			}
+			require.Error(t, err)
+			assert.Regexp(t, `^the config file /tmp/acme/\.wp-agent\.yaml belongs to (\S+ \()?uid 4242\)?, not to you or root, `+
+				`so another user may have put it there\. Remove it, or pass a file of your own with --config$`, err.Error())
+		})
+	}
+	t.Run("no owner to read", func(t *testing.T) {
+		require.NoError(t, checkOwner("x", fakeInfo{}, me), "a FileInfo without a Stat_t has no owner to check")
+	})
+}
+
+// asAnotherUser makes the files of this user look like another user's for the
+// rest of the test: Load compares their owner with currentUID.
+func asAnotherUser(t *testing.T) {
+	t.Helper()
+	if os.Getuid() == 0 {
+		t.Skip("root's files are accepted from anyone")
+	}
+	saved := currentUID
+	currentUID = func() int { return os.Getuid() + 1 }
+	t.Cleanup(func() { currentUID = saved })
+}
+
+func TestLoad_refusesFilesOfAnotherUser(t *testing.T) {
+	owner := regexp.MustCompile(`belongs to (\S+ \()?uid ` + strconv.Itoa(os.Getuid()) + `\)?, not to you or root`)
+
+	t.Run("the project file", func(t *testing.T) {
+		r := layout{project: projectSites}.load(t)
+		require.NoError(t, r.err)
+		asAnotherUser(t)
+
+		_, err := r.again()
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "the config file "+r.projectPath+" belongs to ")
+		assert.Regexp(t, owner, err.Error())
+	})
+	t.Run("a symlink to the project file", func(t *testing.T) {
+		realPath := filepath.Join(realTempDir(t), "acme.yaml")
+		require.NoError(t, os.WriteFile(realPath, []byte(projectSites), 0o600))
+		work := realTempDir(t)
+		require.NoError(t, os.Symlink(realPath, filepath.Join(work, ".wp-agent.yaml")))
+		asAnotherUser(t)
+
+		_, err := Load(Options{WorkDir: work, Env: noGlobal(t)})
+		require.Error(t, err)
+		assert.Regexp(t, owner, err.Error())
+	})
+	t.Run("the global file", func(t *testing.T) {
+		r := layout{global: minimalSite}.load(t)
+		require.NoError(t, r.err)
+		asAnotherUser(t)
+
+		_, err := r.again()
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "the config file "+r.globalPath+" belongs to ")
+	})
+	t.Run("the file of --config is the user's choice", func(t *testing.T) {
+		path := writeConfig(t, minimalSite)
+		asAnotherUser(t)
+
+		_, err := Load(Options{Explicit: path})
+		require.NoError(t, err)
 	})
 }

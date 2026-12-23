@@ -8,8 +8,11 @@ import (
 	"io/fs"
 	"math"
 	"os"
+	"os/user"
 	"path/filepath"
 	"runtime"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/goccy/go-yaml"
@@ -185,7 +188,7 @@ func Load(opts Options) (Config, error) {
 		return Config{}, err
 	}
 
-	global, err := load(globalPath)
+	global, err := load(globalPath, opts.Explicit == "")
 	var missing *missingFileError
 	if errors.As(err, &missing) && projectPath != "" {
 		global, err = nil, nil // the project file alone, under the defaults
@@ -238,8 +241,10 @@ func findProject(opts Options) (string, error) {
 }
 
 // load reads, parses and checks the global file, or the file of --config.
-func load(path string) (*source, error) {
-	data, dir, err := readFile(path)
+// owned is whether its owner is checked: not for --config, which the user
+// named.
+func load(path string, owned bool) (*source, error) {
+	data, dir, err := readFile(path, owned)
 	if err != nil {
 		return nil, err
 	}
@@ -256,7 +261,7 @@ func load(path string) (*source, error) {
 // loadProject reads, parses and checks the project file. global is the
 // global file, nil when there is none, and globalPath where it is or would be.
 func loadProject(path string, global *source, globalPath string) (*source, error) {
-	data, dir, err := readFile(path)
+	data, dir, err := readFile(path, true)
 	var missing *missingFileError
 	if errors.As(err, &missing) {
 		return nil, fmt.Errorf("the project file %s is a symlink to a file that doesn't exist", path)
@@ -298,8 +303,9 @@ func (e *missingFileError) Error() string {
 // directory that others can write to (unless it has the sticky bit), because
 // the file chooses programs and files on servers and a writable directory lets
 // someone replace it. A named pipe is refused before it is opened, because
-// opening one waits for a writer.
-func readFile(path string) (data []byte, dir string, err error) {
+// opening one waits for a writer. When owned is true, it also refuses a file,
+// or a symlink to it, that neither the user nor root owns: see checkOwner.
+func readFile(path string, owned bool) (data []byte, dir string, err error) {
 	target, err := filepath.EvalSymlinks(path)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
@@ -325,6 +331,13 @@ func readFile(path string) (data []byte, dir string, err error) {
 			return nil, "", err
 		}
 	}
+	if owned {
+		if info, err := os.Lstat(path); err == nil && info.Mode()&os.ModeSymlink != 0 {
+			if err := checkOwner(link, info, currentUID()); err != nil {
+				return nil, "", err
+			}
+		}
+	}
 
 	f, err := os.Open(target) //nolint:gosec // The user chose this config path.
 	if err != nil {
@@ -339,6 +352,11 @@ func readFile(path string) (data []byte, dir string, err error) {
 	if !info.Mode().IsRegular() {
 		return nil, "", fmt.Errorf("the config file %s is not a regular file", path)
 	}
+	if owned {
+		if err := checkOwner(target, info, currentUID()); err != nil {
+			return nil, "", err
+		}
+	}
 	if runtime.GOOS != "windows" && info.Mode().Perm()&0o022 != 0 {
 		return nil, "", fmt.Errorf("the config file %s can be changed by other users, and it chooses programs and files on your servers. Run: chmod go-w %s", target, target)
 	}
@@ -350,6 +368,32 @@ func readFile(path string) (data []byte, dir string, err error) {
 		return nil, "", fmt.Errorf("the config file %s is larger than 1 MB", path)
 	}
 	return data, filepath.Dir(target), nil
+}
+
+// currentUID is the user ID that owns the files wp-agent trusts, with root.
+// Tests replace it.
+var currentUID = os.Getuid
+
+// checkOwner refuses a file that neither the user me nor root owns: another
+// user, who can always change their own file, may have put it there, such as
+// a project file in a shared directory like /tmp. A file whose owner can't be
+// read, as on Windows, passes.
+func checkOwner(path string, info fs.FileInfo, me int) error {
+	uid, ok := fileOwner(info)
+	if !ok || uid == 0 || int64(uid) == int64(me) {
+		return nil
+	}
+	return fmt.Errorf("the config file %s belongs to %s, not to you or root, so another user may have put it there. "+
+		"Remove it, or pass a file of your own with --config", path, ownerName(uid))
+}
+
+// ownerName is a user's name and ID, or only the ID when the name is unknown.
+func ownerName(uid uint32) string {
+	id := strconv.FormatUint(uint64(uid), 10)
+	if u, err := user.LookupId(id); err == nil && u.Username != "" {
+		return u.Username + " (uid " + id + ")"
+	}
+	return "uid " + id
 }
 
 // checkDirMode refuses a directory that others can write to, unless it has
@@ -371,11 +415,11 @@ func checkDirMode(dir string) error {
 // parse decodes the YAML strictly: an unknown key is an error, and so is a
 // second document.
 func parse(path string, data []byte) (file, error) {
-	data = bytes.TrimPrefix(data, []byte("\xEF\xBB\xBF"))
-	if line := secondDocument(string(data)); line > 0 {
+	src, line := oneDocument(string(bytes.TrimPrefix(data, []byte("\xEF\xBB\xBF"))))
+	if line > 0 {
 		return file{}, fmt.Errorf("%s:%d: the file has more than one YAML document, and a config file holds one. Merge them, or remove all but one", path, line)
 	}
-	dec := yaml.NewDecoder(bytes.NewReader(data), yaml.Strict())
+	dec := yaml.NewDecoder(strings.NewReader(src), yaml.Strict())
 
 	var f file
 	if err := dec.Decode(&f); err != nil {
@@ -387,14 +431,21 @@ func parse(path string, data []byte) (file, error) {
 	return f, nil
 }
 
-// secondDocument returns the line where a second YAML document starts, or 0
-// when the source has at most one. It reads the tokens, because the decoder
-// stops after the first document, and when that one is empty it doesn't see
-// the next. A "---" may open the file, after directives and comments, and a
-// "..." may close it, followed only by comments.
-func secondDocument(src string) int {
-	var started, content, ended bool
-	directive := -1 // the line of a directive: its words are tokens too
+// oneDocument checks that src has at most one YAML document that isn't empty.
+// When it has a second one, it returns the line of the first "---" or "..."
+// after the content of the first. Otherwise it returns src with the markers
+// of the empty documents blanked out, which editors and yq write, so that the
+// decoder reads the one with content: after an empty first document, it
+// would read nothing. Lines keep their numbers. Comments, directives and
+// markers are not content.
+func oneDocument(src string) (string, int) {
+	var (
+		content   bool  // the document with content has started
+		after     int   // the line of the first marker after the content
+		opener    = -1  // the line of the "---" that may open it
+		blank     []int // the lines of the other markers
+		directive = -1  // the line of a directive: its words are tokens too
+	)
 	for _, tok := range lexer.Tokenize(src) {
 		if tok.Position == nil {
 			continue
@@ -404,20 +455,40 @@ func secondDocument(src string) int {
 		case tok.Type == token.CommentType || line == directive:
 		case tok.Type == token.DirectiveType:
 			directive = line
-		case ended:
-			return line
-		case tok.Type == token.DocumentEndType:
-			ended = true
-		case tok.Type == token.DocumentHeaderType:
-			if started || content {
-				return line
+		case tok.Type == token.DocumentHeaderType || tok.Type == token.DocumentEndType:
+			if content {
+				if after == 0 {
+					after = line
+				}
+				blank = append(blank, line)
+				continue
 			}
-			started = true
+			if opener > 0 {
+				blank = append(blank, opener)
+			}
+			opener = -1
+			if tok.Type == token.DocumentHeaderType {
+				opener = line
+			} else {
+				blank = append(blank, line)
+			}
 		default:
+			if after > 0 {
+				return "", after
+			}
 			content = true
 		}
 	}
-	return 0
+	if len(blank) == 0 {
+		return src, 0
+	}
+	lines := strings.Split(src, "\n")
+	for _, n := range blank {
+		if l := lines[n-1]; strings.HasPrefix(l, "---") || strings.HasPrefix(l, "...") {
+			lines[n-1] = "   " + l[3:]
+		}
+	}
+	return strings.Join(lines, "\n"), 0
 }
 
 // yamlError turns a decoder error into one line with the file and line, and

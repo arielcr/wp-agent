@@ -8,6 +8,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 - A project file, `.wp-agent.yaml` in the working directory (never its parents), and the variables `WP_AGENT_MODEL`, `WP_AGENT_EFFORT`, `WP_AGENT_SITE`, `WP_AGENT_MAX_ITERATIONS` and `WP_AGENT_TIMEOUT`. Flags come first, then the variables, the project file, the global file and the defaults. Sites merge by name. `--config` replaces both files. An invalid variable is a usage error that names it.
 - The project file is treated as untrusted, because it can come from a cloned repository. It can't set `wp_path`, `error_log` or `http_auth`. Its sites replace global sites of the same name entirely. It can lower `limits` but not raise them above the global file's values, or the defaults. When it defines the site in use, or names the model of a run that uses one, standard error says so in one line before anything connects.
+- On Unix, the global and project files, and a symlink to either, must belong to you or root, so another user can't plant one, as in a shared directory like `/tmp`. The file of `--config` is exempt.
 
 ### Changed
 
@@ -21,7 +22,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - An investigation whose last answer was cut at the output cap that the token budget had shrunk ends with "token budget", not "output limit".
 - The config refuses `limits.max_tokens` under 1024, which would let the investigation make no model call at all.
 - `limits.max_iterations` and `limits.max_tokens` must be whole numbers. `2.5` used to be read as 2, and a quoted `'3'` as 3.
-- A config file with more than one YAML document is refused, with the line where the second one starts. When the first document was empty, as after two `---` lines, the file used to load as empty and the rest was ignored.
+- A config file with a second YAML document that has content is refused, with the line where the first one ends. Empty documents, such as a trailing `---`, are fine, and a file whose first document is empty, as after two `---` lines, is read whole: it used to load as empty, and the rest was ignored.
 - A failed `wp cli info` runs once per run. Every check that loads WordPress used to run it again over SSH before failing the same way. A timeout is still tried again by the next check.
 
 ## [0.1.0] - 2026-12-22

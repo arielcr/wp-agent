@@ -140,21 +140,22 @@ func TestLoad_yamlErrors(t *testing.T) {
 	}
 }
 
-// TestLoad_oneDocument checks that a file with a second YAML document is
-// refused, whatever the first one holds: an empty first document used to hide
-// the second, and a second document that didn't decode was ignored.
+// TestLoad_oneDocument checks that a file with a second YAML document that
+// isn't empty is refused, whatever the first one holds: an empty first
+// document used to hide the second, and a second document that didn't decode
+// was ignored. Empty documents, which editors and yq write, are fine.
 func TestLoad_oneDocument(t *testing.T) {
 	refused := []struct {
 		name, content string
 		line          int
 	}{
 		{"a second document", minimalSite + "---\nmodel:\n  name: other\n", 9},
-		{"an empty first document", "---\n---\n" + minimalSite, 2},
+		{"a second document after an empty one", minimalSite + "---\n# nothing\n---\nmodel:\n  name: other\n", 9},
+		{"two documents after an empty first one", "---\n---\n" + minimalSite + "---\nmodel:\n  name: other\n", 11},
 		{"a second document that doesn't decode", minimalSite + "---\nmodel: 1\nmodel: 2\n", 9},
 		{"a broken second document", minimalSite + "---\nsites: [\n", 9},
-		{"an empty second document", minimalSite + "---\n", 9},
-		{"a document after the end marker", minimalSite + "...\n---\nmodel:\n  name: other\n", 10},
-		{"content after the end marker", minimalSite + "...\nmodel:\n  name: other\n", 10},
+		{"a document after the end marker", minimalSite + "...\n---\nmodel:\n  name: other\n", 9},
+		{"content after the end marker", minimalSite + "...\nmodel:\n  name: other\n", 9},
 	}
 	for _, tt := range refused {
 		t.Run(tt.name, func(t *testing.T) {
@@ -166,6 +167,7 @@ func TestLoad_oneDocument(t *testing.T) {
 		})
 	}
 
+	// Each one is read whole: none may hide the site.
 	accepted := []struct{ name, content string }{
 		{"a start marker", "---\n" + minimalSite},
 		{"an end marker", minimalSite + "...\n"},
@@ -174,6 +176,12 @@ func TestLoad_oneDocument(t *testing.T) {
 		{"a marker in a comment", "# ---\n" + minimalSite},
 		{"a marker in a quoted value", minimalSite + "    notes: '---'\n"},
 		{"a marker in a block value", minimalSite + "    notes: |\n      ---\n"},
+		{"an empty second document", minimalSite + "---\n"},
+		{"a second document of comments", minimalSite + "---\n# c\n"},
+		{"empty documents after the end marker", minimalSite + "...\n---\n...\n---\n"},
+		{"an empty first document", "---\n---\n" + minimalSite},
+		{"empty documents before", "# c\n---\n...\n---\n# c\n---\n" + minimalSite},
+		{"a directive and an empty first document", "%YAML 1.2\n---\n---\n" + minimalSite},
 	}
 	for _, tt := range accepted {
 		t.Run(tt.name, func(t *testing.T) {
@@ -182,6 +190,18 @@ func TestLoad_oneDocument(t *testing.T) {
 			assert.Contains(t, cfg.Sites, "demo")
 		})
 	}
+
+	t.Run("only empty documents", func(t *testing.T) {
+		cfg, err := loadString(t, "---\n---\n")
+		require.NoError(t, err)
+		assert.Empty(t, cfg.Sites)
+	})
+	t.Run("lines stay right after an empty first document", func(t *testing.T) {
+		path := writeConfig(t, "---\n---\nlimits:\n  max_iterations: 2.5\n")
+		_, err := Load(Options{Explicit: path})
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), path+":4: limits.max_iterations must be a whole number")
+	})
 }
 
 func site(extra string) string {
@@ -528,10 +548,11 @@ func TestSite_ReadNotes(t *testing.T) {
 		assert.Contains(t, err.Error(), "16 KB")
 	})
 	t.Run("missing file", func(t *testing.T) {
-		s, _ := notesSite(t, "missing.md")
+		s, dir := notesSite(t, "missing.md")
 		_, err := s.ReadNotes()
 		require.Error(t, err)
-		assert.Contains(t, err.Error(), "missing.md")
+		assert.Contains(t, err.Error(), `can't read notes file "missing.md", which must be a file inside `+dir)
+		assert.NotContains(t, err.Error(), "statat")
 	})
 	t.Run("a directory", func(t *testing.T) {
 		s, dir := notesSite(t, "d")
@@ -559,6 +580,8 @@ func TestSite_ReadNotes(t *testing.T) {
 		_, err := s.ReadNotes()
 		require.Error(t, err)
 		assert.NotContains(t, err.Error(), "outside")
+		assert.Equal(t, `site "s": notes file "../x" is not inside `+dir+
+			", the directory of the config file that names it. Notes must be inside that directory", err.Error())
 	})
 	t.Run("absolute path", func(t *testing.T) {
 		outside := filepath.Join(t.TempDir(), "x.md")
@@ -577,6 +600,9 @@ func TestSite_ReadNotes(t *testing.T) {
 		}
 		_, err := s.ReadNotes()
 		require.Error(t, err)
+		assert.Contains(t, err.Error(), `site "s": can't read notes file "link.md", which must be a file inside `+dir+
+			", the directory of the config file that names it: ")
+		assert.NotContains(t, err.Error(), "statat", "no system call names")
 		assert.NotContains(t, err.Error(), "outside")
 	})
 	t.Run("symlink to a directory outside", func(t *testing.T) {
