@@ -256,6 +256,37 @@ func TestDescribeThatFailsDeniesTheCall(t *testing.T) {
 	}
 }
 
+// TestDescribeThatLosesTheConnectionEndsTheRun: a lost connection while the
+// call is described keeps its kind, which ends the run at once, as every
+// later call would fail too. Nothing ran, and the error says so, so the
+// report records the call as denied.
+func TestDescribeThatLosesTheConnectionEndsTheRun(t *testing.T) {
+	for _, approval := range []domain.Approval{domain.ApprovalConfirm, domain.ApprovalAuto} {
+		t.Run(approval.String(), func(t *testing.T) {
+			lost := &domain.ToolError{Kind: domain.KindConnectionLost, Message: "The SSH connection to example-host was lost."}
+			mutating := newDescribingTool("ignored", lost)
+			confirmer := &fakeConfirmer{answer: true}
+			onTool, events := recordedEvents()
+			model := &scriptedModel{t: t, responses: []Response{callResponse(call("1", "update_plugin")), textResponse("end")}}
+			l := newLoopWith(t, Config{Model: model, Tools: []Tool{mutating}, Approval: approval, Confirmer: confirmer, OnTool: onTool})
+
+			out := l.Run(t.Context(), "sys", "ask")
+
+			assert.Empty(t, mutating.params)
+			assert.Empty(t, confirmer.actions, "nothing is asked")
+			assert.Equal(t, reasonConnLost, out.Reason, "the run ends")
+			assert.Len(t, model.requests, 1, "the model isn't called again")
+			e := eventOf(t, *events, "update_plugin")
+			assert.Equal(t, domain.KindConnectionLost, domain.KindOf(e.Err))
+			var te *domain.ToolError
+			require.True(t, errors.As(e.Err, &te))
+			assert.True(t, te.NothingRan, "the record says nothing ran")
+			assert.Equal(t, "this action was not run: describing it failed: The SSH connection to example-host was lost.", e.Err.Error())
+			assert.Equal(t, "describing it failed: The SSH connection to example-host was lost.", e.Denied)
+		})
+	}
+}
+
 func TestDescribeThatPanicsDeniesTheCall(t *testing.T) {
 	const secret = "s3cr3t-value"
 	var logs bytes.Buffer

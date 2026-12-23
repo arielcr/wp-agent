@@ -217,6 +217,20 @@ func TestAskRecordsEveryOutcome(t *testing.T) {
 			},
 		},
 		{
+			// It ends the run, and nothing ran.
+			name: "Describe loses the connection", approval: domain.ApprovalConfirm,
+			tool: func() *changingTool {
+				c := newChangingTool("")
+				c.err = &domain.ToolError{Kind: domain.KindConnectionLost, Message: "The SSH connection to example-host was lost."}
+				return c
+			},
+			confirm: &fakeConfirmer{answers: []bool{true}},
+			want: domain.Action{
+				Tool: "update_plugin", Params: `{}`, Outcome: domain.ActionDenied,
+				Reason: "describing it failed: The SSH connection to example-host was lost.",
+			},
+		},
+		{
 			name: "the tool refuses the parameters", approval: domain.ApprovalAuto,
 			tool: func() *changingTool {
 				c := newChangingTool("Update acme.")

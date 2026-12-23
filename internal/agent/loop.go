@@ -334,15 +334,20 @@ func (l *Loop) execute(ctx context.Context, final bool, e *ToolEvent) (Result, e
 }
 
 // notRun says why a mutating call did nothing, from its error: the approval
-// denied it, the tool refused its parameters, or the tool itself refused it.
-// It is "" for a call that ran, whether it worked or failed: a failed one may
-// have changed the site partway. A reason is never empty.
+// denied it, the tool refused its parameters, or the tool itself refused it,
+// or an error of another kind, such as a lost connection, says that nothing
+// ran. It is "" for a call that ran, whether it worked or failed: a failed one
+// may have changed the site partway. A reason is never empty.
 func notRun(err error) string {
 	switch domain.KindOf(err) {
 	case domain.KindDenied:
 		return cmp.Or(strings.TrimPrefix(err.Error(), deniedPrefix), "it was not approved")
 	case domain.KindInvalidParams:
 		return "invalid parameters: " + err.Error()
+	}
+	var te *domain.ToolError
+	if errors.As(err, &te) && te.NothingRan {
+		return cmp.Or(strings.TrimPrefix(err.Error(), deniedPrefix), "it did not run")
 	}
 	return ""
 }
@@ -388,7 +393,8 @@ type describer interface {
 // The call is described in every mode, so the report says what it did. A
 // description that fails, panics or is empty denies the call: nobody can
 // approve what they can't see. Invalid parameters reach the model as such, so
-// it can correct the call.
+// it can correct the call. A lost connection keeps its kind, which ends the
+// run, with NothingRan set, so the report records the call as denied.
 func (l *Loop) approve(ctx context.Context, final bool, tool Tool, params json.RawMessage) (string, error) {
 	if err := ended(ctx); err != nil {
 		return "", err
@@ -400,6 +406,8 @@ func (l *Loop) approve(ctx context.Context, final bool, tool Tool, params json.R
 	switch {
 	case domain.KindOf(err) == domain.KindInvalidParams:
 		return "", err
+	case domain.KindOf(err) == domain.KindConnectionLost:
+		return "", &domain.ToolError{Kind: domain.KindConnectionLost, Message: deniedPrefix + "describing it failed", Err: err, NothingRan: true}
 	case err != nil:
 		return "", denied("describing it failed", err)
 	}
