@@ -43,6 +43,9 @@ type askDeps struct {
 	stdin    io.Reader
 	// interactive is whether the run may ask the user: see isInteractive.
 	interactive bool
+	// stderrTerminal is whether standard error, where the question goes, is a
+	// terminal.
+	stderrTerminal bool
 }
 
 // maxQuestionChars is the longest question ask takes, in characters. The model
@@ -76,7 +79,10 @@ Exit codes:
 			if err := checkModelFlags(cmd.Flags().Changed, opts.timeout, opts.maxIterations, opts.model); err != nil {
 				return err
 			}
-			deps := askDeps{wire: wire, mutating: (*tools.Set).Mutating, stdin: cmd.InOrStdin(), interactive: isInteractive(cmd)}
+			deps := askDeps{
+				wire: wire, mutating: (*tools.Set).Mutating, stdin: cmd.InOrStdin(),
+				interactive: isInteractive(cmd), stderrTerminal: fileIsTerminal(cmd.ErrOrStderr()),
+			}
 			return runAsk(cmd.Context(), opts, args[0], deps, cmd.OutOrStdout(), cmd.ErrOrStderr())
 		},
 	}
@@ -117,8 +123,8 @@ func runAsk(ctx context.Context, opts askOptions, question string, deps askDeps,
 		return usageError(fmt.Errorf("the question has %d characters, over the limit of %d: shorten it", n, maxQuestionChars))
 	}
 	approval := domain.Approval(opts.approval)
-	if approval == domain.ApprovalConfirm && !deps.interactive {
-		_, _ = fmt.Fprintln(stderr, nonInteractiveNotice)
+	if line := approvalNotice(approval, deps.interactive, deps.stderrTerminal); line != "" {
+		_, _ = fmt.Fprintln(stderr, line)
 	}
 	s, err := newSession(ctx, opts.sessionOptions(), deps.wire, stderr)
 	if err != nil {
@@ -132,7 +138,7 @@ func runAsk(ctx context.Context, opts askOptions, question string, deps askDeps,
 		cfg.Mutating = deps.mutating(s.set)
 	}
 	if approval == domain.ApprovalConfirm {
-		cfg.Confirmer = confirmer(deps.interactive, deps.stdin, stderr, cfg.Site, siteWhere(s.site))
+		cfg.Confirmer = confirmer(deps.interactive, deps.stderrTerminal, deps.stdin, stderr, cfg.Site, siteWhere(s.site))
 	}
 	cfg.OnTool = func(e agent.ToolEvent) { s.progress(render.Call(e, s.color)) }
 	asker := audit.New(cfg)

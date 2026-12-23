@@ -3,9 +3,9 @@ package cli
 import (
 	"errors"
 	"io"
-	"os"
 
 	"github.com/spf13/cobra"
+	"golang.org/x/term"
 
 	"github.com/arielcr/wp-agent/internal/domain"
 	"github.com/arielcr/wp-agent/internal/render"
@@ -106,18 +106,13 @@ func interactiveWith(nonInteractive bool, stdin io.Reader, terminal func(io.Read
 	return !nonInteractive && stdin != nil && terminal(stdin)
 }
 
-// isTerminal reports whether r is a terminal. A pipe, a file and /dev/null are
-// not, though /dev/null is a character device, and it is what cron and many CI
-// systems give as standard input.
-func isTerminal(r io.Reader) bool {
-	f, ok := r.(*os.File)
-	if !ok {
-		return false
-	}
-	info, err := f.Stat()
-	if err != nil || info.Mode()&os.ModeCharDevice == 0 {
-		return false
-	}
-	null, err := os.Stat(os.DevNull)
-	return err != nil || !os.SameFile(info, null)
+// isTerminal reports whether r is a terminal. A pipe, a file and a character
+// device that isn't a terminal, such as /dev/null, which cron and many CI
+// systems give as standard input, or /dev/zero, are not.
+func isTerminal(r io.Reader) bool { return fileIsTerminal(r) }
+
+// fileIsTerminal reports whether v, a reader or a writer, is a terminal.
+func fileIsTerminal(v any) bool {
+	f, ok := v.(interface{ Fd() uintptr })
+	return ok && term.IsTerminal(int(f.Fd())) //nolint:gosec // A file descriptor fits an int.
 }

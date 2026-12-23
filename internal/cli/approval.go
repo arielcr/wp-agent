@@ -19,22 +19,6 @@ const (
 	auditApprovalHelp = "accepted so a command line can be shared with ask, and ignored: audit never offers a tool that changes the site"
 )
 
-// auditApprovalNotice is what audit says once when --approval asks for more
-// than read-only.
-func auditApprovalNotice(a domain.Approval) string {
-	return "--approval " + a.String() + " changes nothing in audit: audit never offers a tool that changes the site. Use ask for a change."
-}
-
-// confirmer returns the Confirmer of an ask with --approval confirm: one that
-// asks on the terminal, or one that denies every call when the run can't ask.
-// The question goes to stderr, because stdout holds the report.
-func confirmer(interactive bool, stdin io.Reader, stderr io.Writer, site domain.SiteRef, where string) agent.Confirmer {
-	if !interactive {
-		return refuser{}
-	}
-	return terminal.New(stdin, stderr, site, where)
-}
-
 // approvalFlag is the value of --approval. Its zero value is read-only.
 type approvalFlag domain.Approval
 
@@ -55,16 +39,69 @@ func (f *approvalFlag) Set(s string) error {
 // Type implements pflag.Value. Help shows it as the kind of value.
 func (*approvalFlag) Type() string { return "mode" }
 
-// nonInteractiveNotice is what ask says once, at the start, when
-// --approval confirm can't ask anything.
-const nonInteractiveNotice = "Every change the model asks for will be denied: cannot ask for approval in a non-interactive run " +
-	"(--non-interactive, or standard input is not a terminal)."
+// auditApprovalNotice is what audit says once when --approval asks for more
+// than read-only.
+func auditApprovalNotice(a domain.Approval) string {
+	return "--approval " + a.String() + " changes nothing in audit: audit never offers a tool that changes the site. Use ask for a change."
+}
 
-// errNonInteractive is why a run that can't ask denies every change.
-var errNonInteractive = errors.New("cannot ask for approval in a non-interactive run")
+// confirmer returns the Confirmer of an ask with --approval confirm: one that
+// asks on the terminal, or one that denies every call, with the reason, when
+// the run can't ask. Asking needs both standard input, for the answer, and
+// standard error, for the question, to be terminals: stdout holds the report.
+func confirmer(interactive, stderrTerminal bool, stdin io.Reader, stderr io.Writer, site domain.SiteRef, where string) agent.Confirmer {
+	if err := cantAsk(interactive, stderrTerminal); err != nil {
+		return refuser{err}
+	}
+	return terminal.New(stdin, stderr, site, where)
+}
 
-// refuser is the Confirmer of a run that can't ask: it denies every call.
-type refuser struct{}
+// cantAsk says why a run with --approval confirm can't ask, or is nil when it
+// can.
+func cantAsk(interactive, stderrTerminal bool) error {
+	switch {
+	case !interactive:
+		return errNonInteractive
+	case !stderrTerminal:
+		return errQuestionHidden
+	}
+	return nil
+}
+
+// Why a run can't ask, and what ask says once, at the start, when it can't.
+var (
+	errNonInteractive = errors.New("cannot ask for approval in a non-interactive run")
+	errQuestionHidden = errors.New("can't show the question: standard error isn't a terminal")
+)
+
+const (
+	nonInteractiveNotice = "Every change the model asks for will be denied: cannot ask for approval in a non-interactive run " +
+		"(--non-interactive, or standard input is not a terminal)."
+	hiddenQuestionNotice = "Every change the model asks for will be denied: can't show the question: standard error isn't a terminal."
+	// autoNotice is what ask says once, at the start, with --approval auto.
+	autoNotice = "--approval auto: tools that change the site will run without asking you. The report lists every change."
+)
+
+// approvalNotice is the line ask writes at the start for the approval mode,
+// or "" when it needs none.
+func approvalNotice(a domain.Approval, interactive, stderrTerminal bool) string {
+	switch a {
+	case domain.ApprovalAuto:
+		return autoNotice
+	case domain.ApprovalConfirm:
+		switch err := cantAsk(interactive, stderrTerminal); {
+		case errors.Is(err, errNonInteractive):
+			return nonInteractiveNotice
+		case errors.Is(err, errQuestionHidden):
+			return hiddenQuestionNotice
+		}
+	}
+	return ""
+}
+
+// refuser is the Confirmer of a run that can't ask: it denies every call with
+// err as the reason.
+type refuser struct{ err error }
 
 // Confirm implements agent.Confirmer.
-func (refuser) Confirm(context.Context, agent.Action) (bool, error) { return false, errNonInteractive }
+func (r refuser) Confirm(context.Context, agent.Action) (bool, error) { return false, r.err }

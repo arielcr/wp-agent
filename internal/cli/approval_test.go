@@ -5,7 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -42,6 +45,31 @@ func (c *changingTool) Execute(_ context.Context, params json.RawMessage) (agent
 	return agent.Result{Content: "Updated.", Summary: "1.3.0 is installed"}, nil
 }
 
+// lineReader gives one line per read, as a terminal in canonical mode does, so
+// each answer is read only after its question.
+type lineReader struct{ lines []string }
+
+func (r *lineReader) Read(p []byte) (int, error) {
+	if len(r.lines) == 0 {
+		return 0, io.EOF
+	}
+	n := copy(p, r.lines[0])
+	r.lines[0] = r.lines[0][n:]
+	if r.lines[0] == "" {
+		r.lines = r.lines[1:]
+	}
+	return n, nil
+}
+
+// typed is a reader that gives these answers, one line per question.
+func typed(answers ...string) io.Reader {
+	r := &lineReader{}
+	for _, a := range answers {
+		r.lines = append(r.lines, a+"\n")
+	}
+	return r
+}
+
 // askRun is one ask through runAsk, with the stub site, a fake mutating tool
 // and the given standard input.
 type askRun struct {
@@ -49,13 +77,23 @@ type askRun struct {
 	stdout, stderr string
 }
 
-func askChanging(t *testing.T, s *stubSite, tool *changingTool, approval domain.Approval, interactive bool, stdin string) askRun {
+// onTerminals says which of standard input and standard error the run takes
+// for terminals.
+type onTerminals struct{ stdin, stderr bool }
+
+var (
+	bothTerminals = onTerminals{stdin: true, stderr: true}
+	noTerminal    = onTerminals{}
+)
+
+func askChanging(t *testing.T, s *stubSite, tool *changingTool, approval domain.Approval, terms onTerminals, stdin io.Reader) askRun {
 	t.Helper()
 	deps := askDeps{
-		wire:        wire,
-		mutating:    func(*tools.Set) []agent.Tool { return []agent.Tool{tool} },
-		stdin:       strings.NewReader(stdin),
-		interactive: interactive,
+		wire:           wire,
+		mutating:       func(*tools.Set) []agent.Tool { return []agent.Tool{tool} },
+		stdin:          stdin,
+		interactive:    terms.stdin,
+		stderrTerminal: terms.stderr,
 	}
 	opts := askOptions{config: s.config, approval: approvalFlag(approval), failOn: failOnFlag(domain.SeverityCritical)}
 	var stdout, stderr bytes.Buffer
@@ -88,7 +126,7 @@ func TestAskConfirmAsksBeforeEachChange(t *testing.T) {
 	api := twoUpdates(t)
 	tool := &changingTool{}
 
-	r := askChanging(t, s, tool, domain.ApprovalConfirm, true, "y\nno\n")
+	r := askChanging(t, s, tool, domain.ApprovalConfirm, bothTerminals, typed("y", "no"))
 
 	require.NoError(t, r.err)
 	s.requireClosed()
@@ -118,7 +156,7 @@ func TestAskConfirmWithoutATerminalDeniesEveryChange(t *testing.T) {
 	twoUpdates(t)
 	tool := &changingTool{}
 
-	r := askChanging(t, s, tool, domain.ApprovalConfirm, false, "y\ny\n")
+	r := askChanging(t, s, tool, domain.ApprovalConfirm, noTerminal, typed("y", "y"))
 
 	require.NoError(t, r.err)
 	assert.Empty(t, tool.calls)
@@ -131,17 +169,37 @@ func TestAskConfirmWithoutATerminalDeniesEveryChange(t *testing.T) {
 		"             Reason: cannot ask for approval in a non-interactive run\n")
 }
 
+// TestAskConfirmNeedsTheQuestionToBeSeen: with standard error redirected, the
+// user would answer a question they can't read, so nothing is asked.
+func TestAskConfirmNeedsTheQuestionToBeSeen(t *testing.T) {
+	s := newStubSite(t)
+	twoUpdates(t)
+	tool := &changingTool{}
+
+	r := askChanging(t, s, tool, domain.ApprovalConfirm, onTerminals{stdin: true}, typed("y", "y"))
+
+	require.NoError(t, r.err)
+	assert.Empty(t, tool.calls)
+	assert.True(t, strings.HasPrefix(r.stderr, hiddenQuestionNotice+"\n"), "said once, at the start")
+	assert.Equal(t, 1, strings.Count(r.stderr, hiddenQuestionNotice))
+	assert.NotContains(t, r.stderr, "Run it?")
+	assert.Contains(t, r.stdout, "             Reason: can't show the question: standard error isn't a terminal\n")
+	assert.Equal(t, "Every change the model asks for will be denied: can't show the question: standard error isn't a terminal.", hiddenQuestionNotice)
+}
+
 func TestAskAutoChangesWithoutAsking(t *testing.T) {
 	s := newStubSite(t)
 	twoUpdates(t)
 	tool := &changingTool{}
 
-	r := askChanging(t, s, tool, domain.ApprovalAuto, false, "")
+	r := askChanging(t, s, tool, domain.ApprovalAuto, noTerminal, typed())
 
 	require.NoError(t, r.err)
 	assert.Len(t, tool.calls, 2)
 	assert.NotContains(t, r.stderr, "Run it?")
 	assert.NotContains(t, r.stderr, nonInteractiveNotice, "auto asks nothing, so it needs no terminal")
+	assert.True(t, strings.HasPrefix(r.stderr, autoNotice+"\n"), "said once, at the start")
+	assert.Equal(t, 1, strings.Count(r.stderr, autoNotice))
 	assert.Equal(t, 2, strings.Count(r.stdout, "  PERFORMED  update_plugin"))
 }
 
@@ -150,7 +208,7 @@ func TestAskReadOnlyOffersNoChange(t *testing.T) {
 	api := newFakeClaude(t, toolUse(1, "submit_report", `{"summary":"I can't update anything."}`))
 	tool := &changingTool{}
 
-	r := askChanging(t, s, tool, domain.ApprovalReadOnly, true, "y\n")
+	r := askChanging(t, s, tool, domain.ApprovalReadOnly, bothTerminals, typed("y"))
 
 	require.NoError(t, r.err)
 	assert.NotContains(t, offered(api), "update_plugin")
@@ -167,7 +225,7 @@ func TestAskConfirmJSON(t *testing.T) {
 	tool := &changingTool{}
 	deps := askDeps{
 		wire: wire, mutating: func(*tools.Set) []agent.Tool { return []agent.Tool{tool} },
-		stdin: strings.NewReader("yes\n\n"), interactive: true,
+		stdin: typed("yes", ""), interactive: true, stderrTerminal: true,
 	}
 	opts := askOptions{config: s.config, approval: approvalFlag(domain.ApprovalConfirm), output: outputJSON}
 	var stdout, stderr bytes.Buffer
@@ -183,6 +241,7 @@ func TestAskConfirmJSON(t *testing.T) {
 		"params": `{"plugin":"acme-forms"}`, "outcome": "performed", "reason": "", "summary": "1.3.0 is installed",
 	}, actions[0])
 	assert.Equal(t, "denied", actions[1].(map[string]any)["outcome"], "an empty answer is a no")
+	assert.Equal(t, "the user declined it", actions[1].(map[string]any)["reason"])
 	assert.Equal(t, 2, strings.Count(stderr.String(), "Run it?"))
 }
 
@@ -292,10 +351,59 @@ func TestApprovalIsAConfigErrorOutsideTheFlag(t *testing.T) {
 	assert.Empty(t, s.calls(), "nothing connects")
 }
 
-// The non-interactive confirmer says why it can't ask.
+// The confirmer of a run that can't ask says why.
 func TestRefuserDenies(t *testing.T) {
-	ok, err := refuser{}.Confirm(t.Context(), agent.Action{})
+	ok, err := refuser{errNonInteractive}.Confirm(t.Context(), agent.Action{})
 	assert.False(t, ok)
 	assert.True(t, errors.Is(err, errNonInteractive))
 	assert.EqualError(t, err, "cannot ask for approval in a non-interactive run")
+}
+
+func TestConfirmerNeedsBothTerminals(t *testing.T) {
+	site := domain.SiteRef{Name: "acme"}
+	for _, tt := range []struct {
+		terms onTerminals
+		want  error
+	}{
+		{noTerminal, errNonInteractive},
+		{onTerminals{stderr: true}, errNonInteractive},
+		{onTerminals{stdin: true}, errQuestionHidden},
+	} {
+		c := confirmer(tt.terms.stdin, tt.terms.stderr, strings.NewReader("y\n"), &bytes.Buffer{}, site, "ssh acme, /srv")
+		ok, err := c.Confirm(t.Context(), agent.Action{Tool: "update_plugin", Description: "x"})
+		assert.False(t, ok)
+		assert.ErrorIs(t, err, tt.want)
+	}
+	var out bytes.Buffer
+	ok, err := confirmer(true, true, strings.NewReader("y\n"), &out, site, "ssh acme, /srv").
+		Confirm(t.Context(), agent.Action{Tool: "update_plugin", Description: "x"})
+	require.NoError(t, err)
+	assert.True(t, ok)
+	assert.Contains(t, out.String(), "Run it?")
+}
+
+// TestIsTerminal: only a terminal counts. Character devices such as /dev/zero
+// or /dev/urandom are not terminals, nor is /dev/null.
+func TestIsTerminal(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the devices are Unix ones")
+	}
+	pipe, w, err := os.Pipe()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = pipe.Close(); _ = w.Close() })
+	file, err := os.Create(filepath.Join(t.TempDir(), "answers"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = file.Close() })
+	for _, name := range []string{"/dev/null", "/dev/zero", "/dev/urandom", "/dev/random"} {
+		f, err := os.Open(name) //nolint:gosec // A fixed device name.
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = f.Close() })
+		assert.False(t, isTerminal(f), name)
+		assert.False(t, fileIsTerminal(f), name)
+	}
+	assert.False(t, isTerminal(pipe))
+	assert.False(t, fileIsTerminal(w))
+	assert.False(t, isTerminal(file))
+	assert.False(t, fileIsTerminal(&bytes.Buffer{}))
+	assert.False(t, isTerminal(strings.NewReader("y\n")))
 }
