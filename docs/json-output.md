@@ -248,7 +248,7 @@ The output of `wp-agent audit --no-llm --output json` against the [demo site](..
 
 #### `actions[]`
 
-An `ask` run with `--approval confirm` or `auto` offers the model tools that can change the site, and `mutating_offered` is `true`. Each call of one is listed here, whether it ran or not. wp-agent records it from what the tool did, never from the model's text. The text report lists the same calls under "Changes".
+An `ask` run with `--approval confirm` or `auto` (next release) offers the model tools that can change the site, and `mutating_offered` is `true`. Each call of one is listed here, whether it ran or not. wp-agent records it from what the tool did, never from the model's text. The text report lists the same calls under "Changes".
 
 | Field | Type | Meaning |
 |---|---|---|

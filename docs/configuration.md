@@ -53,7 +53,7 @@ Sites merge by name: the sites of both files are all available. A project file m
 
 An empty variable counts as unset. An invalid value stops the run with exit code 2 and an error that names the variable, such as `WP_AGENT_TIMEOUT is "soon", but it must be a duration greater than 0, such as 90s or 10m`. The values are checked the way the files' values are, and `WP_AGENT_SITE` is checked when it picks the site. The variables apply with `--config` too.
 
-The approval mode has neither a key nor a variable: only `--approval` sets it. `approval:` in any config file, at the top or in a site, and `WP_AGENT_APPROVAL` set to any value, stop the run with exit code 2, because a file or a variable must not let the model change a site without asking. See [Tools that change the site](safety.md#tools-that-change-the-site).
+The approval mode (next release) has neither a key nor a variable: only `--approval` sets it. `approval:` in any config file, at the top or in a site, and `WP_AGENT_APPROVAL` set to any value, stop the run with exit code 2, because a file or a variable must not let the model change a site without asking. See [Tools that change the site](safety.md#tools-that-change-the-site).
 
 ## The project file
 

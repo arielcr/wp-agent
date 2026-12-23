@@ -196,7 +196,7 @@ What each part is for:
 - **`Name`** is what the model calls. It is also the key of `Provides`, the progress line and the logs.
 - **`Description`** is the only thing that tells the model when to use the tool. Say what it returns and what it never returns, and end with "Takes no parameters." when that is true, as the other tools do.
 - **`Schema`** is the JSON Schema of the parameters. `emptySchema()` is the schema of a tool without parameters. Together with `noParams(raw)`, which is `DecodeParams[struct{}]`, any parameter is an `invalid_params` error. The Anthropic adapter sends schemas as strict tool schemas, which don't allow `minimum`, `maximum`, `minLength` or `maxLength`, so a bound belongs in the description and in your code, as `list_autoloaded_options` does with `limit`.
-- **`Permission`** is `PermissionReadOnly` for every tool that only reads. A tool that changes the site is `PermissionMutating`, and needs more: see [When the tool changes the site](#when-the-tool-changes-the-site). Raise a new one first.
+- **`Permission`** is `PermissionReadOnly` for every tool that only reads. A tool that changes the site is `PermissionMutating` (next release), and needs more: see [When the tool changes the site](#when-the-tool-changes-the-site). Raise a new one first.
 - **`Execute`** validates, runs, decodes and describes.
   - `t.set.wp(ctx)` returns the WP-CLI builder for commands that load WordPress. It reads `wp cli info` once per run and passes `--context=cli` when WP-CLI supports it, so WP-CLI 3.0 doesn't log in an administrator. Use `t.set.env.WP` only for `cli info`, `core version` and `config list`.
   - `wp.Args(loadCode, ...)` builds the command line and adds `--format=json`. Pass `false` unless the tool needs plugins and the theme loaded: that is what keeps code from the site out of the run.
@@ -205,7 +205,7 @@ What each part is for:
   - Return a `domain.ToolError` when the model has to react to the kind of failure: `invalidParams(...)` in `params.go` is the one for a parameter to correct.
 - **`Result.Content`** goes to the model and the report, so keep it short and give it a fixed shape. **`Result.Summary`** is the one line the progress shows after the arrow.
 
-If a tool takes parameters, decode them with `DecodeParams[T]`, which refuses unknown fields, wrong types, and keys that differ in case from a field's JSON name or appear twice, then check every value before it goes anywhere near a command. Prefer a fixed set of values or a number in a range. `find_in_code` passes the model's text to `grep -F` as the value of `-e`, before a `--`; the quoting of every argument happens in one place, `internal/adapter/sshexec/quote.go`, and you never quote anything yourself.
+If a tool takes parameters, decode them with `DecodeParams[T]`, which refuses unknown fields, wrong types, and (next release) keys that differ in case from a field's JSON name or appear twice, then check every value before it goes anywhere near a command. Prefer a fixed set of values or a number in a range. `find_in_code` passes the model's text to `grep -F` as the value of `-e`, before a `--`; the quoting of every argument happens in one place, `internal/adapter/sshexec/quote.go`, and you never quote anything yourself.
 
 Run `go test ./internal/tools -run UserRoles`. It passes.
 
@@ -273,7 +273,7 @@ Then write the rule: see [Adding a rule](adding-a-rule.md).
 
 ## When the tool changes the site
 
-A tool with `domain.PermissionMutating` goes in `Set.Mutating()`, never in `Baseline()` or `Investigation()`: only `ask` offers it, and only with `--approval confirm` or `auto`. The loop approves every call before it runs, and the recorder records each one for the report's "Changes" section. `update_plugin` in [`internal/tools/update_plugin.go`](../internal/tools/update_plugin.go) is the example, and nothing in `internal/agent` knows it.
+A tool with `domain.PermissionMutating` (next release) goes in `Set.Mutating()`, never in `Baseline()` or `Investigation()`: only `ask` offers it, and only with `--approval confirm` or `auto`. The loop approves every call before it runs, and the recorder records each one for the report's "Changes" section. `update_plugin` in [`internal/tools/update_plugin.go`](../internal/tools/update_plugin.go) is the example, and nothing in `internal/agent` knows it.
 
 - **The `Describe` hook.** Give the tool the optional method
 

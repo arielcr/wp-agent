@@ -124,7 +124,7 @@ Use the new version in place of `0.2.0` below.
 
 1. In `CHANGELOG.md`, rename `[Unreleased]` to `[0.2.0] - <date>`, with the date as `YYYY-MM-DD`, and add a fresh empty `[Unreleased]` above it. Drop from "Not yet built" what now exists. Fix the links at the bottom: `[Unreleased]` compares `v0.2.0...HEAD`, and `[0.2.0]` compares `v0.1.0...v0.2.0`. The release notes on GitHub are this section, so the workflow fails if it is missing or empty.
 2. Remove what says the features are unreleased:
-   - the "(next release)" tags in `README.md`, and in `docs/` if there are any;
+   - the "(next release)" tags in `README.md` and in `docs/*.md`;
    - the `#init-next-release` links in `README.md`, which break when the `init` heading loses its tag: change them to `#init`;
    - the sentence that says the `WP_AGENT_*` variables and `./.wp-agent.yaml` are (next release), as a whole;
    - "which is new in the next release" in the cron example's text;

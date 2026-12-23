@@ -14,16 +14,16 @@ The model can only call wp-agent's own tools, and each tool checks its parameter
 | `list_autoloaded_options` | `prefix`, `limit` | Option names and sizes, never their values |
 | `find_in_code` | `text`, `limit` | A fixed-string search of the PHP files in `plugins`, `themes` and `mu-plugins`: 3 to 200 characters, at most 50 matches, 20 seconds, and 20 searches per run. It returns files and line numbers, never the code |
 | `submit_report` | The summary, explanations and observations | No severity field. An unknown finding ID is returned as an error for the model to correct |
-| `update_plugin` | `plugin` | Changes the site, so only `ask` offers it, and only with `--approval confirm` or `auto`: see [Updating a plugin](#updating-a-plugin) |
+| `update_plugin` | `plugin` | (next release) Changes the site, so only `ask` offers it, and only with `--approval confirm` or `auto`: see [Updating a plugin](#updating-a-plugin) |
 
 - **Findings are final before the model starts.** The rules evaluate the checks' facts first. Nothing the model does afterwards changes a finding, its severity or the exit code of `audit`.
 - **Site content is untrusted.** Logs, option names and pages can contain text that reads like instructions. The model gets site data inside a block marked as untrusted, and the two lines wp-agent itself adds to tool results, the one that announces new findings and the last-step notice, are removed from site output so they can't be forged.
 - **Arguments are quoted in one place.** Tools hand over argument lists. Over SSH, one function quotes every argument for a POSIX shell, and it is tested with hostile inputs, a round trip through a real `sh` and a fuzz test. Over Docker there is no shell at all.
-- **One tool changes the site.** `update_plugin` updates one plugin, only in `ask`, and only as the approval modes below allow.
+- **One tool changes the site (next release).** `update_plugin` updates one plugin, only in `ask`, and only as the approval modes below allow.
 
 ## Tools that change the site
 
-Every tool declares whether it only reads or can change the site. `--approval` decides what happens to the ones that can change it:
+Every tool declares whether it only reads or can change the site. `--approval` (next release) decides what happens to the ones that can change it, as this section describes:
 
 | Mode | What happens |
 |---|---|
@@ -44,7 +44,7 @@ Every tool declares whether it only reads or can change the site. `--approval` d
 
 ## Updating a plugin
 
-`update_plugin` is the one tool that changes the site. It runs `wp plugin update <plugin> --format=json`, as WordPress's own updater would, with the site's code loaded as `list_plugins` loads it, so it installs the update that the list offers, a commercial plugin's included.
+`update_plugin` (next release) is the one tool that changes the site. It runs `wp plugin update <plugin> --format=json`, as WordPress's own updater would, with the site's code loaded as `list_plugins` loads it, so it installs the update that the list offers, a commercial plugin's included.
 
 What it can do:
 
@@ -65,7 +65,7 @@ WP-CLI downloads `<old>` from WordPress.org, which keeps every version of its pl
 
 ## What "read-only" means
 
-Unless you let `ask` update a plugin, wp-agent doesn't change content, configuration or code. There are two exceptions:
+Unless you let `ask` update a plugin (next release), wp-agent doesn't change content, configuration or code. There are two exceptions:
 
 1. **Update data.** Listing plugins, themes and core updates refreshes the update data that WordPress caches in its database, as the dashboard does.
 2. **Site code runs.** WP-CLI loads WordPress, and listing plugins and themes also loads the plugins and the active theme, because commercial plugins only report their updates when loaded. Every other WP-CLI call skips them (`--skip-plugins --skip-themes`). Loaded code does whatever it does on any page load, which can include writing its own options. WordPress loads as for any command-line run, with no user logged in (`--context=cli`): by default, WP-CLI 3.0 runs plugin and theme commands as an administrator, which writes a login session to the database and loads `wp-admin`. So a commercial plugin whose updater runs only in `wp-admin`, or only for a logged-in administrator, reports no update. Under `--strict-read-only`, if the WP-CLI version can't be read, wp-agent can't tell whether WP-CLI supports `--context=cli`, so it loads no WordPress at all, and the checks that need it say so.
