@@ -18,10 +18,16 @@ import (
 // only a process has: signals and a closed standard output. That process gets
 // the environment its test chose. The tests themselves run without the
 // machine's Claude credentials, so none can find a key or a profile and bill
-// its owner.
+// its owner. Nor do they get the WP_AGENT_ settings of the developer's shell,
+// which would change what they run.
 func TestMain(m *testing.M) {
 	if os.Getenv("WP_AGENT_TEST_EXECUTE") == "1" {
 		os.Exit(Execute())
+	}
+	for _, name := range []string{"WP_AGENT_MODEL", "WP_AGENT_EFFORT", "WP_AGENT_SITE", "WP_AGENT_MAX_ITERATIONS", "WP_AGENT_TIMEOUT"} {
+		if err := os.Unsetenv(name); err != nil {
+			panic(err)
+		}
 	}
 	os.Exit(testenv.IsolateAnthropicMain(m))
 }

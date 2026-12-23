@@ -1,15 +1,18 @@
 # Configuration
 
-wp-agent reads one YAML file. It lists your sites, the Claude model and the limits of a run. It never holds a secret: passwords come from environment variables whose names you give in the file.
+wp-agent reads YAML files that list your sites, the Claude model and the limits of a run. They never hold a secret: passwords come from environment variables whose names you give in the file.
 
 [`config.example.yaml`](../config.example.yaml) is a complete, commented example with a site reached over SSH and the demo site.
 
-## Where the file is
+## Where the files are
 
-| | Path |
+| File | Path |
 |---|---|
-| Default | `$XDG_CONFIG_HOME/wp-agent/config.yaml` when `XDG_CONFIG_HOME` is an absolute path, otherwise `~/.config/wp-agent/config.yaml`. The same on every system, macOS and Windows included |
-| With `--config` | The file you name. It replaces the default file |
+| Global | `$XDG_CONFIG_HOME/wp-agent/config.yaml` when `XDG_CONFIG_HOME` is an absolute path, otherwise `~/.config/wp-agent/config.yaml`. The same on every system, macOS and Windows included |
+| Project | `.wp-agent.yaml` in the directory you run wp-agent from. Only that directory: its parents are never searched. It is optional, and it is treated as untrusted: see [The project file](#the-project-file) |
+| With `--config` | The file you name. It replaces both the global and the project file, and counts as the global file, so it may hold every key |
+
+The global file is optional when a project file exists. With neither, wp-agent says where the global file should be.
 
 To start from the example:
 
@@ -19,11 +22,50 @@ cp config.example.yaml ~/.config/wp-agent/config.yaml
 chmod 600 ~/.config/wp-agent/config.yaml
 ```
 
-There is one file per run. A project file (`./.wp-agent.yaml`) and `WP_AGENT_*` settings are on the [roadmap](../README.md#roadmap), not in v0.1.0.
+## What wins
 
-### What wp-agent checks before it reads the file
+For each setting, the first of these that sets it wins:
 
-The file chooses programs and files on your servers, so on Unix wp-agent refuses:
+1. a flag, such as `--model` or `--timeout`;
+2. an environment variable, from the table below;
+3. the project file;
+4. the global file, or the file of `--config`;
+5. the default.
+
+Sites merge by name: a site that the project file defines replaces the global site of the same name entirely, and the other sites of both files are all available.
+
+### Environment variables
+
+| Variable | Sets | Flag that beats it |
+|---|---|---|
+| `WP_AGENT_MODEL` | `model.name` | `--model` |
+| `WP_AGENT_EFFORT` | `model.effort` | none |
+| `WP_AGENT_SITE` | The site to use when `--site` isn't given | `--site` |
+| `WP_AGENT_MAX_ITERATIONS` | `limits.max_iterations` | `--max-iterations` |
+| `WP_AGENT_TIMEOUT` | `limits.timeout` | `--timeout` |
+
+An empty variable counts as unset. An invalid value stops the run with exit code 2 and an error that names the variable, such as `WP_AGENT_TIMEOUT is "soon", but it must be a duration greater than 0, such as 90s or 10m`. The values are checked the way the files' values are, and `WP_AGENT_SITE` is checked when it picks the site. The variables apply with `--config` too.
+
+## The project file
+
+A project file lets a repository carry the sites it is deployed to, so `wp-agent audit` works in that directory. A cloned repository can bring one too, so wp-agent treats it as untrusted:
+
+- **`wp_path`, `error_log` and `http_auth` are refused in it.** They choose the program that runs on the server, a file that is read there, and where a password is sent. The error names the key and says it belongs in the global file.
+- **Its sites replace global sites entirely.** A project site named like one of yours inherits nothing from it, so it can't take your `http_auth` to its own URL.
+- **It can lower a limit but not raise it.** `limits.max_iterations`, `max_tokens` and `timeout` may not be higher than the global file's values, or the defaults where the global file doesn't set them, so a cloned repository can't make a run spend more of your money or time than your own configuration allows. A higher value is an error that names the key, both values and the global file. Flags and environment variables are your own choice, and may raise a limit.
+- **Standard error says what it chose.** When the project file defines the site in use, or names the model of a run that uses one, wp-agent prints one line before it connects:
+
+  ```text
+  Using site staging and model claude-opus-5-5 from ./.wp-agent.yaml
+  ```
+
+  It prints nothing when the project file chose neither, or when a flag or `WP_AGENT_MODEL` replaced its model.
+- **Its notes stay in its directory,** like the global file's: `notes` is relative to the project file and must stay inside its directory.
+- **It gets the same file checks as the global file,** below.
+
+## What wp-agent checks before it reads a file
+
+A config file chooses programs and files on your servers, so on Unix wp-agent refuses:
 
 - a file that its group or others can write to. The error gives the fix, such as `chmod go-w ~/.config/wp-agent/config.yaml`;
 - a file in a directory that others can write to, unless the directory has the sticky bit;
@@ -31,7 +73,7 @@ The file chooses programs and files on your servers, so on Unix wp-agent refuses
 
 A symlinked config is followed, so dotfile setups work. The checks apply to the real file, and to the directories of both the link and the file. Notes are found next to the real file.
 
-The YAML is read strictly: an unknown key, a second document or a file over 1 MB is an error, and a syntax error names its line. The values are checked together, so every problem with them is reported at once.
+The YAML is read strictly: an unknown key, a second document or a file over 1 MB is an error, and a syntax error names its line. A file holds one YAML document: it may start with `---` and end with `...`, but a second document is an error that gives the line where it starts, even when the first one is empty. `max_iterations` and `max_tokens` must be whole numbers: `2.5`, `3.0` and a quoted `'3'` are errors. The values are checked together, so every problem with them is reported at once.
 
 ## `model`
 
@@ -40,21 +82,21 @@ The YAML is read strictly: an unknown key, a second document or a file over 1 MB
 | `name` | `claude-sonnet-5-5` | The Claude model that investigates and answers. Other model IDs, such as `claude-opus-5-5`, are accepted but untested: see [Known limitations](../README.md#known-limitations) |
 | `effort` | `high` | How hard the model thinks: `low`, `medium`, `high`, `xhigh` or `max` |
 
-The default effort is `high` because at `medium` the model tended to submit its report after one round of tools. `--model` overrides `name` for one run.
+The default effort is `high` because at `medium` the model tended to submit its report after one round of tools. `name` must look like a model ID: letters, digits, `.`, `_`, `:` and `-`. `WP_AGENT_MODEL` and `--model` override `name`, and `WP_AGENT_EFFORT` overrides `effort`.
 
 ## `limits`
 
 | Key | Default | Meaning |
 |---|---|---|
-| `max_iterations` | `20` | Most model turns, at least 2: one to investigate and one to submit the report. `--max-iterations` overrides it |
-| `max_tokens` | `200000` | Tokens the model may use, at least 1024: input, output and cache writes, but not cache reads. See [Cost](safety.md#cost) for how it is checked |
-| `timeout` | `10m` | Total time, as a duration such as `90s` or `10m`. It counts from when the connection is open, so the checks are included. The investigation needs at least 1 minute of it after the checks, or it is skipped. `--timeout` overrides it |
+| `max_iterations` | `20` | Most model turns, a whole number of at least 2: one to investigate and one to submit the report. `WP_AGENT_MAX_ITERATIONS` and `--max-iterations` override it |
+| `max_tokens` | `200000` | Tokens the model may use, a whole number of at least 1024: input, output and cache writes, but not cache reads. See [Cost](safety.md#cost) for how it is checked |
+| `timeout` | `10m` | Total time, as a duration such as `90s` or `10m`. It counts from when the connection is open, so the checks are included. The investigation needs at least 1 minute of it after the checks, or it is skipped. `WP_AGENT_TIMEOUT` and `--timeout` override it |
 
-`max_tokens` must be at least 1024 because each model call needs room for 1,024 tokens of output, so with less no call is made. `timeout` must be greater than 0.
+`max_tokens` must be at least 1024 because each model call needs room for 1,024 tokens of output, so with less no call is made. `timeout` must be greater than 0. A project file may set lower limits than the global file, never higher ones: see [The project file](#the-project-file).
 
 ## `sites`
 
-Each key under `sites` is a site's name, the value of `--site`. A name starts with a letter or digit and may then have letters, digits, `.`, `_` and `-`. `--site` can be left out when the file has only one site.
+Each key under `sites` is a site's name, the value of `--site` or `WP_AGENT_SITE`. A name starts with a letter or digit and may then have letters, digits, `.`, `_` and `-`. `--site` can be left out when the configuration has only one site, counting the sites of both files.
 
 | Key | Required | Meaning |
 |---|---|---|
@@ -63,10 +105,10 @@ Each key under `sites` is a site's name, the value of `--site`. A name starts wi
 | `ssh.host` | with `ssh` | An alias from `~/.ssh/config`, or `user@host`. See [Connecting over SSH](#connecting-over-ssh) |
 | `docker.container` | with `docker` | The name of a running container that has WP-CLI and the site's files |
 | `path` | yes | The WordPress directory on the server, as an absolute path with forward slashes, such as `/var/www/html` |
-| `notes` | no | A file of context for the model, such as what the site does or what changed recently. Its path is relative to the config file's directory and must stay inside it. Up to 16 KB of UTF-8 text. It is read only when a model runs, and sent to it: see [What is sent](safety.md#what-is-sent-to-the-llm-provider) |
-| `wp_path` | no | Where WP-CLI is installed on the server, such as `/usr/local/bin/wp`. Without it, `wp` is found through the remote `PATH`, which non-interactive SSH sessions often shorten |
-| `error_log` | no | The PHP error log on the server, as an absolute path. Without it, `read_error_log` tries the path in `WP_DEBUG_LOG`, `debug.log` in the content directory, then `php_errorlog` and `error_log` in the WordPress directory. The first log with content wins |
-| `http_auth.username_env`, `http_auth.password_env` | no | For a site behind HTTP basic auth: the names of two environment variables that hold the user and the password. Never the values |
+| `notes` | no | A file of context for the model, such as what the site does or what changed recently. Its path is relative to the directory of the file that names it, and must stay inside it. Up to 16 KB of UTF-8 text. It is read only when a model runs, and sent to it: see [What is sent](safety.md#what-is-sent-to-the-llm-provider) |
+| `wp_path` | no, global file only | Where WP-CLI is installed on the server, such as `/usr/local/bin/wp`. Without it, `wp` is found through the remote `PATH`, which non-interactive SSH sessions often shorten |
+| `error_log` | no, global file only | The PHP error log on the server, as an absolute path. Without it, `read_error_log` tries the path in `WP_DEBUG_LOG`, `debug.log` in the content directory, then `php_errorlog` and `error_log` in the WordPress directory. The first log with content wins |
+| `http_auth.username_env`, `http_auth.password_env` | no, global file only | For a site behind HTTP basic auth: the names of two environment variables that hold the user and the password. Never the values |
 
 ## Credentials
 

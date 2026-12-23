@@ -6,7 +6,6 @@ import (
 	"io"
 	"log/slog"
 	"os"
-	"regexp"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -31,22 +30,15 @@ type auditOptions struct {
 	verbose        bool
 }
 
-// minIterations is the fewest model turns --max-iterations allows: one to
-// investigate, and one to submit the report.
-const minIterations = 2
-
-// modelName is what --model accepts: a model ID, such as claude-opus-5-5.
-var modelName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]*$`)
-
 // checkModelFlags checks the flags that audit and ask share: changed says
 // which of them the user gave.
 func checkModelFlags(changed func(string) bool, timeout time.Duration, maxIterations int, model string) error {
 	switch {
 	case changed("timeout") && timeout <= 0:
 		return usageError(errors.New("--timeout must be greater than 0, such as 90s or 10m"))
-	case changed("max-iterations") && maxIterations < minIterations:
+	case changed("max-iterations") && maxIterations < config.MinIterations:
 		return usageError(errors.New("--max-iterations must be at least 2, so the model has a turn to submit its report"))
-	case changed("model") && !modelName.MatchString(model):
+	case changed("model") && !config.ValidModelName(model):
 		return usageError(errors.New("--model must name a model, such as claude-opus-5-5"))
 	}
 	return nil
@@ -77,17 +69,20 @@ Exit codes:
 		},
 	}
 	f := cmd.Flags()
-	f.StringVar(&opts.site, "site", "", "site to audit; not needed when the configuration has only one")
-	f.StringVar(&opts.config, "config", "", "configuration file (default ~/.config/wp-agent/config.yaml)")
+	f.StringVar(&opts.site, "site", "", "site to audit (default: WP_AGENT_SITE); not needed when the configuration has only one")
+	f.StringVar(&opts.config, "config", "", configFlagHelp)
 	f.BoolVar(&opts.noLLM, "no-llm", false, "only run the checks, without a model or an API key")
-	f.StringVar(&opts.model, "model", "", "Claude model that investigates, such as claude-opus-5-5 (default: model.name in the configuration)")
-	f.IntVar(&opts.maxIterations, "max-iterations", 0, "most model turns in the investigation, at least 2 (default: limits.max_iterations in the configuration)")
+	f.StringVar(&opts.model, "model", "", "Claude model that investigates, such as claude-opus-5-5 (default: WP_AGENT_MODEL, then model.name in the configuration)")
+	f.IntVar(&opts.maxIterations, "max-iterations", 0, "most model turns in the investigation, at least 2 (default: WP_AGENT_MAX_ITERATIONS, then limits.max_iterations in the configuration)")
 	f.Var(&opts.failOn, "fail-on", "lowest severity that makes the exit code 1: info, warning, critical or none")
 	f.BoolVar(&opts.strictReadOnly, "strict-read-only", false, "don't refresh update data and don't load plugins or the theme")
-	f.DurationVar(&opts.timeout, "timeout", 0, "time limit, counted from when the connection is open, such as 90s or 10m (default: limits.timeout in the configuration)")
+	f.DurationVar(&opts.timeout, "timeout", 0, "time limit, counted from when the connection is open, such as 90s or 10m (default: WP_AGENT_TIMEOUT, then limits.timeout in the configuration)")
 	f.BoolVar(&opts.verbose, "verbose", false, "log what happens to standard error")
 	return cmd
 }
+
+// configFlagHelp is the help of --config, which audit and ask share.
+const configFlagHelp = "configuration file, read instead of ~/.config/wp-agent/config.yaml and ./.wp-agent.yaml"
 
 // wireFunc is wire's type. Tests give runAudit one that makes fakes.
 type wireFunc func(site config.Site, strictReadOnly bool) (connection, *tools.Set, error)

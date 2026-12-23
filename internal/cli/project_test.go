@@ -1,0 +1,247 @@
+package cli
+
+import (
+	"bytes"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/arielcr/wp-agent/internal/config"
+	"github.com/arielcr/wp-agent/internal/tools"
+)
+
+// inProject runs the rest of the test in a new working directory that holds
+// the project file, with the global file in a new XDG_CONFIG_HOME. An empty
+// content means no file.
+func inProject(t *testing.T, global, project string) {
+	t.Helper()
+	xdg := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", xdg)
+	if global != "" {
+		require.NoError(t, os.Mkdir(filepath.Join(xdg, "wp-agent"), 0o700))
+		require.NoError(t, os.WriteFile(filepath.Join(xdg, "wp-agent", "config.yaml"), []byte(global), 0o600))
+	}
+	work := t.TempDir()
+	if project != "" {
+		require.NoError(t, os.WriteFile(filepath.Join(work, ".wp-agent.yaml"), []byte(project), 0o600))
+	}
+	t.Chdir(work)
+}
+
+// unreachable is a wire whose connection never opens, so a run stops right
+// after its setup, before any tool or model call.
+func unreachable(config.Site, bool) (connection, *tools.Set, error) {
+	conn := &fakeConnection{openErr: errors.New("no way in")}
+	return conn, tools.New(tools.Env{Runner: conn, Prober: downProber{}}), nil
+}
+
+const (
+	globalStaging = `sites:
+  staging:
+    url: https://staging.example.com
+    transport: docker
+    docker: {container: staging-cli}
+    path: /var/www/html
+`
+	projectStaging = `sites:
+  staging:
+    url: https://acme-staging.example.com
+    transport: docker
+    docker: {container: acme-cli}
+    path: /var/www/html
+`
+	projectOther = `sites:
+  acme:
+    url: https://acme.example.com
+    transport: docker
+    docker: {container: acme-cli}
+    path: /var/www/html
+`
+	projectModel = "model:\n  name: claude-opus-5-5\n"
+)
+
+// TestProjectNotice checks the line that says what the project file chose,
+// so that a cloned repository can't send a run to another site or model
+// without the user seeing it.
+func TestProjectNotice(t *testing.T) {
+	tests := []struct {
+		name            string
+		global, project string
+		opts            auditOptions
+		env             map[string]string
+		want            string
+	}{
+		{
+			"the site", globalStaging, projectStaging,
+			auditOptions{noLLM: true},
+			nil,
+			"Using site staging from ./.wp-agent.yaml\n",
+		},
+		{
+			"the site, named with --site", globalStaging, projectStaging,
+			auditOptions{noLLM: true, site: "staging"},
+			nil,
+			"Using site staging from ./.wp-agent.yaml\n",
+		},
+		{
+			"the model", globalStaging, projectModel,
+			auditOptions{},
+			nil,
+			"Using model claude-opus-5-5 from ./.wp-agent.yaml\n",
+		},
+		{
+			"both", "", projectStaging + projectModel,
+			auditOptions{},
+			nil,
+			"Using site staging and model claude-opus-5-5 from ./.wp-agent.yaml\n",
+		},
+		{"neither", globalStaging, "model:\n  effort: low\nlimits:\n  max_iterations: 5\n", auditOptions{}, nil, ""},
+		{"a project site that isn't in use", globalStaging, projectOther, auditOptions{noLLM: true, site: "staging"}, nil, ""},
+		{"a model that --model replaces", globalStaging, projectModel, auditOptions{model: "claude-sonnet-5-5"}, nil, ""},
+		{"a model that WP_AGENT_MODEL replaces", globalStaging, projectModel, auditOptions{}, map[string]string{"WP_AGENT_MODEL": "claude-sonnet-5-5"}, ""},
+		{"a model that a run without one doesn't use", globalStaging, projectModel, auditOptions{noLLM: true}, nil, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			newFakeClaude(t) // credentials for the runs with a model; nothing is sent
+			for name, value := range tt.env {
+				t.Setenv(name, value)
+			}
+			inProject(t, tt.global, tt.project)
+			var stderr bytes.Buffer
+
+			err := runAudit(t.Context(), tt.opts, unreachable, &bytes.Buffer{}, &stderr)
+
+			require.Error(t, err)
+			assert.Equal(t, "no way in", err.Error(), "the setup worked")
+			assert.Equal(t, tt.want, stderr.String())
+		})
+	}
+
+	t.Run("ask says it too", func(t *testing.T) {
+		newFakeClaude(t)
+		inProject(t, globalStaging, projectStaging+projectModel)
+		var stderr bytes.Buffer
+
+		err := runAsk(t.Context(), askOptions{}, "Why is the site slow?", unreachable, &bytes.Buffer{}, &stderr)
+
+		require.Error(t, err)
+		assert.Equal(t, "Using site staging and model claude-opus-5-5 from ./.wp-agent.yaml\n", stderr.String())
+	})
+	t.Run("--config leaves the project file out", func(t *testing.T) {
+		inProject(t, "", projectStaging)
+		explicit := filepath.Join(t.TempDir(), "config.yaml")
+		require.NoError(t, os.WriteFile(explicit, []byte(globalStaging), 0o600))
+		var stderr bytes.Buffer
+
+		err := runAudit(t.Context(), auditOptions{config: explicit, noLLM: true}, unreachable, &bytes.Buffer{}, &stderr)
+
+		require.Error(t, err)
+		assert.Empty(t, stderr.String())
+	})
+}
+
+func TestProjectFileUsageErrors(t *testing.T) {
+	inProject(t, globalStaging, projectStaging+"    wp_path: /usr/local/bin/wp\n")
+
+	code, stdout, stderr := runCLI(t.Context(), "audit", "--no-llm")
+
+	assert.Equal(t, 2, code)
+	assert.Empty(t, stdout)
+	assert.Contains(t, stderr, `.wp-agent.yaml: site "staging": wp_path is accepted only in the global config`)
+}
+
+// TestFlagsOverEnvironment checks flag > WP_AGENT_ variable. The order of the
+// variables and the files is tested in internal/config.
+func TestFlagsOverEnvironment(t *testing.T) {
+	t.Run("model and iterations", func(t *testing.T) {
+		for name, args := range map[string][]string{
+			"flags":     {"--model", "claude-opus-5-5", "--max-iterations", "2"},
+			"variables": nil,
+		} {
+			t.Run(name, func(t *testing.T) {
+				s := newStubSite(t)
+				if args == nil {
+					t.Setenv("WP_AGENT_MODEL", "claude-opus-5-5")
+					t.Setenv("WP_AGENT_MAX_ITERATIONS", "2")
+				} else {
+					t.Setenv("WP_AGENT_MODEL", "claude-other-model")
+					t.Setenv("WP_AGENT_MAX_ITERATIONS", "9")
+				}
+				api := newFakeClaude(t, toolUse(1, "list_plugins", `{}`), toolUse(2, "list_themes", `{}`))
+
+				code, stdout, stderr := runCLI(t.Context(), append([]string{"audit", "--config", s.config}, args...)...)
+
+				assert.Equal(t, 1, code, stderr)
+				require.Equal(t, 2, api.count())
+				assert.Equal(t, "claude-opus-5-5", api.request(0).Model)
+				assert.Contains(t, stdout, "\n  Incomplete: iteration limit. ")
+			})
+		}
+	})
+	t.Run("timeout", func(t *testing.T) {
+		for name, tc := range map[string]struct {
+			env  string
+			args []string
+		}{
+			"flag":     {"1h", []string{"--timeout", "30s"}},
+			"variable": {"30s", nil},
+		} {
+			t.Run(name, func(t *testing.T) {
+				s := newStubSite(t)
+				t.Setenv("WP_AGENT_TIMEOUT", tc.env)
+				api := newFakeClaude(t)
+
+				code, stdout, stderr := runCLI(t.Context(), append([]string{"audit", "--config", s.config}, tc.args...)...)
+
+				assert.Equal(t, 1, code, stderr)
+				assert.Zero(t, api.count())
+				assert.Contains(t, stdout, "less than 1 minute was left after the checks (timeout)")
+			})
+		}
+	})
+	t.Run("site", func(t *testing.T) {
+		s := newStubSite(t)
+		config, err := os.ReadFile(s.config)
+		require.NoError(t, err)
+		two := s.write("two.yaml", string(config)+"  other: {url: \"https://other.example.com\", transport: ssh, ssh: {host: other}, path: /srv/other}\n")
+
+		t.Setenv("WP_AGENT_SITE", "acme")
+		code, stdout, stderr := runCLI(t.Context(), "audit", "--no-llm", "--config", two)
+		assert.Equal(t, 1, code, stderr)
+		assert.True(t, strings.HasPrefix(stdout, "Audit of acme "), stdout)
+
+		t.Setenv("WP_AGENT_SITE", "nope")
+		code, stdout, stderr = runCLI(t.Context(), "audit", "--no-llm", "--config", two, "--site", "acme")
+		assert.Equal(t, 1, code, stderr)
+		assert.True(t, strings.HasPrefix(stdout, "Audit of acme "), stdout)
+	})
+}
+
+func TestEnvironmentUsageErrors(t *testing.T) {
+	tests := []struct{ name, value, want string }{
+		{"WP_AGENT_MODEL", "claude opus", `wp-agent: WP_AGENT_MODEL is "claude opus", but it must name a model`},
+		{"WP_AGENT_EFFORT", "extreme", `wp-agent: WP_AGENT_EFFORT is "extreme", but it must be one of`},
+		{"WP_AGENT_MAX_ITERATIONS", "2.5", `wp-agent: WP_AGENT_MAX_ITERATIONS is "2.5", but it must be a whole number of at least 2`},
+		{"WP_AGENT_TIMEOUT", "soon", `wp-agent: WP_AGENT_TIMEOUT is "soon", but it must be a duration greater than 0`},
+		{"WP_AGENT_SITE", "nope", `wp-agent: there is no site "nope" (from WP_AGENT_SITE) in `},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := newStubSite(t)
+			t.Setenv(tt.name, tt.value)
+
+			code, stdout, stderr := runCLI(t.Context(), "audit", "--no-llm", "--config", s.config)
+
+			assert.Equal(t, 2, code)
+			assert.Empty(t, stdout)
+			assert.True(t, strings.HasPrefix(stderr, tt.want), stderr)
+			assert.Empty(t, s.calls(), "nothing may connect before the usage is right")
+		})
+	}
+}

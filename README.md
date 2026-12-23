@@ -151,13 +151,13 @@ Claude answers a question about the site by calling the read-only tools it choos
 
 | Flag | Description |
 |---|---|
-| `--config string` | configuration file (default ~/.config/wp-agent/config.yaml) |
+| `--config string` | configuration file, read instead of ~/.config/wp-agent/config.yaml and ./.wp-agent.yaml |
 | `-h, --help` | help for audit or ask |
-| `--max-iterations int` | most model turns, at least 2 (default: limits.max_iterations in the configuration) |
-| `--model string` | Claude model that investigates or answers, such as claude-opus-5-5 (default: model.name in the configuration) |
-| `--site string` | site to audit or ask about; not needed when the configuration has only one |
+| `--max-iterations int` | most model turns, at least 2 (default: WP_AGENT_MAX_ITERATIONS, then limits.max_iterations in the configuration) |
+| `--model string` | Claude model that investigates or answers, such as claude-opus-5-5 (default: WP_AGENT_MODEL, then model.name in the configuration) |
+| `--site string` | site to audit or ask about (default: WP_AGENT_SITE); not needed when the configuration has only one |
 | `--strict-read-only` | don't refresh update data and don't load plugins or the theme |
-| `--timeout duration` | time limit, counted from when the connection is open, such as 90s or 10m (default: limits.timeout in the configuration) |
+| `--timeout duration` | time limit, counted from when the connection is open, such as 90s or 10m (default: WP_AGENT_TIMEOUT, then limits.timeout in the configuration) |
 | `--verbose` | log what happens to standard error |
 
 Only `audit` uses these two:
@@ -172,7 +172,7 @@ Only `audit` uses these two:
 
 ## Configuration
 
-wp-agent reads `~/.config/wp-agent/config.yaml` (`$XDG_CONFIG_HOME/wp-agent/config.yaml` when `XDG_CONFIG_HOME` is set), or the file given with `--config`. The file holds no secrets, and wp-agent refuses one that its group or others can write to. A site reached over SSH needs four keys:
+wp-agent reads the global file, `~/.config/wp-agent/config.yaml` (`$XDG_CONFIG_HOME/wp-agent/config.yaml` when `XDG_CONFIG_HOME` is set), and a project file, `.wp-agent.yaml` in the directory you run it from, when there is one. `--config` names a file that replaces both. The files hold no secrets, and wp-agent refuses one that its group or others can write to. A site reached over SSH needs four keys:
 
 ```yaml
 sites:
@@ -189,15 +189,24 @@ sites:
 | `model.name`, `model.effort` | The Claude model (default `claude-sonnet-5-5`) and its effort: `low`, `medium`, `high` (default), `xhigh` or `max` |
 | `limits.max_iterations`, `max_tokens`, `timeout` | Bounds for one run: 20 model turns, 200,000 tokens and 10 minutes by default |
 | `sites.<name>.url`, `transport`, `path` | The site's address, `ssh` (with `ssh.host`) or `docker` (with `docker.container`), and the WordPress directory |
-| `sites.<name>.notes` | Optional: a file of context for the model, inside the config file's directory, up to 16 KB |
-| `sites.<name>.wp_path`, `error_log` | Optional: where WP-CLI is installed, and the PHP error log |
-| `sites.<name>.http_auth` | Optional: the names of two environment variables that hold the basic-auth user and password |
+| `sites.<name>.notes` | Optional: a file of context for the model, inside the directory of the file that names it, up to 16 KB |
+| `sites.<name>.wp_path`, `error_log` | Optional, global file only: where WP-CLI is installed, and the PHP error log |
+| `sites.<name>.http_auth` | Optional, global file only: the names of two environment variables that hold the basic-auth user and password |
 
 [`config.example.yaml`](config.example.yaml) is commented line by line and includes the demo site.
 
+Flags come first, then the environment variables `WP_AGENT_MODEL`, `WP_AGENT_EFFORT`, `WP_AGENT_SITE`, `WP_AGENT_MAX_ITERATIONS` and `WP_AGENT_TIMEOUT`, then the project file, then the global file, then the defaults. Sites merge by name. wp-agent looks for `.wp-agent.yaml` in the working directory only, never in its parents.
+
+A project file can come from a cloned repository, so wp-agent treats it as untrusted:
+
+- It can't set `wp_path`, `error_log` or `http_auth`. Those stay in the global file.
+- A site it defines replaces the global site of the same name entirely, so it inherits no credentials.
+- It can lower the `limits` but not raise them above the global file's values, or the defaults. Flags and environment variables can.
+- When it defines the site in use, or names the model of a run that uses one, standard error says so before anything connects: `Using site staging and model claude-opus-5-5 from ./.wp-agent.yaml`.
+
 For the investigation and `ask`, set `ANTHROPIC_API_KEY`, or sign in with `ant auth login`. Without credentials, both stop with exit code 2 before they connect, and `audit` suggests `--no-llm`.
 
-The full reference, with the SSH details, is in [docs/configuration.md](docs/configuration.md).
+The full reference, with the project file and the SSH details, is in [docs/configuration.md](docs/configuration.md).
 
 ## How it works
 
@@ -266,7 +275,7 @@ Only the rules' findings count. A failed or incomplete investigation never chang
 - **Windows is untested.** Windows OpenSSH has no connection sharing, so wp-agent opens one connection per command there. That path is covered only by tests that pretend to be Windows. It has never run on a real Windows machine.
 - **OpenSSH 7.x is untested.** wp-agent is written for OpenSSH 7.6 or later and has been tried only with newer versions. It doesn't check the version: it only adds a hint when ssh refuses an option.
 - **The model's text can contain mistakes.** It can mistype a name, such as a function or an option it searched for, or take an inference further than its evidence goes. That is why everything the model writes is labeled as the model's, and why it never affects a finding's severity or the exit code: only the rules decide those.
-- **Only `claude-sonnet-5-5` has been run.** It made the sample above. Every real run so far was an audit or a question about the demo site. `--model` and `model.name` accept other model IDs, but those are untested. Whatever the model, the adapter always asks for server-side fallbacks and checks the tool schemas against Claude 5.5's limits for strict tool use.
+- **Only `claude-sonnet-5-5` has been run.** It made the sample above. Every real run so far was an audit or a question about the demo site. `--model`, `WP_AGENT_MODEL` and `model.name` accept other model IDs, but those are untested. Whatever the model, the adapter always asks for server-side fallbacks and checks the tool schemas against Claude 5.5's limits for strict tool use.
 - **On a multisite network, only the main site is audited.** The report says so.
 - **Some commercial plugin updates can be missed.** WP-CLI loads WordPress as a command-line run with no user logged in, so a plugin whose updater runs only in wp-admin, or only for a logged-in administrator, reports no update.
 
@@ -274,7 +283,7 @@ Only the rules' findings count. A failed or incomplete investigation never chang
 
 None of this exists in v0.1.0. Planned next:
 
-- **Configuration and automation:** `wp-agent init` to set up the first site interactively; JSON output (`--output json`); a project config (`./.wp-agent.yaml`) and `WP_AGENT_*` environment variables; a non-interactive mode; guides for adding a tool and a rule.
+- **Configuration and automation:** `wp-agent init` to set up the first site interactively; JSON output (`--output json`); a non-interactive mode; guides for adding a tool and a rule.
 - **Releases:** binaries for macOS, Linux and Windows built with GoReleaser, and a Homebrew tap.
 - **A first mutating tool:** `update_plugin` in `ask`, behind approval modes (`--approval read-only|confirm|auto`), with a confirmation that shows the site, the plugin and both versions.
 

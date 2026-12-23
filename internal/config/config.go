@@ -1,12 +1,15 @@
-// Package config loads the site configuration. The file lists the sites and
-// the model settings. It never holds a secret: HTTP basic auth is given as the
-// names of two environment variables, read only when the site is used.
+// Package config loads the site configuration: the global file, a project
+// file in the working directory and WP_AGENT_ environment variables. The files
+// list the sites and the model settings. They never hold a secret: HTTP basic
+// auth is given as the names of two environment variables, read only when the
+// site is used.
 package config
 
 import (
 	"fmt"
 	"io"
 	"os"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -23,14 +26,31 @@ const (
 // the model's context.
 const maxNotesSize = 16 * 1024
 
-// Config is a loaded and validated configuration.
+// Config is a loaded and validated configuration: the files merged, then the
+// environment applied.
 type Config struct {
 	Model  Model
 	Limits Limits
 	Sites  map[string]Site
 
-	path string // the file it came from, for error messages
+	files []string // the files it came from, for error messages
+	// site is WP_AGENT_SITE: the site when no name is given.
+	site string
+	// modelFromProject is whether the project file chose the model name.
+	modelFromProject bool
 }
+
+// modelName is what a model ID looks like, such as claude-opus-5-5.
+var modelName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]*$`)
+
+// ValidModelName reports whether name looks like a model ID, such as
+// claude-opus-5-5. --model, WP_AGENT_MODEL and model.name all take one.
+func ValidModelName(name string) bool { return modelName.MatchString(name) }
+
+// ModelFromProject reports whether the project file chose the model name,
+// which WP_AGENT_MODEL replaces. The command says so, because a cloned
+// repository can bring the project file.
+func (c Config) ModelFromProject() bool { return c.modelFromProject }
 
 // Model selects the model and how hard it thinks.
 type Model struct {
@@ -62,8 +82,13 @@ type Site struct {
 	Docker   Docker
 	HTTPAuth *HTTPAuth
 
-	dir string // the directory of the config file, the root for Notes
+	dir     string // the directory of the config file, the root for Notes
+	project bool   // whether the project file defines it
 }
+
+// FromProject reports whether the project file defines the site. It replaces
+// a global site of the same name entirely.
+func (s Site) FromProject() bool { return s.project }
 
 // SSH is the SSH transport. Host is an alias from ~/.ssh/config or user@host.
 type SSH struct{ Host string }
@@ -75,23 +100,28 @@ type Docker struct{ Container string }
 // a protected site.
 type HTTPAuth struct{ UsernameEnv, PasswordEnv string }
 
-// Site returns the named site. An empty name means the only site, and is an
-// error when there are none or several.
+// Site returns the named site. An empty name means the site that
+// WP_AGENT_SITE names, else the only site, and is an error when there are
+// none or several.
 func (c Config) Site(name string) (Site, error) {
 	names := c.siteNames()
+	where := strings.Join(c.files, " or ")
+	if len(names) == 0 {
+		return Site{}, fmt.Errorf("there are no sites in %s. Add one under \"sites:\"", where)
+	}
+	from := ""
+	if name == "" && c.site != "" {
+		name, from = c.site, " (from "+envSite+")"
+	}
 	if name == "" {
-		switch len(names) {
-		case 0:
-			return Site{}, fmt.Errorf("%s defines no sites. Add one under \"sites:\"", c.path)
-		case 1:
-			name = names[0]
-		default:
-			return Site{}, fmt.Errorf("%s defines several sites, so pick one with --site. Known sites: %s", c.path, strings.Join(names, ", "))
+		if len(names) > 1 {
+			return Site{}, fmt.Errorf("the configuration has several sites, so pick one with --site or %s. Known sites: %s", envSite, strings.Join(names, ", "))
 		}
+		name = names[0]
 	}
 	s, ok := c.Sites[name]
 	if !ok {
-		return Site{}, fmt.Errorf("there is no site %q in %s. Known sites: %s", name, c.path, strings.Join(names, ", "))
+		return Site{}, fmt.Errorf("there is no site %q%s in %s. Known sites: %s", name, from, where, strings.Join(names, ", "))
 	}
 	return s, nil
 }

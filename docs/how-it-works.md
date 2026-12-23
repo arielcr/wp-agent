@@ -131,7 +131,7 @@ Ports and adapters: each interface is declared in the package that uses it.
 | `internal/domain` | Findings, facts, reports and errors. It imports nothing from the project |
 | `internal/sanitize` | Masking, control characters and size limits |
 | `internal/format`, `internal/render` | Counts and sizes, and the text report and progress lines |
-| `internal/config` | Loading and validating the config file |
+| `internal/config` | Loading, validating and merging the config files and the `WP_AGENT_*` variables |
 | `internal/adapter/anthropic` | Claude, behind the loop's model interface |
 | `internal/adapter/sshexec`, `dockerexec`, `process` | Running commands over `ssh` or `docker exec` |
 | `internal/adapter/httpprobe` | The HTTP requests of `http_check` and `read_error_log` |

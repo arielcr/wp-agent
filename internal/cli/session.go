@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"os"
+	"strings"
 	"time"
 
 	"github.com/arielcr/wp-agent/internal/agent"
@@ -47,10 +49,11 @@ type session struct {
 
 // newSession loads the configuration, picks the site, checks the model and its
 // notes, builds the tools and opens the connection, in that order: nothing
-// connects before the usage is right. Every error it returns is an
-// *exitError. When it returns a session, the caller closes it.
+// connects before the usage is right. Flags come before what the configuration
+// says. Every error it returns is an *exitError. When it returns a session,
+// the caller closes it.
 func newSession(ctx context.Context, opts sessionOptions, wire wireFunc, stderr io.Writer) (*session, error) {
-	cfg, err := config.Load(opts.config)
+	cfg, err := loadConfig(opts.config)
 	if err != nil {
 		return nil, usageError(err)
 	}
@@ -58,14 +61,18 @@ func newSession(ctx context.Context, opts sessionOptions, wire wireFunc, stderr 
 	if err != nil {
 		return nil, usageError(err)
 	}
+	if opts.model != "" {
+		cfg.Model.Name = opts.model
+	}
+	modelFromProject := opts.useModel && opts.model == "" && cfg.ModelFromProject()
+	if line := projectNotice(site, cfg.Model.Name, modelFromProject); line != "" {
+		_, _ = fmt.Fprintln(stderr, line)
+	}
 	s := &session{site: site, stderr: stderr, color: useColor(stderr)}
 	// The model and its notes are checked before anything connects.
 	if opts.useModel {
 		if s.notes, err = site.ReadNotes(); err != nil {
 			return nil, usageError(err)
-		}
-		if opts.model != "" {
-			cfg.Model.Name = opts.model
 		}
 		if s.model, err = newModel(cfg.Model, opts.credentialsHint); err != nil {
 			return nil, usageError(err)
@@ -90,6 +97,39 @@ func newSession(ctx context.Context, opts sessionOptions, wire wireFunc, stderr 
 		return nil, incompleteError(err)
 	}
 	return s, nil
+}
+
+// loadConfig loads the file of --config, or the global file and the project
+// file of the working directory, with the WP_AGENT_ variables on top.
+func loadConfig(explicit string) (config.Config, error) {
+	opts := config.Options{Explicit: explicit, Env: os.Getenv}
+	if explicit == "" {
+		wd, err := os.Getwd()
+		if err != nil {
+			return config.Config{}, fmt.Errorf("can't find the working directory, where %s is looked up: %w. Pass a file with --config", config.ProjectFile, err)
+		}
+		opts.WorkDir = wd
+	}
+	return config.Load(opts)
+}
+
+// projectNotice is the line that says what the project file chose for this
+// run: the site, when the project file defines it, and the model, when the
+// project file named it and the run uses it. A project file can come from a
+// cloned repository, so it can't send a run elsewhere without the user seeing
+// it. The line is "" when the project file chose neither.
+func projectNotice(site config.Site, model string, modelFromProject bool) string {
+	var chosen []string
+	if site.FromProject() {
+		chosen = append(chosen, "site "+site.Name)
+	}
+	if modelFromProject {
+		chosen = append(chosen, "model "+model)
+	}
+	if len(chosen) == 0 {
+		return ""
+	}
+	return "Using " + strings.Join(chosen, " and ") + " from ./" + config.ProjectFile
 }
 
 // close closes the connection and prints why when that fails. It doesn't need

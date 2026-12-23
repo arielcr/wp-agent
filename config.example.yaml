@@ -5,6 +5,12 @@
 # whose names you give here. Keep the file writable only by you: it chooses
 # programs and files on your servers. A symlink to the file is fine: the checks
 # apply to the real file and its directory, and notes are found next to it.
+#
+# A project file, .wp-agent.yaml in the directory you run wp-agent from, can
+# add sites and lower the limits. It can come from a cloned repository, so it
+# can't set wp_path, error_log or http_auth, or raise a limit. WP_AGENT_MODEL,
+# WP_AGENT_EFFORT, WP_AGENT_SITE, WP_AGENT_MAX_ITERATIONS and WP_AGENT_TIMEOUT
+# override both files. See docs/configuration.md.
 
 # The effort is high by default, because at medium claude-sonnet-5-5 tended
 # to submit its report after one round of tools.
@@ -12,8 +18,9 @@ model:
   name: claude-sonnet-5-5   # claude-opus-5-5 is available too
   effort: high              # low, medium, high, xhigh or max
 
-# Bounds for one run. max_iterations must be at least 2, max_tokens at least
-# 1024 (with less, no model call is made) and timeout greater than 0.
+# Bounds for one run. max_iterations must be a whole number of at least 2,
+# max_tokens one of at least 1024 (with less, no model call is made) and timeout
+# greater than 0.
 #
 # max_tokens counts input, output and cache writes, but not cache reads. It is
 # checked before each call, and a call may write only what is left of it. A
@@ -35,9 +42,10 @@ sites:
       host: example-staging # an alias from ~/.ssh/config, or user@host
     path: /var/www/html     # the WordPress directory on the server
     notes: notes/staging.md # optional context for the model, inside this file's directory, up to 16 KB
-    wp_path: /usr/local/bin/wp          # optional: where WP-CLI is installed
-    error_log: /var/log/php/staging.log # optional: the PHP error log
-    http_auth:              # optional: for a site behind basic auth
+    # These three are optional, and accepted only in this global file.
+    wp_path: /usr/local/bin/wp          # where WP-CLI is installed
+    error_log: /var/log/php/staging.log # the PHP error log
+    http_auth:              # for a site behind basic auth
       username_env: STAGING_USER        # names of environment variables,
       password_env: STAGING_PASSWORD    # never the values
 

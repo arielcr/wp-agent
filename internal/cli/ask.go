@@ -61,13 +61,13 @@ Exit codes:
 		},
 	}
 	f := cmd.Flags()
-	f.StringVar(&opts.site, "site", "", "site to ask about; not needed when the configuration has only one")
-	f.StringVar(&opts.config, "config", "", "configuration file (default ~/.config/wp-agent/config.yaml)")
-	f.StringVar(&opts.model, "model", "", "Claude model that answers, such as claude-opus-5-5 (default: model.name in the configuration)")
-	f.IntVar(&opts.maxIterations, "max-iterations", 0, "most model turns, at least 2 (default: limits.max_iterations in the configuration)")
+	f.StringVar(&opts.site, "site", "", "site to ask about (default: WP_AGENT_SITE); not needed when the configuration has only one")
+	f.StringVar(&opts.config, "config", "", configFlagHelp)
+	f.StringVar(&opts.model, "model", "", "Claude model that answers, such as claude-opus-5-5 (default: WP_AGENT_MODEL, then model.name in the configuration)")
+	f.IntVar(&opts.maxIterations, "max-iterations", 0, "most model turns, at least 2 (default: WP_AGENT_MAX_ITERATIONS, then limits.max_iterations in the configuration)")
 	f.Var(&opts.failOn, "fail-on", "accepted and ignored, so a command line can be shared with audit: ask's exit code depends only on whether there is an answer")
 	f.BoolVar(&opts.strictReadOnly, "strict-read-only", false, "don't refresh update data and don't load plugins or the theme")
-	f.DurationVar(&opts.timeout, "timeout", 0, "time limit, counted from when the connection is open, such as 90s or 10m (default: limits.timeout in the configuration)")
+	f.DurationVar(&opts.timeout, "timeout", 0, "time limit, counted from when the connection is open, such as 90s or 10m (default: WP_AGENT_TIMEOUT, then limits.timeout in the configuration)")
 	f.BoolVar(&opts.verbose, "verbose", false, "log what happens to standard error")
 	return cmd
 }

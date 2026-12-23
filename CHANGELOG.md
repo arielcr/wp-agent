@@ -4,10 +4,16 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+
+- A project file, `.wp-agent.yaml` in the working directory (never its parents), and the variables `WP_AGENT_MODEL`, `WP_AGENT_EFFORT`, `WP_AGENT_SITE`, `WP_AGENT_MAX_ITERATIONS` and `WP_AGENT_TIMEOUT`. Flags come first, then the variables, the project file, the global file and the defaults. Sites merge by name. `--config` replaces both files. An invalid variable is a usage error that names it.
+- The project file is treated as untrusted, because it can come from a cloned repository. It can't set `wp_path`, `error_log` or `http_auth`. Its sites replace global sites of the same name entirely. It can lower `limits` but not raise them above the global file's values, or the defaults. When it defines the site in use, or names the model of a run that uses one, standard error says so in one line before anything connects.
+
 ### Changed
 
 - `wp-agent --help` opens with the tagline, "An AI agent for WordPress sites, written in Go.", and says what `audit` and `ask` do.
 - `slow-ttfb` and `security-headers` say when the home page was requested with the site's `http_auth`: caches usually skip authenticated requests, so a slow first byte may not be what visitors get. Both stay at info.
+- `model.name` in a config file must look like a model ID, as `--model` already did.
 - On WP-CLI 3.x, `list_plugins` asks WP-CLI why an update is unavailable. When the update comes with no file to install it from ("Update file not provided"), the blocked-update finding says so as a fact, with the usual cause, a premium license that isn't active on the site, instead of naming it only as a likely cause. WP-CLI 2.12 and 2.10 work as before.
 
 ### Fixed

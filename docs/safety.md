@@ -51,7 +51,8 @@ Sanitizing is pattern-based, so it can't catch what it doesn't recognize. If a s
 
 ## What stays on your machine
 
-- **The config file never holds a secret.** Basic-auth passwords come from environment variables that the file names.
+- **The config files never hold a secret.** Basic-auth passwords come from environment variables that the global file names.
+- **A project file is untrusted.** `.wp-agent.yaml` in the working directory can come from a cloned repository, so it can't set `wp_path`, `error_log` or `http_auth`, can't raise a limit, and inherits nothing from a global site of the same name. When it chooses the site or the model, standard error says so before anything connects. See [The project file](configuration.md#the-project-file).
 - **ssh and docker don't get your secrets.** They run without any `ANTHROPIC_*` or `WP_AGENT_*` variable and without the variables named in `http_auth`, so a `SendEnv` in your SSH configuration can't pass them to the host.
 - **Basic-auth credentials go only to the site's own host.** A redirect that leaves the site is reported, not followed.
 - **wp-agent writes no files of its own,** except a private temporary directory for the SSH connection's socket, which it removes at the end of the run. The report goes to standard output.
@@ -71,7 +72,7 @@ The last three ran on an earlier version of the demo site, before its planted pr
 
 ### Limits
 
-Three limits bound a run: `max_iterations`, `max_tokens` and `timeout`, in the config's `limits` section, or with `--max-iterations` and `--timeout`. When a limit is close, with one turn left, 90% of the tokens used or 10% of the time left, the model is told to submit its report. If a run still ends early, the report keeps every rule finding and says the investigation is incomplete, and why.
+Three limits bound a run: `max_iterations`, `max_tokens` and `timeout`, in the config's `limits` section. `WP_AGENT_MAX_ITERATIONS` and `WP_AGENT_TIMEOUT` override `max_iterations` and `timeout`, and `--max-iterations` and `--timeout` override the variables. A project file can lower the limits but not raise them. When a limit is close, with one turn left, 90% of the tokens used or 10% of the time left, the model is told to submit its report. If a run still ends early, the report keeps every rule finding and says the investigation is incomplete, and why.
 
 `max_tokens` counts input, output and cache writes, but not cache reads. It is checked before each call: once it is used up, or less than 1,024 tokens of it are left, no call is made. A call may write only what is left of it, and at most 32,000 tokens. A call's new input, the tool results and history written to the cache, is known only after the call, so a run can still pass `max_tokens` by that much, or by more after a declined request: see below.
 

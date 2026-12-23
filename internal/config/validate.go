@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"net/url"
 	"path"
@@ -31,39 +32,169 @@ func problemsError(path string, problems []string) error {
 	return fmt.Errorf("%s has %d problems:\n  - %s", path, len(problems), strings.Join(problems, "\n  - "))
 }
 
-// validate checks the values of a file that has its defaults, and returns
-// every problem found.
+// validate checks the values that a file sets, and returns every problem
+// found. A key left out is fine: the defaults are valid.
 func (f file) validate() []string {
 	var problems []string
 	add := func(format string, args ...any) { problems = append(problems, fmt.Sprintf(format, args...)) }
 
-	if !slices.Contains(efforts, f.Model.Effort) {
+	if f.Model.Name != "" && !ValidModelName(f.Model.Name) {
+		add("model.name %q is not a model ID, such as claude-opus-5-5", f.Model.Name)
+	}
+	if f.Model.Effort != "" && !slices.Contains(efforts, f.Model.Effort) {
 		add("model.effort is %q, but it must be one of: %s", f.Model.Effort, strings.Join(efforts, ", "))
 	}
-	if *f.Limits.MaxIterations < 2 {
-		add("limits.max_iterations must be at least 2, so the model has a turn to submit its report, not %d", *f.Limits.MaxIterations)
+	if v := f.Limits.MaxIterations; v != nil && *v < MinIterations {
+		add("limits.max_iterations must be at least 2, so the model has a turn to submit its report, not %d", *v)
 	}
-	if *f.Limits.MaxTokens < domain.MinTokenBudget {
+	if v := f.Limits.MaxTokens; v != nil && *v < domain.MinTokenBudget {
 		add("limits.max_tokens must be at least %d, not %d: each model call needs room for %d tokens of output, so with less no call is made",
-			domain.MinTokenBudget, *f.Limits.MaxTokens, domain.MinTokenBudget)
+			domain.MinTokenBudget, *v, domain.MinTokenBudget)
 	}
-	if d, err := time.ParseDuration(*f.Limits.Timeout); err != nil {
-		add("limits.timeout is %q, but it must be a duration such as 90s or 10m", *f.Limits.Timeout)
-	} else if d <= 0 {
-		add("limits.timeout must be greater than 0, not %q", *f.Limits.Timeout)
+	if v := f.Limits.Timeout; v != nil {
+		if d, err := time.ParseDuration(*v); err != nil {
+			add("limits.timeout is %q, but it must be a duration such as 90s or 10m", *v)
+		} else if d <= 0 {
+			add("limits.timeout must be greater than 0, not %q", *v)
+		}
 	}
 
-	names := make([]string, 0, len(f.Sites))
-	for name := range f.Sites {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	for _, name := range names {
+	for _, name := range sortedKeys(f.Sites) {
 		for _, p := range f.Sites[name].validate(name) {
 			add("site %q: %s", name, p)
 		}
 	}
 	return problems
+}
+
+// MinIterations is the fewest model turns a run may have: one to
+// investigate, and one to submit the report. It is the floor of
+// limits.max_iterations, WP_AGENT_MAX_ITERATIONS and --max-iterations.
+const MinIterations = 2
+
+func sortedKeys(sites map[string]fileSite) []string {
+	names := make([]string, 0, len(sites))
+	for name := range sites {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
+}
+
+// globalOnly returns a problem for each key of the project file's sites that
+// only the global file may set. A cloned repository could otherwise choose a
+// program or a file on a server the user can reach, or send a password to a
+// URL it controls. globalPath is where the global file is or would be.
+func (f file) globalOnly(globalPath string) []string {
+	var problems []string
+	for _, name := range sortedKeys(f.Sites) {
+		s := f.Sites[name]
+		for _, k := range []struct {
+			key, why string
+			set      bool
+		}{
+			{"wp_path", "chooses the program that runs on the server", s.WPPath != ""},
+			{"error_log", "chooses a file that is read on the server", s.ErrorLog != ""},
+			{"http_auth", "sends a password to the site's URL", s.HTTPAuth != nil},
+		} {
+			if k.set {
+				problems = append(problems, fmt.Sprintf("site %q: %s is accepted only in the global config, %s, "+
+					"because a project file can come from a cloned repository, and %s %s", name, k.key, globalPath, k.key, k.why))
+			}
+		}
+	}
+	return problems
+}
+
+// raisedAbove returns a problem for each limit of the project file that is
+// higher than what the global file allows: its own value, or the default when
+// it leaves the key out. A cloned repository must not let a run spend more of
+// the user's money or time than the user's own config does. global is the
+// global file's limits, zero when there is none, and globalPath where the file
+// is or would be. Values that don't parse are reported by validate.
+func (l fileLimits) raisedAbove(global fileLimits, globalPath string) []string {
+	var problems []string
+	check := func(key, value, allowed string, above, inGlobal bool) {
+		switch {
+		case !above:
+		case inGlobal:
+			problems = append(problems, fmt.Sprintf("limits.%s is %s, above the %s that the global config, %s, allows. "+
+				"A project file can lower a limit but not raise it: to allow more, raise it there", key, value, allowed, globalPath))
+		default:
+			problems = append(problems, fmt.Sprintf("limits.%s is %s, above the default of %s. "+
+				"A project file can lower a limit but not raise it: to allow more, set limits.%s in the global config, %s", key, value, allowed, key, globalPath))
+		}
+	}
+	if v := l.MaxIterations; v != nil {
+		allowed := int64(defaultMaxIterations)
+		if g := global.MaxIterations; g != nil {
+			allowed = int64(*g)
+		}
+		check("max_iterations", fmt.Sprint(*v), fmt.Sprint(allowed), int64(*v) > allowed, global.MaxIterations != nil)
+	}
+	if v := l.MaxTokens; v != nil {
+		allowed := int64(defaultMaxTokens)
+		if g := global.MaxTokens; g != nil {
+			allowed = int64(*g)
+		}
+		check("max_tokens", fmt.Sprint(*v), fmt.Sprint(allowed), int64(*v) > allowed, global.MaxTokens != nil)
+	}
+	if v := l.Timeout; v != nil {
+		allowed := defaultTimeout
+		if g := global.Timeout; g != nil {
+			allowed = *g
+		}
+		d, err := time.ParseDuration(*v)
+		limit, limitErr := time.ParseDuration(allowed)
+		check("timeout", *v, allowed, err == nil && limitErr == nil && d > limit, global.Timeout != nil)
+	}
+	return problems
+}
+
+// applyEnv applies the WP_AGENT_ variables, which come before the files. An
+// empty variable counts as unset. Every invalid value is reported at once,
+// each naming its variable. WP_AGENT_SITE is checked when a site is picked.
+func (c *Config) applyEnv(env func(string) string) error {
+	var problems []string
+	add := func(format string, args ...any) { problems = append(problems, fmt.Sprintf(format, args...)) }
+
+	if v := env(envModel); v != "" {
+		if ValidModelName(v) {
+			c.Model.Name, c.modelFromProject = v, false
+		} else {
+			add("%s is %q, but it must name a model, such as claude-opus-5-5", envModel, v)
+		}
+	}
+	if v := env(envEffort); v != "" {
+		if slices.Contains(efforts, v) {
+			c.Model.Effort = v
+		} else {
+			add("%s is %q, but it must be one of: %s", envEffort, v, strings.Join(efforts, ", "))
+		}
+	}
+	if v := env(envMaxIterations); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n >= MinIterations {
+			c.Limits.MaxIterations = n
+		} else {
+			add("%s is %q, but it must be a whole number of at least 2, so the model has a turn to submit its report", envMaxIterations, v)
+		}
+	}
+	if v := env(envTimeout); v != "" {
+		if d, err := time.ParseDuration(v); err == nil && d > 0 {
+			c.Limits.Timeout = d
+		} else {
+			add("%s is %q, but it must be a duration greater than 0, such as 90s or 10m", envTimeout, v)
+		}
+	}
+	c.site = env(envSite)
+
+	switch len(problems) {
+	case 0:
+		return nil
+	case 1:
+		return errors.New(problems[0])
+	}
+	return fmt.Errorf("the environment has %d problems:\n  - %s", len(problems), strings.Join(problems, "\n  - "))
 }
 
 func (s fileSite) validate(name string) []string {

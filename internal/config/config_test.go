@@ -37,7 +37,7 @@ func writeConfig(t *testing.T, content string) string {
 
 func loadString(t *testing.T, content string) (Config, error) {
 	t.Helper()
-	return Load(writeConfig(t, content))
+	return Load(Options{Explicit: writeConfig(t, content)})
 }
 
 // isolateHome keeps a test away from the real user configuration.
@@ -51,7 +51,7 @@ func isolateHome(t *testing.T) (home, xdg string) {
 }
 
 func TestLoad_example(t *testing.T) {
-	cfg, err := Load(filepath.Join("..", "..", "config.example.yaml"))
+	cfg, err := Load(Options{Explicit: filepath.Join("..", "..", "config.example.yaml")})
 	require.NoError(t, err)
 
 	assert.Equal(t, "claude-sonnet-5-5", cfg.Model.Name)
@@ -130,7 +130,7 @@ func TestLoad_yamlErrors(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			path := writeConfig(t, tt.content)
-			_, err := Load(path)
+			_, err := Load(Options{Explicit: path})
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), path)
 			for _, want := range tt.want {
@@ -159,7 +159,7 @@ func TestLoad_oneDocument(t *testing.T) {
 	for _, tt := range refused {
 		t.Run(tt.name, func(t *testing.T) {
 			path := writeConfig(t, tt.content)
-			_, err := Load(path)
+			_, err := Load(Options{Explicit: path})
 			require.Error(t, err)
 			assert.Equal(t, fmt.Sprintf("%s:%d: the file has more than one YAML document, and a config file holds one. "+
 				"Merge them, or remove all but one", path, tt.line), err.Error())
@@ -235,6 +235,8 @@ func TestLoad_invalid(t *testing.T) {
 		{"iterations a float", "limits:\n  max_iterations: 3.0\n", "limits.max_iterations must be a whole number"},
 		{"iterations quoted", "limits:\n  max_iterations: '3'\n", "limits.max_iterations must be a whole number"},
 		{"tokens not whole", "limits:\n  max_tokens: 1.5e5\n", ":2: limits.max_tokens must be a whole number, such as 200000, not 1.5e5"},
+		{"model name", "model:\n  name: 'claude opus'\n", `model.name "claude opus" is not a model ID, such as claude-opus-5-5`},
+		{"model name escape", "model:\n  name: \"claude\\e[31m\"\n", "model.name"},
 		{"tokens zero", "limits:\n  max_tokens: 0\n", "max_tokens"},
 		{
 			"tokens under one call's room", fmt.Sprintf("limits:\n  max_tokens: %d\n", domain.MinTokenBudget-1),
@@ -248,7 +250,7 @@ func TestLoad_invalid(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			path := writeConfig(t, tt.content)
-			_, err := Load(path)
+			_, err := Load(Options{Explicit: path})
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), path)
 			assert.Contains(t, err.Error(), tt.want)
@@ -288,7 +290,7 @@ sites:
   b:
     url: https://example.com
 `)
-	_, err := Load(path)
+	_, err := Load(Options{Explicit: path})
 	require.Error(t, err)
 
 	msg := err.Error()
@@ -310,7 +312,7 @@ func TestLoad_global(t *testing.T) {
 		require.NoError(t, os.MkdirAll(dir, 0o700))
 		require.NoError(t, os.WriteFile(filepath.Join(dir, "config.yaml"), []byte(minimalSite), 0o600))
 
-		cfg, err := Load("")
+		cfg, err := Load(Options{Env: os.Getenv})
 		require.NoError(t, err)
 		assert.Contains(t, cfg.Sites, "demo")
 	})
@@ -322,21 +324,21 @@ func TestLoad_global(t *testing.T) {
 		require.NoError(t, os.MkdirAll(dir, 0o700))
 		require.NoError(t, os.WriteFile(filepath.Join(dir, "config.yaml"), []byte(minimalSite), 0o600))
 
-		_, err := Load("")
+		_, err := Load(Options{Env: os.Getenv})
 		require.NoError(t, err)
 	})
 
 	t.Run("ignores a relative XDG_CONFIG_HOME", func(t *testing.T) {
 		home, _ := isolateHome(t)
 		t.Setenv("XDG_CONFIG_HOME", "relative/dir")
-		_, err := Load("")
+		_, err := Load(Options{Env: os.Getenv})
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), filepath.Join(home, ".config", "wp-agent", "config.yaml"))
 	})
 
 	t.Run("missing file says where it should be", func(t *testing.T) {
 		_, xdg := isolateHome(t)
-		_, err := Load("")
+		_, err := Load(Options{Env: os.Getenv})
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), filepath.Join(xdg, "wp-agent", "config.yaml"))
 		assert.Contains(t, err.Error(), "config.example.yaml")
@@ -345,7 +347,7 @@ func TestLoad_global(t *testing.T) {
 
 func TestLoad_missingExplicitFile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "nope.yaml")
-	_, err := Load(path)
+	_, err := Load(Options{Explicit: path})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), path)
 }
@@ -358,14 +360,14 @@ func TestLoad_refusesWritableByOthers(t *testing.T) {
 		path := writeConfig(t, minimalSite)
 		require.NoError(t, os.Chmod(path, mode))
 
-		_, err := Load(path)
+		_, err := Load(Options{Explicit: path})
 		require.Error(t, err, mode.String())
 		assert.Contains(t, err.Error(), "chmod go-w "+path)
 	}
 
 	path := writeConfig(t, minimalSite)
 	require.NoError(t, os.Chmod(path, 0o644)) //nolint:gosec // Testing that this mode is accepted.
-	_, err := Load(path)
+	_, err := Load(Options{Explicit: path})
 	require.NoError(t, err, "readable by others is fine")
 }
 
@@ -390,7 +392,7 @@ func TestConfig_Site(t *testing.T) {
 		require.NoError(t, err)
 		_, err = cfg.Site("")
 		require.Error(t, err)
-		assert.Contains(t, err.Error(), "so pick one with --site. Known sites: demo, staging")
+		assert.Contains(t, err.Error(), "so pick one with --site or WP_AGENT_SITE. Known sites: demo, staging")
 	})
 	t.Run("empty name with no sites", func(t *testing.T) {
 		cfg, err := loadString(t, "")
@@ -482,7 +484,7 @@ func TestSite_Credentials(t *testing.T) {
 func notesSite(t *testing.T, notes string) (Site, string) {
 	t.Helper()
 	path := writeConfig(t, "sites:\n  s:\n    url: http://localhost\n    transport: docker\n    docker:\n      container: c\n    path: /srv\n    notes: '"+notes+"'\n")
-	cfg, err := Load(path)
+	cfg, err := Load(Options{Explicit: path})
 	require.NoError(t, err)
 	s, err := cfg.Site("s")
 	require.NoError(t, err)

@@ -21,7 +21,21 @@ import (
 // maxFileSize is the largest config file we read.
 const maxFileSize = 1 << 20
 
-// Defaults, used for every key the file leaves out. The effort is high
+// ProjectFile is the name of the project file. It is looked up in the working
+// directory only, never in its parents.
+const ProjectFile = ".wp-agent.yaml"
+
+// The environment variables that come before the files. Only flags come
+// before them.
+const (
+	envModel         = "WP_AGENT_MODEL"
+	envEffort        = "WP_AGENT_EFFORT"
+	envSite          = "WP_AGENT_SITE"
+	envMaxIterations = "WP_AGENT_MAX_ITERATIONS"
+	envTimeout       = "WP_AGENT_TIMEOUT"
+)
+
+// Defaults, used for every key the files leave out. The effort is high
 // because at medium claude-sonnet-5-5 tended to submit its report after one
 // round of tools.
 const (
@@ -29,7 +43,7 @@ const (
 	defaultEffort        = "high"
 	defaultMaxIterations = 20
 	defaultMaxTokens     = 200_000
-	defaultTimeout       = 10 * time.Minute
+	defaultTimeout       = "10m"
 )
 
 // file is the YAML document as written. Pointers tell a key that is absent
@@ -121,37 +135,83 @@ func (e *nodeError) Error() string          { return e.msg }
 func (e *nodeError) GetMessage() string     { return e.msg }
 func (e *nodeError) GetToken() *token.Token { return e.tok }
 
-// Load reads and validates one config file. An empty path means the global
-// file. A config that is a symlink is followed: notes are relative to the real
-// file's directory. Environment variables and notes files are not checked here, because
-// other sites may be fine: they are checked when a site is used.
-func Load(path string) (Config, error) {
-	if path == "" {
+// Options say where Load finds the configuration.
+type Options struct {
+	// Explicit is the file of --config. It replaces both the global and the
+	// project file, and counts as the global file, so it may hold every key.
+	Explicit string
+	// WorkDir is the directory where the project file is looked up. Its
+	// parents are not. Empty means no project file.
+	WorkDir string
+	// Env reads an environment variable, as os.Getenv does. Load reads none
+	// without it: the WP_AGENT_ variables and XDG_CONFIG_HOME come from here.
+	Env func(string) string
+}
+
+// source is one config file, read and checked.
+type source struct {
+	path string // as given, for messages
+	dir  string // the directory of the real file: the root of its notes
+	f    file
+}
+
+// Load reads, checks and merges the configuration. The WP_AGENT_ variables
+// come first, then the project file, then the global file, then the defaults.
+// Sites merge by name: a project site replaces the global site of the same
+// name entirely.
+//
+// The project file can come from a cloned repository, so it may not set
+// wp_path, error_log or http_auth, and may lower a limit but not raise it.
+// The global file is optional when a project file exists.
+//
+// A config that is a symlink is followed: notes are relative to the real
+// file's directory. The variables of http_auth and the notes files are not
+// checked here, because other sites may be fine: they are checked when a
+// site is used.
+func Load(opts Options) (Config, error) {
+	env := opts.Env
+	if env == nil {
+		env = func(string) string { return "" }
+	}
+	globalPath := opts.Explicit
+	if globalPath == "" {
 		var err error
-		if path, err = globalPath(); err != nil {
+		if globalPath, err = defaultGlobalPath(env); err != nil {
 			return Config{}, err
 		}
 	}
-	data, dir, err := readFile(path)
+	projectPath, err := findProject(opts)
 	if err != nil {
 		return Config{}, err
 	}
-	f, err := parse(path, data)
+
+	global, err := load(globalPath)
+	var missing *missingFileError
+	if errors.As(err, &missing) && projectPath != "" {
+		global, err = nil, nil // the project file alone, under the defaults
+	}
 	if err != nil {
 		return Config{}, err
 	}
-	f.applyDefaults()
-	if problems := f.validate(); len(problems) > 0 {
-		return Config{}, problemsError(path, problems)
+	var project *source
+	if projectPath != "" {
+		if project, err = loadProject(projectPath, global, globalPath); err != nil {
+			return Config{}, err
+		}
 	}
-	return f.config(path, dir), nil
+
+	cfg := merge(global, project)
+	if err := cfg.applyEnv(env); err != nil {
+		return Config{}, err
+	}
+	return cfg, nil
 }
 
-// globalPath is $XDG_CONFIG_HOME/wp-agent/config.yaml, or
+// defaultGlobalPath is $XDG_CONFIG_HOME/wp-agent/config.yaml, or
 // ~/.config/wp-agent/config.yaml when that is unset or relative. It is the
 // same on every system, macOS and Windows included.
-func globalPath() (string, error) {
-	base := os.Getenv("XDG_CONFIG_HOME")
+func defaultGlobalPath(env func(string) string) (string, error) {
+	base := env("XDG_CONFIG_HOME")
 	if !filepath.IsAbs(base) {
 		home, err := os.UserHomeDir()
 		if err != nil {
@@ -160,6 +220,72 @@ func globalPath() (string, error) {
 		base = filepath.Join(home, ".config")
 	}
 	return filepath.Join(base, "wp-agent", "config.yaml"), nil
+}
+
+// findProject returns the path of the project file, or "" when there is
+// none or --config was given.
+func findProject(opts Options) (string, error) {
+	if opts.Explicit != "" || opts.WorkDir == "" {
+		return "", nil
+	}
+	path := filepath.Join(opts.WorkDir, ProjectFile)
+	if _, err := os.Lstat(path); errors.Is(err, fs.ErrNotExist) {
+		return "", nil
+	} else if err != nil {
+		return "", fmt.Errorf("can't read the project file %s: %w", path, err)
+	}
+	return path, nil
+}
+
+// load reads, parses and checks the global file, or the file of --config.
+func load(path string) (*source, error) {
+	data, dir, err := readFile(path)
+	if err != nil {
+		return nil, err
+	}
+	f, err := parse(path, data)
+	if err != nil {
+		return nil, err
+	}
+	if problems := f.validate(); len(problems) > 0 {
+		return nil, problemsError(path, problems)
+	}
+	return &source{path: path, dir: dir, f: f}, nil
+}
+
+// loadProject reads, parses and checks the project file. global is the
+// global file, nil when there is none, and globalPath where it is or would be.
+func loadProject(path string, global *source, globalPath string) (*source, error) {
+	data, dir, err := readFile(path)
+	var missing *missingFileError
+	if errors.As(err, &missing) {
+		return nil, fmt.Errorf("the project file %s is a symlink to a file that doesn't exist", path)
+	}
+	if err != nil {
+		return nil, err
+	}
+	f, err := parse(path, data)
+	if err != nil {
+		return nil, err
+	}
+	problems := f.validate()
+	problems = append(problems, f.globalOnly(globalPath)...)
+	var allowed fileLimits
+	if global != nil {
+		allowed = global.f.Limits
+	}
+	problems = append(problems, f.Limits.raisedAbove(allowed, globalPath)...)
+	if len(problems) > 0 {
+		return nil, problemsError(path, problems)
+	}
+	return &source{path: path, dir: dir, f: f}, nil
+}
+
+// missingFileError is a config file that isn't there.
+type missingFileError struct{ path string }
+
+func (e *missingFileError) Error() string {
+	return fmt.Sprintf("there is no config file at %s. Copy config.example.yaml there and edit it, or pass another file with --config", e.path)
 }
 
 // readFile reads the file and returns its content with the directory of the
@@ -177,7 +303,7 @@ func readFile(path string) (data []byte, dir string, err error) {
 	target, err := filepath.EvalSymlinks(path)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
-			return nil, "", fmt.Errorf("there is no config file at %s. Copy config.example.yaml there and edit it, or pass another file with --config", path)
+			return nil, "", &missingFileError{path: path}
 		}
 		return nil, "", fmt.Errorf("can't read the config file %s: %w", path, err)
 	}
@@ -310,25 +436,43 @@ func yamlError(path string, err error) error {
 	return fmt.Errorf("%s: %w", path, err)
 }
 
-func (f *file) applyDefaults() {
-	if f.Model.Name == "" {
-		f.Model.Name = defaultModel
+// merge returns the configuration of the files: the defaults, then the
+// global file's values, then the project file's. Either may be nil. Every
+// value is known to be valid.
+func merge(global, project *source) Config {
+	c := Config{
+		Model:  Model{Name: defaultModel, Effort: defaultEffort},
+		Limits: Limits{MaxIterations: defaultMaxIterations, MaxTokens: defaultMaxTokens},
+		Sites:  map[string]Site{},
 	}
-	if f.Model.Effort == "" {
-		f.Model.Effort = defaultEffort
+	c.Limits.Timeout, _ = time.ParseDuration(defaultTimeout)
+	for _, s := range []*source{global, project} {
+		if s == nil {
+			continue
+		}
+		c.files = append(c.files, s.path)
+		if s.f.Model.Name != "" {
+			c.Model.Name = s.f.Model.Name
+			c.modelFromProject = s == project
+		}
+		if s.f.Model.Effort != "" {
+			c.Model.Effort = s.f.Model.Effort
+		}
+		l := s.f.Limits
+		if l.MaxIterations != nil {
+			c.Limits.MaxIterations = clampInt(int64(*l.MaxIterations))
+		}
+		if l.MaxTokens != nil {
+			c.Limits.MaxTokens = int64(*l.MaxTokens)
+		}
+		if l.Timeout != nil {
+			c.Limits.Timeout, _ = time.ParseDuration(*l.Timeout)
+		}
+		for name, site := range s.f.Sites {
+			c.Sites[name] = site.site(name, s.dir, s == project)
+		}
 	}
-	if f.Limits.MaxIterations == nil {
-		v := maxIterations(defaultMaxIterations)
-		f.Limits.MaxIterations = &v
-	}
-	if f.Limits.MaxTokens == nil {
-		v := maxTokens(defaultMaxTokens)
-		f.Limits.MaxTokens = &v
-	}
-	if f.Limits.Timeout == nil {
-		v := defaultTimeout.String()
-		f.Limits.Timeout = &v
-	}
+	return c
 }
 
 // clampInt converts v to an int, which is smaller on 32-bit systems.
@@ -342,40 +486,27 @@ func clampInt(v int64) int {
 	return int(v)
 }
 
-// config converts a validated file. The timeout is known to parse.
-func (f file) config(path, dir string) Config {
-	timeout, _ := time.ParseDuration(*f.Limits.Timeout)
-	c := Config{
-		Model: Model{Name: f.Model.Name, Effort: f.Model.Effort},
-		Limits: Limits{
-			MaxIterations: clampInt(int64(*f.Limits.MaxIterations)),
-			MaxTokens:     int64(*f.Limits.MaxTokens),
-			Timeout:       timeout,
-		},
-		Sites: make(map[string]Site, len(f.Sites)),
-		path:  path,
+// site converts a validated site of a file.
+func (s fileSite) site(name, dir string, project bool) Site {
+	site := Site{
+		Name:      name,
+		URL:       s.URL,
+		Transport: s.Transport,
+		Path:      s.Path,
+		Notes:     s.Notes,
+		WPPath:    s.WPPath,
+		ErrorLog:  s.ErrorLog,
+		dir:       dir,
+		project:   project,
 	}
-	for name, s := range f.Sites {
-		site := Site{
-			Name:      name,
-			URL:       s.URL,
-			Transport: s.Transport,
-			Path:      s.Path,
-			Notes:     s.Notes,
-			WPPath:    s.WPPath,
-			ErrorLog:  s.ErrorLog,
-			dir:       dir,
-		}
-		if s.SSH != nil {
-			site.SSH = SSH{Host: s.SSH.Host}
-		}
-		if s.Docker != nil {
-			site.Docker = Docker{Container: s.Docker.Container}
-		}
-		if s.HTTPAuth != nil {
-			site.HTTPAuth = &HTTPAuth{UsernameEnv: s.HTTPAuth.UsernameEnv, PasswordEnv: s.HTTPAuth.PasswordEnv}
-		}
-		c.Sites[name] = site
+	if s.SSH != nil {
+		site.SSH = SSH{Host: s.SSH.Host}
 	}
-	return c
+	if s.Docker != nil {
+		site.Docker = Docker{Container: s.Docker.Container}
+	}
+	if s.HTTPAuth != nil {
+		site.HTTPAuth = &HTTPAuth{UsernameEnv: s.HTTPAuth.UsernameEnv, PasswordEnv: s.HTTPAuth.PasswordEnv}
+	}
+	return site
 }
