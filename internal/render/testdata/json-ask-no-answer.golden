@@ -1,0 +1,81 @@
+{
+  "schema_version": 1,
+  "mode": "ask",
+  "site": {
+    "name": "demo",
+    "url": "http://localhost:8080"
+  },
+  "generated_at": "2026-12-21T18:40:12Z",
+  "question": "Why is the site slow?\nIt started last week.",
+  "checks": 1,
+  "planned_checks": 0,
+  "summary": "",
+  "findings": [
+    {
+      "id": "php-end-of-life",
+      "rule_id": "php-end-of-life",
+      "severity": "info",
+      "title": "PHP 7.4 no longer gets security fixes",
+      "detail": "Security support ended on 2022-11-28.",
+      "recommendation": "Ask the host for PHP 8.4."
+    }
+  ],
+  "explanations": [],
+  "observations": [],
+  "not_evaluated": [
+    {
+      "rule_id": "page-cache-miss",
+      "missing": [
+        {
+          "kind": "home_page",
+          "failed": false,
+          "reason": "needs http_check",
+          "tool": "http_check"
+        }
+      ]
+    },
+    {
+      "rule_id": "leftover-tables",
+      "missing": [
+        {
+          "kind": "tables",
+          "failed": false,
+          "reason": "needs db_overview",
+          "tool": "db_overview"
+        },
+        {
+          "kind": "plugins",
+          "failed": false,
+          "reason": "needs list_plugins",
+          "tool": "list_plugins"
+        }
+      ]
+    },
+    {
+      "rule_id": "slow-ttfb",
+      "missing": [
+        {
+          "kind": "home_page",
+          "failed": false,
+          "reason": "needs http_check",
+          "tool": "http_check"
+        }
+      ]
+    }
+  ],
+  "notices": [],
+  "investigation": {
+    "status": "incomplete",
+    "reason": "token budget",
+    "iterations": 2,
+    "models": [
+      "claude-sonnet-5-5"
+    ],
+    "usage": {
+      "input": 90000,
+      "output": 6000,
+      "cache_read": 0,
+      "cache_write": 0
+    }
+  }
+}

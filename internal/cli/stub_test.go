@@ -124,7 +124,7 @@ func (s *stubSite) calls() string {
 }
 
 // waitFor waits until the stubs create a file.
-func (s *stubSite) waitFor(name string) {
+func (s *stubSite) waitFor(name string) { //nolint:unparam // The stub files are named by the scripts; "hanging" is the one that tests wait for.
 	s.t.Helper()
 	require.Eventually(s.t, func() bool {
 		_, err := os.Stat(filepath.Join(s.dir, name))

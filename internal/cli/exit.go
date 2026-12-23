@@ -9,6 +9,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/arielcr/wp-agent/internal/domain"
+	"github.com/arielcr/wp-agent/internal/render"
 	"github.com/arielcr/wp-agent/internal/sanitize"
 )
 
@@ -52,6 +53,9 @@ func askExitCode(r domain.Report) int {
 // err prints nothing: the report already says why.
 type exitError struct {
 	code int
+	// kind says what failed, for the JSON error document: one of the error
+	// kinds below.
+	kind string
 	err  error
 }
 
@@ -64,13 +68,35 @@ func (e *exitError) Error() string {
 
 func (e *exitError) Unwrap() error { return e.err }
 
-func usageError(err error) error { return &exitError{code: exitUsage, err: err} }
+// Kinds of error, as the JSON error document names them. They are part of the
+// contract of schema version 1.
+const (
+	kindUsage      = "usage"      // a wrong flag, argument or question
+	kindConfig     = "config"     // the configuration, the site or the credentials
+	kindConnection = "connection" // no connection to the site
+	kindOutput     = "output"     // the report could not be written
+	kindInternal   = "internal"   // a bug: the program panicked
+)
 
-func incompleteError(err error) error { return &exitError{code: exitIncomplete, err: err} }
+func usageError(err error) error { return &exitError{code: exitUsage, kind: kindUsage, err: err} }
+
+// configError is a problem with the configuration, the site or the
+// credentials. It ends the program with the code of a usage error.
+func configError(err error) error { return &exitError{code: exitUsage, kind: kindConfig, err: err} }
+
+func connectionError(err error) error {
+	return &exitError{code: exitIncomplete, kind: kindConnection, err: err}
+}
+
+func outputError(err error) error {
+	return &exitError{code: exitIncomplete, kind: kindOutput, err: err}
+}
 
 // finish prints the error that cmd ended with, if any, and returns the exit
-// code of the program.
-func finish(stderr io.Writer, cmd *cobra.Command, err error) int {
+// code of the program. With --output json and nothing written to standard
+// output yet, it also writes the error document there, so that standard output
+// is JSON whatever happens.
+func finish(stdout *countingWriter, stderr io.Writer, cmd *cobra.Command, err error) int {
 	if err == nil {
 		return exitOK
 	}
@@ -78,12 +104,29 @@ func finish(stderr io.Writer, cmd *cobra.Command, err error) int {
 	if !errors.As(err, &e) {
 		// Our commands only return an exitError, so this one is cobra's: an
 		// unknown command, an unknown flag or an argument too many.
-		e = &exitError{code: exitUsage, err: fmt.Errorf("%w\nRun \"%s --help\" to see what it accepts", err, cmd.CommandPath())}
+		e = &exitError{code: exitUsage, kind: kindUsage, err: fmt.Errorf("%w\nRun \"%s --help\" to see what it accepts", err, cmd.CommandPath())}
 	}
 	if e.err != nil {
 		printError(stderr, e.err)
+		// After a failed write there is nothing to add to standard output.
+		if wantsJSON(cmd) && stdout.n == 0 && e.kind != kindOutput {
+			_ = render.JSONError(stdout, e.kind, e.err.Error(), e.code)
+		}
 	}
 	return e.code
+}
+
+// countingWriter counts what is written through it, so that no document
+// follows another on standard output.
+type countingWriter struct {
+	w io.Writer
+	n int
+}
+
+func (c *countingWriter) Write(p []byte) (int, error) {
+	n, err := c.w.Write(p)
+	c.n += n
+	return n, err
 }
 
 // printError prints an error, which can quote what a host said.

@@ -367,3 +367,43 @@ func TestE2EAskDemo(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, entries, "the control directory is still there")
 }
+
+// TestE2EAuditDemoJSON audits the demo with --output json, and parses what
+// standard output holds: one document, with the findings the text report has.
+func TestE2EAuditDemoJSON(t *testing.T) {
+	requireDemo(t)
+	requireRecentSeed(t)
+	config := filepath.Join(t.TempDir(), "config.yaml")
+	require.NoError(t, os.WriteFile(config, []byte(demoConfig), 0o600))
+
+	code, stdout, stderr := runCLI(t.Context(), "audit", "--no-llm", "--config", config, "--site", "docker", "--output", "json")
+
+	assert.Equal(t, 1, code, "the seeded fatal error is critical: %s", stderr)
+	var doc struct {
+		SchemaVersion int    `json:"schema_version"`
+		Mode          string `json:"mode"`
+		Checks        int    `json:"checks"`
+		PlannedChecks int    `json:"planned_checks"`
+		Findings      []struct {
+			RuleID   string `json:"rule_id"`
+			Severity string `json:"severity"`
+		} `json:"findings"`
+		Investigation struct {
+			Status string `json:"status"`
+		} `json:"investigation"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(stdout), &doc), stdout)
+	assert.Equal(t, 1, doc.SchemaVersion)
+	assert.Equal(t, "audit", doc.Mode)
+	assert.Equal(t, 8, doc.Checks)
+	assert.Equal(t, 8, doc.PlannedChecks)
+	assert.Equal(t, "skipped", doc.Investigation.Status)
+	var fatal bool
+	for _, f := range doc.Findings {
+		assert.Contains(t, []string{"critical", "warning", "info"}, f.Severity)
+		fatal = fatal || (f.RuleID == "recent-fatal-errors" && f.Severity == "critical")
+	}
+	assert.True(t, fatal, "the seeded fatal error: %s", stdout)
+	assert.NotContains(t, stdout, "demo-only-password")
+	assert.NotContains(t, stdout, "\x1b")
+}

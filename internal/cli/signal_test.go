@@ -33,9 +33,9 @@ func TestMain(m *testing.M) {
 }
 
 // command returns wp-agent as a process of its own, with an audit to run.
-func (s *stubSite) command() *exec.Cmd {
+func (s *stubSite) command(extra ...string) *exec.Cmd {
 	s.t.Helper()
-	cmd := exec.CommandContext(s.t.Context(), os.Args[0], "audit", "--no-llm", "--config", s.config) //nolint:gosec // This test binary.
+	cmd := exec.CommandContext(s.t.Context(), os.Args[0], append([]string{"audit", "--no-llm", "--config", s.config}, extra...)...) //nolint:gosec // This test binary.
 	cmd.Env = append(os.Environ(), "WP_AGENT_TEST_EXECUTE=1")
 	return cmd
 }

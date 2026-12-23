@@ -27,6 +27,7 @@ type askOptions struct {
 	maxIterations  int           // 0 means the configured one
 	strictReadOnly bool
 	verbose        bool
+	output         outputFlag
 	// failOn is accepted so a command line shared with audit works, and ignored.
 	failOn failOnFlag
 }
@@ -45,7 +46,8 @@ calling read-only tools of its choice. Fixed rules judge what the tools read,
 and the findings that come up are in the report, with the severity the rules
 gave them. The model can't change a severity. Rules that none of the model's
 calls gave facts for are listed as not evaluated, with the tool that would. The
-report goes to standard output and the progress to standard error.
+report goes to standard output, as text or with --output json as JSON, and the
+progress to standard error.
 
 Exit codes:
   0  the model answered, whatever the findings (--fail-on is ignored)
@@ -69,6 +71,7 @@ Exit codes:
 	f.BoolVar(&opts.strictReadOnly, "strict-read-only", false, "don't refresh update data and don't load plugins or the theme")
 	f.DurationVar(&opts.timeout, "timeout", 0, "time limit, counted from when the connection is open, such as 90s or 10m (default: WP_AGENT_TIMEOUT, then limits.timeout in the configuration)")
 	f.BoolVar(&opts.verbose, "verbose", false, "log what happens to standard error")
+	addOutputFlag(cmd, &opts.output)
 	return cmd
 }
 
@@ -104,7 +107,7 @@ func runAsk(ctx context.Context, opts askOptions, question string, wire wireFunc
 	report := asker.Ask(ctx, question)
 	s.progress("")
 
-	if err := writeReport(stdout, report); err != nil {
+	if err := writeReport(stdout, report, opts.output); err != nil {
 		return err
 	}
 	if code := askExitCode(report); code != exitOK {

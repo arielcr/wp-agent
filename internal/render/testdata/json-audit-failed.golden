@@ -1,0 +1,90 @@
+{
+  "schema_version": 1,
+  "mode": "audit",
+  "site": {
+    "name": "demo",
+    "url": "http://localhost:8080"
+  },
+  "generated_at": "2026-12-21T18:40:12Z",
+  "question": "",
+  "checks": 8,
+  "planned_checks": 8,
+  "summary": "",
+  "findings": [
+    {
+      "id": "debug-display",
+      "rule_id": "debug-display",
+      "severity": "warning",
+      "title": "PHP errors are shown to visitors",
+      "detail": "WP_DEBUG is on.",
+      "recommendation": "Set WP_DEBUG_DISPLAY to false."
+    }
+  ],
+  "explanations": [],
+  "observations": [],
+  "not_evaluated": [
+    {
+      "rule_id": "recent-fatal-errors",
+      "missing": [
+        {
+          "kind": "error_log",
+          "failed": false,
+          "reason": "no error log found; tried /var/www/html/wp-content/debug.log, /var/www/html/php_errorlog, /var/www/html/error_log",
+          "tool": ""
+        }
+      ]
+    },
+    {
+      "rule_id": "plugin-updates",
+      "missing": [
+        {
+          "kind": "plugins",
+          "failed": true,
+          "reason": "The command did not finish within 1m0s and was stopped.",
+          "tool": ""
+        }
+      ]
+    },
+    {
+      "rule_id": "leftover-tables",
+      "missing": [
+        {
+          "kind": "tables",
+          "failed": false,
+          "reason": "needs db_overview",
+          "tool": "db_overview"
+        },
+        {
+          "kind": "plugins",
+          "failed": true,
+          "reason": "The command did not finish within 1m0s and was stopped.",
+          "tool": ""
+        }
+      ]
+    },
+    {
+      "rule_id": "php-version-mismatch",
+      "missing": [
+        {
+          "kind": "home_page",
+          "failed": true,
+          "reason": "not run: the connection was lost",
+          "tool": ""
+        }
+      ]
+    }
+  ],
+  "notices": [],
+  "investigation": {
+    "status": "skipped",
+    "reason": "no model was used",
+    "iterations": 0,
+    "models": [],
+    "usage": {
+      "input": 0,
+      "output": 0,
+      "cache_read": 0,
+      "cache_write": 0
+    }
+  }
+}

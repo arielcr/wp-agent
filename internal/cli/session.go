@@ -13,7 +13,6 @@ import (
 	"github.com/arielcr/wp-agent/internal/audit"
 	"github.com/arielcr/wp-agent/internal/config"
 	"github.com/arielcr/wp-agent/internal/domain"
-	"github.com/arielcr/wp-agent/internal/render"
 	"github.com/arielcr/wp-agent/internal/tools"
 )
 
@@ -55,11 +54,11 @@ type session struct {
 func newSession(ctx context.Context, opts sessionOptions, wire wireFunc, stderr io.Writer) (*session, error) {
 	cfg, err := loadConfig(opts.config)
 	if err != nil {
-		return nil, usageError(err)
+		return nil, configError(err)
 	}
 	site, err := cfg.Site(opts.site)
 	if err != nil {
-		return nil, usageError(err)
+		return nil, configError(err)
 	}
 	if opts.model != "" {
 		cfg.Model.Name = opts.model
@@ -72,14 +71,14 @@ func newSession(ctx context.Context, opts sessionOptions, wire wireFunc, stderr 
 	// The model and its notes are checked before anything connects.
 	if opts.useModel {
 		if s.notes, err = site.ReadNotes(); err != nil {
-			return nil, usageError(err)
+			return nil, configError(err)
 		}
 		if s.model, err = newModel(cfg.Model, opts.credentialsHint); err != nil {
-			return nil, usageError(err)
+			return nil, configError(err)
 		}
 	}
 	if s.conn, s.set, err = wire(site, opts.strictReadOnly); err != nil {
-		return nil, usageError(err)
+		return nil, configError(err)
 	}
 	s.limits = agent.Limits(cfg.Limits)
 	if opts.timeout > 0 {
@@ -94,7 +93,7 @@ func newSession(ctx context.Context, opts sessionOptions, wire wireFunc, stderr 
 	if err := open(ctx, s.conn, s.log); err != nil {
 		// Close works on a connection that never opened.
 		s.close()
-		return nil, incompleteError(err)
+		return nil, connectionError(err)
 	}
 	return s, nil
 }
@@ -157,12 +156,3 @@ func (s *session) auditConfig() audit.Config {
 
 // progress writes one line of progress to standard error.
 func (s *session) progress(line string) { _, _ = fmt.Fprintln(s.stderr, line) }
-
-// writeReport writes the report to standard output. Every error it returns is
-// an *exitError.
-func writeReport(stdout io.Writer, report domain.Report) error {
-	if err := render.Text(stdout, report, useColor(stdout)); err != nil {
-		return incompleteError(err)
-	}
-	return nil
-}

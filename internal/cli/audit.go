@@ -28,6 +28,7 @@ type auditOptions struct {
 	noLLM          bool
 	strictReadOnly bool
 	verbose        bool
+	output         outputFlag
 }
 
 // checkModelFlags checks the flags that audit and ask share: changed says
@@ -53,7 +54,8 @@ func newAuditCmd() *cobra.Command {
 attention. Then a Claude model investigates the causes of the findings with
 read-only tools, unless --no-llm is given. The model's explanations are marked
 as its own, and it can't change a finding's severity or the exit code. The
-report goes to standard output and the progress to standard error.
+report goes to standard output, as text or with --output json as JSON, and the
+progress to standard error.
 
 Exit codes:
   0  no finding at or above --fail-on
@@ -78,6 +80,7 @@ Exit codes:
 	f.BoolVar(&opts.strictReadOnly, "strict-read-only", false, "don't refresh update data and don't load plugins or the theme")
 	f.DurationVar(&opts.timeout, "timeout", 0, "time limit, counted from when the connection is open, such as 90s or 10m (default: WP_AGENT_TIMEOUT, then limits.timeout in the configuration)")
 	f.BoolVar(&opts.verbose, "verbose", false, "log what happens to standard error")
+	addOutputFlag(cmd, &opts.output)
 	return cmd
 }
 
@@ -108,7 +111,7 @@ func runAudit(ctx context.Context, opts auditOptions, wire wireFunc, stdout, std
 	report := audit.New(cfg).Audit(ctx)
 	s.progress("")
 
-	if err := writeReport(stdout, report); err != nil {
+	if err := writeReport(stdout, report, opts.output); err != nil {
 		return err
 	}
 	if code := exitCode(report, domain.Severity(opts.failOn)); code != exitOK {

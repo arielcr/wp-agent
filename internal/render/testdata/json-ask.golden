@@ -1,0 +1,101 @@
+{
+  "schema_version": 1,
+  "mode": "ask",
+  "site": {
+    "name": "demo",
+    "url": "http://localhost:8080"
+  },
+  "generated_at": "2026-12-21T18:40:12Z",
+  "question": "Why is the site slow?\nIt started last week.",
+  "checks": 3,
+  "planned_checks": 0,
+  "summary": "The autoloaded options are the likeliest cause: 2.5 MB load on every request.\n- acme_cache_ options: 1.9 MB, used by no installed code",
+  "findings": [
+    {
+      "id": "autoload-size",
+      "rule_id": "autoload-size",
+      "severity": "warning",
+      "title": "Autoloaded options are 2.5 MB",
+      "detail": "WordPress loads autoloaded options on every request. They add up to 2.5 MB, over the 800 kB that Site Health warns about.",
+      "recommendation": "Find which plugin owns the largest options."
+    },
+    {
+      "id": "php-end-of-life",
+      "rule_id": "php-end-of-life",
+      "severity": "info",
+      "title": "PHP 7.4 no longer gets security fixes",
+      "detail": "Security support ended on 2022-11-28.",
+      "recommendation": "Ask the host for PHP 8.4."
+    }
+  ],
+  "explanations": [
+    {
+      "finding_id": "autoload-size",
+      "cause": "1.9 MB of it is acme_cache_* options, left behind by a removed plugin.",
+      "recommendation": "Back up the database, then delete them."
+    }
+  ],
+  "observations": [
+    {
+      "title": "No page cache is active",
+      "detail": "",
+      "evidence": "list_plugins: no cache plugin is active."
+    }
+  ],
+  "not_evaluated": [
+    {
+      "rule_id": "page-cache-miss",
+      "missing": [
+        {
+          "kind": "home_page",
+          "failed": false,
+          "reason": "needs http_check",
+          "tool": "http_check"
+        }
+      ]
+    },
+    {
+      "rule_id": "leftover-tables",
+      "missing": [
+        {
+          "kind": "tables",
+          "failed": false,
+          "reason": "needs db_overview",
+          "tool": "db_overview"
+        },
+        {
+          "kind": "plugins",
+          "failed": false,
+          "reason": "needs list_plugins",
+          "tool": "list_plugins"
+        }
+      ]
+    },
+    {
+      "rule_id": "slow-ttfb",
+      "missing": [
+        {
+          "kind": "home_page",
+          "failed": false,
+          "reason": "needs http_check",
+          "tool": "http_check"
+        }
+      ]
+    }
+  ],
+  "notices": [],
+  "investigation": {
+    "status": "complete",
+    "reason": "",
+    "iterations": 4,
+    "models": [
+      "claude-sonnet-5-5"
+    ],
+    "usage": {
+      "input": 20000,
+      "output": 1500,
+      "cache_read": 30000,
+      "cache_write": 5000
+    }
+  }
+}

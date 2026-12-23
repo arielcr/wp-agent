@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "mode": "audit",
+  "site": {
+    "name": "demo",
+    "url": "http://localhost:8080"
+  },
+  "generated_at": "2026-12-21T18:40:12Z",
+  "question": "",
+  "checks": 8,
+  "planned_checks": 8,
+  "summary": "",
+  "findings": [],
+  "explanations": [],
+  "observations": [],
+  "not_evaluated": [],
+  "notices": [],
+  "investigation": {
+    "status": "skipped",
+    "reason": "no model was used",
+    "iterations": 0,
+    "models": [],
+    "usage": {
+      "input": 0,
+      "output": 0,
+      "cache_read": 0,
+      "cache_write": 0
+    }
+  }
+}

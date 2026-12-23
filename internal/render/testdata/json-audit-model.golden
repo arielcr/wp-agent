@@ -1,0 +1,116 @@
+{
+  "schema_version": 1,
+  "mode": "audit",
+  "site": {
+    "name": "demo",
+    "url": "http://localhost:8080"
+  },
+  "generated_at": "2026-12-21T18:40:12Z",
+  "question": "",
+  "checks": 8,
+  "planned_checks": 8,
+  "summary": "Most of the autoloaded data belongs to a cache plugin that is gone.\n- acme_cache_ options: 1.9 MB, used by no installed code\n- The fatal error comes from acme-forms.",
+  "findings": [
+    {
+      "id": "recent-fatal-errors",
+      "rule_id": "recent-fatal-errors",
+      "severity": "critical",
+      "title": "Fatal error last seen 2 days ago",
+      "detail": "The log holds 4 fatal errors (2 different). Latest of each:\n- 2026-12-19 17:10 UTC, 1 time: Uncaught Error: Call to undefined function acme_forms_render_field() in /var/www/html/wp-content/plugins/acme-forms/includes/render.php:42\n- 2026-12-18 09:00 UTC, 3 times: Allowed memory size of 134217728 bytes exhausted",
+      "recommendation": "The file named in the message belongs to a plugin or theme. Fix the cause first: update or replace that plugin or theme, and deactivate it meanwhile if it breaks the site."
+    },
+    {
+      "id": "autoload-size",
+      "rule_id": "autoload-size",
+      "severity": "warning",
+      "title": "Autoloaded options are 2.5 MB",
+      "detail": "WordPress loads autoloaded options on every request. They add up to 2.5 MB, over the 800 kB that Site Health warns about.",
+      "recommendation": "Find which plugin owns the largest options."
+    },
+    {
+      "id": "public-error-log",
+      "rule_id": "public-error-log",
+      "severity": "warning",
+      "title": "The error log can be read over HTTP",
+      "detail": "Anyone can fetch the error log at /var/www/vhosts/staging.example.com/httpdocs/releases/current/wp-content/uploads/private/logs/debug.log. It shows file paths.",
+      "recommendation": "Block web access to the file."
+    },
+    {
+      "id": "leftover-options/acme",
+      "rule_id": "leftover-options",
+      "severity": "info",
+      "title": "Acme Commerce for Größe & Maß is not installed: 12 autoloaded options left behind (1.9 MB)",
+      "detail": "Autoloaded options that belong to it: acme_a, acme_b.",
+      "recommendation": "Make a backup first."
+    },
+    {
+      "id": "leftover-tables/acme",
+      "rule_id": "leftover-tables",
+      "severity": "info",
+      "title": "Acme Commerce Extended Edition for Multilingual Stores is not installed: 128 tables left behind (1.2 GB)",
+      "detail": "Tables that belong to it: wp_acme_a.",
+      "recommendation": ""
+    }
+  ],
+  "explanations": [
+    {
+      "finding_id": "autoload-size",
+      "cause": "1.9 MB of it is acme_cache_* options, and no installed code uses that prefix. A removed cache plugin likely left them behind.",
+      "recommendation": "Back up the database, then delete the acme_cache_ options."
+    },
+    {
+      "finding_id": "recent-fatal-errors",
+      "cause": "acme-forms 1.4.0 calls a function that its own update removed.",
+      "recommendation": ""
+    }
+  ],
+  "observations": [
+    {
+      "title": "The log errors stop on the date of the last plugin update",
+      "detail": "Nothing was logged after 2026-12-19, the day acme-forms was updated.",
+      "evidence": "read_error_log: the last entry is from 2026-12-19 17:10 UTC."
+    },
+    {
+      "title": "wp-cron runs on page loads",
+      "detail": "",
+      "evidence": "site_info: DISABLE_WP_CRON is not set."
+    }
+  ],
+  "not_evaluated": [
+    {
+      "rule_id": "blocked-update",
+      "missing": [
+        {
+          "kind": "plugin_blocks",
+          "failed": false,
+          "reason": "WP-CLI version too old",
+          "tool": ""
+        },
+        {
+          "kind": "theme_blocks",
+          "failed": false,
+          "reason": "WP-CLI version too old",
+          "tool": ""
+        }
+      ]
+    }
+  ],
+  "notices": [
+    "WP-CLI 2.10.0 can't detect blocked updates, so some plugin and theme updates may not be installable. Run `wp cli update` to upgrade it, or ask the host to.",
+    "Update data may be stale."
+  ],
+  "investigation": {
+    "status": "complete",
+    "reason": "",
+    "iterations": 6,
+    "models": [
+      "claude-sonnet-5-5"
+    ],
+    "usage": {
+      "input": 38000,
+      "output": 3200,
+      "cache_read": 112000,
+      "cache_write": 9000
+    }
+  }
+}

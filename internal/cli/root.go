@@ -29,10 +29,34 @@ func Execute() int {
 
 // run runs one command line and returns its exit code.
 func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
-	root := newRootCmd(stdout, stderr)
+	return runCommand(ctx, newRootCmd(stdout, stderr), args, stdout, stderr)
+}
+
+// runCommand runs root with args and returns its exit code. With --output json
+// standard output holds one JSON document whatever happens: the report, or the
+// error document of a failure, even a panic.
+func runCommand(ctx context.Context, root *cobra.Command, args []string, stdout, stderr io.Writer) (code int) {
+	out := &countingWriter{w: stdout}
+	root.SetOut(out)
+	root.SetErr(stderr)
 	root.SetArgs(args)
+	var running *cobra.Command
+	root.PersistentPreRun = func(cmd *cobra.Command, _ []string) { running = cmd }
+	defer func() {
+		r := recover()
+		if r == nil {
+			return
+		}
+		if !wantsJSON(running) {
+			panic(r)
+		}
+		// The stack is for the person who reports the bug.
+		_, _ = stderr.Write(debug.Stack())
+		err := &exitError{code: exitIncomplete, kind: kindInternal, err: fmt.Errorf("internal error: %v", r)}
+		code = finish(out, stderr, running, err)
+	}()
 	cmd, err := root.ExecuteContextC(ctx)
-	return finish(stderr, cmd, err)
+	return finish(out, stderr, cmd, err)
 }
 
 // tagline is the project's one-line description, as in the README and the
@@ -53,6 +77,7 @@ the causes with read-only tools.`,
 		SilenceUsage:  true,
 		SilenceErrors: true,
 	}
+	root.PersistentFlags().Bool("non-interactive", false, "never ask anything, whatever standard input is (a run is interactive only when this is absent and standard input is a terminal)")
 	root.SetOut(stdout)
 	root.SetErr(stderr)
 	root.AddCommand(newAuditCmd(), newAskCmd(), newVersionCmd())
@@ -66,7 +91,7 @@ func newVersionCmd() *cobra.Command {
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if _, err := fmt.Fprintf(cmd.OutOrStdout(), "wp-agent %s\n", version()); err != nil {
-				return incompleteError(err)
+				return outputError(err)
 			}
 			return nil
 		},
