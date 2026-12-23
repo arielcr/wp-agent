@@ -105,7 +105,7 @@ capture_version() {
 
 # wp-agent asks WP-CLI 3.x why each plugin update is unavailable. Before 3.0
 # that reason is wrong or missing, so the list keeps its default columns.
-plugin_fields=(--fields=name,status,update,version,update_version,requires,requires_php,update_unavailable_reason)
+plugin_fields=("--fields=name,status,update,version,update_version,requires,requires_php,update_unavailable_reason")
 capture_version wpcli-3.0 wp
 plugin_fields=()
 for v in "${phar_versions[@]}"; do
