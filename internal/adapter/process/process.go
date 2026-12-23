@@ -42,11 +42,22 @@ const waitDelay = time.Second
 // the remote "timeout" utility. When ctx ends, the error wraps ctx.Err(): as a
 // timeout if it was a deadline, and as is if it was cancelled.
 //
-// The program runs in a process group of its own, so a Ctrl-C at the terminal
-// reaches only wp-agent, which stops the program when ctx ends. A command
-// that must not be cut off, such as a plugin update, gets a ctx that Ctrl-C
-// doesn't end.
+// The program stays in wp-agent's process group, so a Ctrl-C at the terminal
+// reaches it too, and it dies with wp-agent.
 func Run(ctx context.Context, name string, args, env []string, deadline time.Duration, maxOutput int64) (tools.Output, error) {
+	return run(ctx, name, args, env, deadline, maxOutput, false)
+}
+
+// RunDetached is Run for a program that must not be cut off halfway, such as
+// a plugin update: it runs in a process group of its own, so a Ctrl-C at the
+// terminal reaches only wp-agent, and it isn't stopped when wp-agent is. Only
+// the end of ctx or the deadline stops it, so give it a ctx that Ctrl-C
+// doesn't end. On Windows, the group keeps out Ctrl+C but not Ctrl+Break.
+func RunDetached(ctx context.Context, name string, args, env []string, deadline time.Duration, maxOutput int64) (tools.Output, error) {
+	return run(ctx, name, args, env, deadline, maxOutput, true)
+}
+
+func run(ctx context.Context, name string, args, env []string, deadline time.Duration, maxOutput int64, detached bool) (tools.Output, error) {
 	runCtx, cancel := context.WithTimeout(ctx, deadline)
 	defer cancel()
 
@@ -59,7 +70,9 @@ func Run(ctx context.Context, name string, args, env []string, deadline time.Dur
 	// A nil Env would pass on this process's environment.
 	cmd.Env = append([]string{}, env...)
 	cmd.WaitDelay = waitDelay
-	cmd.SysProcAttr = ownGroup()
+	if detached {
+		cmd.SysProcAttr = ownGroup()
+	}
 
 	err := cmd.Run()
 

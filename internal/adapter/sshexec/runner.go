@@ -126,7 +126,7 @@ func (r *Runner) Open(ctx context.Context) (err error) {
 	if err := r.checkQuoting(ctx); err != nil {
 		return err
 	}
-	out, err := r.exec(ctx, []string{"timeout", "5", "true"}, r.openTimeout, maxProbeOutput)
+	out, err := r.exec(ctx, []string{"timeout", "5", "true"}, r.openTimeout, maxProbeOutput, false)
 	if err != nil {
 		return err
 	}
@@ -146,7 +146,7 @@ func (r *Runner) Run(ctx context.Context, c tools.Command) (tools.Output, error)
 	if r.hasTimeout && len(argv) > 0 {
 		argv = process.WithTimeout(argv, c.Timeout)
 	}
-	return r.exec(ctx, argv, c.Timeout+r.graceTime, c.MaxOutput)
+	return r.exec(ctx, argv, c.Timeout+r.graceTime, c.MaxOutput, c.Detached)
 }
 
 // HasTimeout reports whether the host has the timeout utility. Without it, a
@@ -290,7 +290,7 @@ func makeSocketDir() (string, error) {
 // run a different command than the one it was given. exec drops what the
 // account prints on login, unless the marker never came.
 func (r *Runner) checkQuoting(ctx context.Context) error {
-	out, err := r.exec(ctx, []string{"printf", "%s", quoteProbe}, r.openTimeout, maxProbeOutput)
+	out, err := r.exec(ctx, []string{"printf", "%s", quoteProbe}, r.openTimeout, maxProbeOutput, false)
 	if err != nil {
 		return err
 	}
@@ -320,7 +320,9 @@ func (r *Runner) newMarker() error {
 }
 
 // exec runs argv on the host, quoted for a POSIX shell. Exit code 255 is
-// resolved here: it is either ssh failing or the remote command ending so.
+// resolved here: it is either ssh failing or the remote command ending so. A
+// detached command's ssh runs out of the terminal's Ctrl-C: see
+// process.RunDetached.
 //
 // What an account prints on login, on either stream, comes before the
 // command's own output. So the command first prints the connection's marker
@@ -328,13 +330,17 @@ func (r *Runner) newMarker() error {
 // marker is kept as it is: the command never started, so all of it comes from
 // ssh or the login, and the user needs it. The limit leaves room for the
 // marker, so that the command still gets maxOutput bytes.
-func (r *Runner) exec(ctx context.Context, argv []string, deadline time.Duration, maxOutput int64) (tools.Output, error) {
+func (r *Runner) exec(ctx context.Context, argv []string, deadline time.Duration, maxOutput int64, detached bool) (tools.Output, error) {
 	line, err := quote(argv)
 	if err != nil {
 		return tools.Output{}, &domain.ToolError{Kind: domain.KindFailed, Message: "The command can't be sent to the host.", Err: err}
 	}
 	room := int64(len(r.marker) + 1)
-	out, err := process.Run(ctx, r.binary, r.commandArgs(r.markers+line+exitSuffix), r.environ(), deadline, maxOutput+room)
+	run := process.Run
+	if detached {
+		run = process.RunDetached
+	}
+	out, err := run(ctx, r.binary, r.commandArgs(r.markers+line+exitSuffix), r.environ(), deadline, maxOutput+room)
 	if err != nil {
 		return tools.Output{}, err
 	}

@@ -84,6 +84,9 @@ func TestUpdatePlugin(t *testing.T) {
 	assert.Equal(t, []string{"/", "/"}, p.Calls, "the home page before and after the update")
 	update := r.Calls[4]
 	assert.Equal(t, 5*time.Minute, update.Timeout, "the update has 5 minutes of its own")
+	for i, c := range r.Calls {
+		assert.Equal(t, i == 4, c.Detached, "only the update runs out of the terminal's Ctrl-C: %q", c.Argv)
+	}
 	assert.False(t, slices.ContainsFunc(update.Argv, func(a string) bool { return strings.HasPrefix(a, "--version") }),
 		"--version works only for plugins from WordPress.org")
 }

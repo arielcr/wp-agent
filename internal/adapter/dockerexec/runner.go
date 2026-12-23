@@ -49,7 +49,7 @@ func (r *Runner) Open(ctx context.Context) error {
 	if err := r.validate(); err != nil {
 		return err
 	}
-	out, err := r.exec(ctx, []string{"timeout", "5", "true"}, 10*time.Second, 64<<10)
+	out, err := r.exec(ctx, []string{"timeout", "5", "true"}, 10*time.Second, 64<<10, false)
 	if err != nil {
 		return err
 	}
@@ -71,7 +71,7 @@ func (r *Runner) Run(ctx context.Context, c tools.Command) (tools.Output, error)
 	if r.hasTimeout {
 		argv = process.WithTimeout(argv, c.Timeout)
 	}
-	out, err := r.exec(ctx, argv, c.Timeout+r.graceTime, c.MaxOutput)
+	out, err := r.exec(ctx, argv, c.Timeout+r.graceTime, c.MaxOutput, c.Detached)
 	if err != nil {
 		return tools.Output{}, err
 	}
@@ -102,10 +102,15 @@ func (r *Runner) validate() error {
 	return nil
 }
 
-// exec runs "docker exec <container> argv...".
-func (r *Runner) exec(ctx context.Context, argv []string, deadline time.Duration, maxOutput int64) (tools.Output, error) {
+// exec runs "docker exec <container> argv...". A detached command's docker
+// runs out of the terminal's Ctrl-C: see process.RunDetached.
+func (r *Runner) exec(ctx context.Context, argv []string, deadline time.Duration, maxOutput int64, detached bool) (tools.Output, error) {
 	args := append([]string{"exec", r.container}, argv...)
-	out, err := process.Run(ctx, r.binary, args, process.Environ(r.secretEnv), deadline, maxOutput)
+	run := process.Run
+	if detached {
+		run = process.RunDetached
+	}
+	out, err := run(ctx, r.binary, args, process.Environ(r.secretEnv), deadline, maxOutput)
 	if err != nil {
 		return tools.Output{}, err
 	}

@@ -26,6 +26,12 @@ type Command struct {
 	// MaxOutput caps stdout and stderr, each, in bytes. A tool leaves it zero
 	// for 8 MB.
 	MaxOutput int64
+	// Detached runs the command's local program, ssh or docker, in a process
+	// group of its own, so a Ctrl-C at the terminal can't cut it off, and it
+	// keeps running if wp-agent is killed, up to its timeout. Only a change
+	// that must not stop halfway sets it, with a context that Ctrl-C doesn't
+	// end: the plugin update.
+	Detached bool
 }
 
 // Output is what a command printed.

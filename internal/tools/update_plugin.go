@@ -159,10 +159,11 @@ func (t *updatePlugin) Execute(ctx context.Context, raw json.RawMessage) (agent.
 		return agent.Result{}, notUpdated("the run had ended.")
 	}
 
-	// Detached from the run: its deadline and Ctrl-C would cut the update off.
+	// Detached from the run, and its program from the terminal's Ctrl-C: they
+	// would cut the update off.
 	updateCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), updateTimeout+updateMargin)
 	defer cancel()
-	_, updateErr := t.set.run(updateCtx, Command{Argv: wp.Args(true, "plugin", "update", slug), Timeout: updateTimeout})
+	_, updateErr := t.set.run(updateCtx, Command{Argv: wp.Args(true, "plugin", "update", slug), Timeout: updateTimeout, Detached: true})
 
 	checkCtx, cancelCheck := context.WithTimeout(context.WithoutCancel(ctx), checkTimeout)
 	defer cancelCheck()
