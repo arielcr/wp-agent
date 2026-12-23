@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -175,6 +176,54 @@ func TestUpdatePluginFromAnOldWPCLI(t *testing.T) {
 	_, err = tool.Execute(context.Background(), []byte(akismet))
 	require.NoError(t, err)
 	assert.Equal(t, 1, r.Count(updateArgv))
+}
+
+// TestUpdatePluginNamesOnlyAPlainWPCLIVersion: the version that WP-CLI gives
+// is site output. The question names it only when it is a plain version
+// number, short enough to show.
+func TestUpdatePluginNamesOnlyAPlainWPCLIVersion(t *testing.T) {
+	info := strings.Replace(fixture(t, "2.10", "cli_info.json"), `"wp_cli_version":"2.10.0"`,
+		`"wp_cli_version":"2.10.0-alpha-`+strings.Repeat("x", 40)+`"`, 1)
+	r := updateRunner(t, "2.10").Answer(cliInfoArgv, Output{Stdout: info})
+	tool := updateSet(r, nil).updatePlugin()
+
+	text, err := tool.Describe(context.Background(), []byte(akismet))
+
+	require.NoError(t, err)
+	assert.Contains(t, text, "\nThis WP-CLI can't tell whether an update can be installed on this site")
+	assert.NotContains(t, text, "xxx")
+}
+
+// TestUpdatePluginTextsFitTheirCaps: the question shows the whole
+// description, and the report keeps it, at the longest that the tool allows:
+// the longest name and versions, a WP-CLI version, an active plugin and the
+// longest path shown. A failed update's reason, which the report caps the same
+// way, keeps the command to go back and its caveat.
+func TestUpdatePluginTextsFitTheirCaps(t *testing.T) {
+	version := "10.20.30-beta.123456"
+	require.True(t, plainVersion(version))
+	require.Len(t, version, maxVersion)
+	u := pluginUpdate{
+		slug: strings.Repeat("a", maxSlug), from: version, to: version,
+		path: "/" + strings.Repeat("p", maxShownPath-1), active: true, unsure: "WP-CLI " + version,
+	}
+	require.True(t, slugPattern.MatchString(u.slug))
+	require.Contains(t, u.restore(), "--path="+u.path, "the longest path that is shown")
+	failed := []string{
+		u.failed(errors.New("the cause"), version, nil, homeCheck{status: 200, text: "200"}, homeCheck{text: "no answer: " + strings.Repeat("x", 300)}).Error(),
+		u.failed(&domain.ToolError{Kind: domain.KindConnectionLost, Message: "the cause"}, "", errors.New("the connection was lost"),
+			homeCheck{status: 200, text: "200"}, homeCheck{status: 200, text: "200"}).Error(),
+	}
+
+	description := u.describe()
+
+	t.Logf("%d characters: %s", utf8.RuneCountInString(description), description)
+	assert.LessOrEqual(t, utf8.RuneCountInString(description), domain.MaxActionText)
+	for _, f := range failed {
+		before, _, ok := strings.Cut(f, u.restore())
+		require.True(t, ok, f)
+		assert.LessOrEqual(t, utf8.RuneCountInString(before+u.restore()), domain.MaxActionText, f)
+	}
 }
 
 // TestUpdatePluginSaysWhereToGoBack: the restore command runs on the server,

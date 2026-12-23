@@ -48,6 +48,13 @@ const (
 	ActionDenied    = "denied"
 )
 
+// MaxActionText caps, in characters, what the user reads about a call of a
+// tool that can change the site: its description, in the question and in the
+// report alike, so the report shows no more and no less than the user saw,
+// and the reason of a call that failed or was denied, which can give the
+// command to go back.
+const MaxActionText = 1000
+
 // Action is one call of a tool that can change the site, and what came of it,
 // as the tool layer saw it: never as the model told it.
 type Action struct {

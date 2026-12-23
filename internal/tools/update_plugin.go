@@ -119,7 +119,13 @@ func (t *updatePlugin) Describe(ctx context.Context, raw json.RawMessage) (strin
 		return "", err
 	}
 	t.shown[slug] = u
+	return u.describe(), nil
+}
 
+// describe is what the question shows about the update. Every value in it is
+// capped, so it fits domain.MaxActionText, which the question and the report
+// show whole.
+func (u pluginUpdate) describe() string {
 	lines := []string{
 		fmt.Sprintf("Update the plugin %s from %s to %s.", u.slug, u.from, u.to),
 		"No backup is made. " + u.restore(),
@@ -130,7 +136,7 @@ func (t *updatePlugin) Describe(ctx context.Context, raw json.RawMessage) (strin
 	if u.active {
 		lines = append(lines, "The plugin is active, so the site shows WordPress's maintenance page while it updates.")
 	}
-	return strings.Join(lines, "\n"), nil
+	return strings.Join(lines, "\n")
 }
 
 // Execute installs the update that Describe showed, if the site still offers
@@ -302,8 +308,9 @@ func (t *updatePlugin) find(ctx context.Context, slug string) (pluginUpdate, err
 		if err != nil {
 			return pluginUpdate{}, withStep("read the WP-CLI information", err)
 		}
+		// The version is site output: it is named only when it is plain.
 		u.unsure = "This WP-CLI"
-		if info.WPCLIVersion != "" {
+		if plainVersion(info.WPCLIVersion) {
 			u.unsure = "WP-CLI " + info.WPCLIVersion
 		}
 	}

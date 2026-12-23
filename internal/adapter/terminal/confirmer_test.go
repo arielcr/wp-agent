@@ -227,6 +227,33 @@ func TestPromptParameters(t *testing.T) {
 	}
 }
 
+// TestPromptCapsTheDescriptionAsTheReportDoes: the question shows the
+// description up to the cap that the report keeps, so the report never shows
+// more than the user saw.
+func TestPromptCapsTheDescriptionAsTheReportDoes(t *testing.T) {
+	whole := strings.Repeat("acme ", domain.MaxActionText/5-1) + "acme!"
+	require.Len(t, []rune(whole), domain.MaxActionText)
+	for _, tt := range []struct {
+		name, description string
+		whole             bool
+	}{{"at the cap", whole, true}, {"over it", whole + "?", false}} {
+		t.Run(tt.name, func(t *testing.T) {
+			var out bytes.Buffer
+			c := New(strings.NewReader("n\n"), &out, domain.SiteRef{Name: "demo", URL: "http://localhost:8080"}, "docker demo")
+
+			_, err := c.Confirm(t.Context(), agent.Action{Tool: "update_plugin", Description: tt.description, Params: json.RawMessage(`{}`)})
+
+			require.NoError(t, err)
+			if tt.whole {
+				assert.Contains(t, out.String(), "  Action      "+whole+"\n")
+				return
+			}
+			assert.NotContains(t, out.String(), whole)
+			assert.Contains(t, out.String(), "…\n  Parameters")
+		})
+	}
+}
+
 // TestPromptIsClean: every value comes from the model or the site, so none can
 // move the cursor, clear the screen, hide text, show a secret or push the
 // question off the screen.
@@ -259,7 +286,11 @@ func TestPromptIsClean(t *testing.T) {
 	lines := strings.Split(prompt, "\n")
 	assert.LessOrEqual(t, len(lines), 20, "a long list of parameters is cut")
 	for _, l := range lines {
-		assert.LessOrEqual(t, len([]rune(l)), 2+12+500, "every value is capped: %q", l)
+		limit := 2 + 12 + maxName + len(": ") + maxValue // a parameter
+		if strings.HasPrefix(l, "  Action  ") {
+			limit = 2 + 12 + domain.MaxActionText
+		}
+		assert.LessOrEqual(t, len([]rune(l)), limit, "every value is capped: %q", l)
 	}
 	assert.Contains(t, prompt, "more not shown")
 	assert.True(t, strings.HasSuffix(prompt, "Run it? Only y or yes runs it [y/N]: "), "the question stays last")

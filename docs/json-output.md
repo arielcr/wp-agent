@@ -253,10 +253,10 @@ An `ask` run with `--approval confirm` or `auto` offers the model tools that can
 | Field | Type | Meaning |
 |---|---|---|
 | `tool` | string | The tool, such as `update_plugin`. |
-| `description` | string | What the call would do, as the tool described it in the question you were asked. `""` when the call was denied before the tool was asked, such as after Ctrl-C. |
+| `description` | string | What the call would do, as the tool described it in the question you were asked, cleaned and capped at 1,000 characters, as the question caps it. `""` when the call was denied before the tool was asked, such as after Ctrl-C. |
 | `params` | string | The parameters the model gave, as compact JSON text, in the model's order. Each key and string is decoded, cleaned and masked, and the text is capped at 500 characters. It is a string, not an object, because masking and the cap can change the text. |
 | `outcome` | string | `"performed"`: the tool ran and succeeded. `"failed"`: the tool ran and returned an error, so the site may have changed partway. `"denied"`: it did nothing: it was not approved, or the tool refused its parameters or the call. |
-| `reason` | string | Why it failed or was denied, such as `"the user declined it"`, `"cannot ask for approval in a non-interactive run"`, `"the run was interrupted"`, `"the run is ending"` or `"invalid parameters: ..."`. `""` when it was performed. |
+| `reason` | string | Why it failed or was denied, such as `"the user declined it"`, `"cannot ask for approval in a non-interactive run"`, `"the run was interrupted"`, `"the run is ending"` or `"invalid parameters: ..."`, on one line and capped at 1,000 characters. `""` when it was performed. |
 | `summary` | string | The tool's one-line result of a performed call, such as `"akismet 5.0 → 5.7.2; home page 200"` from `update_plugin`. `""` otherwise. |
 
 The rules judge what each tool read the first time it ran, which may be before a change: the findings of a report with a performed or failed call can describe the site as it was. The text report says so at the end of "Changes".

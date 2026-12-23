@@ -39,11 +39,13 @@ type recorder struct {
 	actions []domain.Action
 }
 
-// Caps on the texts of an action in the report, in characters.
+// Caps on the texts of an action in the report, in characters. The
+// description and the reason have the question's cap, so the report keeps
+// what the user saw, and a reason keeps the command to go back.
 const (
-	maxActionText   = 1000 // the description
+	maxActionText   = domain.MaxActionText // the description and the reason
 	maxActionParams = 500
-	maxActionLine   = 300 // the summary and the reason, each on one line
+	maxActionLine   = 300 // the summary, on one line
 	maxActionTool   = 100
 )
 
@@ -61,13 +63,13 @@ func (r *recorder) recordAction(e agent.ToolEvent) {
 	}
 	switch {
 	case e.Denied != "":
-		a.Outcome, a.Reason = domain.ActionDenied, oneLine(e.Denied)
+		a.Outcome, a.Reason = domain.ActionDenied, oneLine(e.Denied, maxActionText)
 	case nothingRan(e.Err):
-		a.Outcome, a.Reason = domain.ActionDenied, oneLine(e.Err.Error())
+		a.Outcome, a.Reason = domain.ActionDenied, oneLine(e.Err.Error(), maxActionText)
 	case e.Err != nil:
-		a.Outcome, a.Reason = domain.ActionFailed, oneLine(e.Err.Error())
+		a.Outcome, a.Reason = domain.ActionFailed, oneLine(e.Err.Error(), maxActionText)
 	default:
-		a.Outcome, a.Summary = domain.ActionPerformed, oneLine(e.Summary)
+		a.Outcome, a.Summary = domain.ActionPerformed, oneLine(e.Summary, maxActionLine)
 	}
 	r.actions = append(r.actions, a)
 }
@@ -79,9 +81,9 @@ func nothingRan(err error) bool {
 	return errors.As(err, &te) && te.NothingRan
 }
 
-// oneLine is text of an action cleaned, on one line and capped.
-func oneLine(s string) string {
-	return sanitize.Cut(format.OneLine(sanitize.Text(s)), maxActionLine)
+// oneLine is text of an action cleaned, on one line and capped at maxRunes.
+func oneLine(s string, maxRunes int) string {
+	return sanitize.Cut(format.OneLine(sanitize.Text(s)), maxRunes)
 }
 
 // cleanParams is the parameters of a call as compact JSON text, each key and

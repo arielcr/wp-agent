@@ -307,6 +307,25 @@ func TestAskDeniesChangesOnceInterrupted(t *testing.T) {
 	assert.Equal(t, "incomplete", report.Investigation.Status)
 }
 
+// TestAskActionKeepsWhatTheQuestionShowed: the report keeps a description
+// and a reason up to the cap of the question's description, so it shows no
+// more and no less than the user saw. A reason can give the command to go
+// back, with its caveat.
+func TestAskActionKeepsWhatTheQuestionShowed(t *testing.T) {
+	whole := strings.Repeat("acme ", domain.MaxActionText/5-1) + "acme!"
+	require.Len(t, []rune(whole), domain.MaxActionText)
+	tool := newChangingTool(whole)
+	tool.fakeTool.err = &domain.ToolError{Kind: domain.KindFailed, Message: whole}
+	model := script(t, calls("update_plugin", `{}`), submit(`{"summary":"s"}`))
+
+	report := askChanging(model, domain.ApprovalAuto, nil, tool).Ask(t.Context(), "Update acme")
+
+	require.Len(t, report.Actions, 1)
+	assert.Equal(t, whole, report.Actions[0].Description)
+	assert.Equal(t, domain.ActionFailed, report.Actions[0].Outcome)
+	assert.Equal(t, whole, report.Actions[0].Reason)
+}
+
 func TestAskActionTextsAreCapped(t *testing.T) {
 	tool := newChangingTool(strings.Repeat("Update acme. ", 1000))
 	model := script(t, calls("update_plugin", `{"plugin":"`+strings.Repeat("a", 5000)+`"}`), submit(`{"summary":"s"}`))
@@ -314,7 +333,7 @@ func TestAskActionTextsAreCapped(t *testing.T) {
 	report := askChanging(model, domain.ApprovalAuto, nil, tool).Ask(t.Context(), "Update acme")
 
 	require.Len(t, report.Actions, 1)
-	assert.LessOrEqual(t, len([]rune(report.Actions[0].Description)), 1000)
+	assert.LessOrEqual(t, len([]rune(report.Actions[0].Description)), domain.MaxActionText)
 	assert.LessOrEqual(t, len([]rune(report.Actions[0].Params)), 500)
 	assert.True(t, strings.HasSuffix(report.Actions[0].Params, "…"))
 }

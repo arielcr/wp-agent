@@ -29,8 +29,8 @@ const (
 	maxValue = 200
 	// maxName caps the name of a parameter.
 	maxName = 50
-	// maxDescription caps the description, in characters.
-	maxDescription = 500
+	// maxDescription caps the description, in characters, as the report does.
+	maxDescription = domain.MaxActionText
 	// maxParams is the most parameters listed.
 	maxParams = 10
 	// maxAnswer is the longest answer read, in bytes, without its line break.
