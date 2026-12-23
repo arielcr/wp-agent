@@ -148,7 +148,9 @@ func TestAskConfirmAsksBeforeEachChange(t *testing.T) {
 		"             Result: 1.3.0 is installed\n"+
 		`  DENIED     update_plugin {"plugin":"hello"}`+"\n"+
 		"             Update the plugin hello from 1.2.0 to 1.3.0. No backup is made.\n"+
-		"             Reason: the user declined it\n\nFindings from the rules\n")
+		"             Reason: the user declined it\n"+
+		"  The findings below come from what each tool read the first time it ran, which may be before these\n"+
+		"  changes.\n\nFindings from the rules\n")
 }
 
 func TestAskConfirmWithoutATerminalDeniesEveryChange(t *testing.T) {

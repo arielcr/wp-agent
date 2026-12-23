@@ -193,6 +193,29 @@ func TestChangesAreOnlyInAnAskThatOfferedThem(t *testing.T) {
 	assert.NotContains(t, text(t, audit, false), "Changes", "an audit never shows changes")
 }
 
+// TestChangesSayTheFindingsMayPredateThem: a rule judges what its tools read
+// the first time they ran, which can be before a change, so a section with a
+// change that ran says so. A failed change may have changed the site partway.
+func TestChangesSayTheFindingsMayPredateThem(t *testing.T) {
+	const note = "\n  The findings below come from what each tool read the first time it ran, which may be before these\n  changes.\n"
+	for _, tt := range []struct {
+		outcome string
+		want    bool
+	}{{domain.ActionPerformed, true}, {domain.ActionFailed, true}, {domain.ActionDenied, false}} {
+		t.Run(tt.outcome, func(t *testing.T) {
+			r := askNoChangesReport()
+			r.Actions = []domain.Action{{Tool: "update_plugin", Params: `{"plugin":"akismet"}`, Outcome: tt.outcome, Reason: "a reason"}}
+
+			got := text(t, r, false)
+
+			assert.Equal(t, tt.want, strings.Contains(got, note), got)
+			if tt.want {
+				assert.Less(t, strings.Index(got, note), strings.Index(got, "\nFindings from the rules\n"), "at the end of the section")
+			}
+		})
+	}
+}
+
 // TestChangesCantBeForged: the description comes from the tool and holds site
 // data, and the parameters come from the model, so neither can start a line
 // where a heading, a label or a finding does.

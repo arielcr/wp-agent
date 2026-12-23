@@ -20,6 +20,8 @@ Changes
              No backup is made.
              Reason: WP-CLI could not download the update: the connection timed out. To go back: wp
                      plugin install hello --version=1.7.2 --force
+  The findings below come from what each tool read the first time it ran, which may be before these
+  changes.
 
 Findings from the rules
 

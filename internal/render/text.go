@@ -142,15 +142,22 @@ var outcomeStyles = map[string]style{
 	domain.ActionDenied:    dim,
 }
 
+// changesNote ends a Changes section with a call that ran. Facts are written
+// once, so a rule judges what its tools read the first time they ran, which
+// can be before a change.
+const changesNote = "The findings below come from what each tool read the first time it ran, which may be before these changes."
+
 // changes lists every call of a mutating tool and what came of it, as the tool
 // layer recorded it: the tool and its parameters, what it would do, and its
 // result or why it failed or was denied. Only an ask that offered a mutating
-// tool has the section, and it says so when nothing ran. The texts can hold
-// site data and the model's parameters, so every line stays indented under
-// the outcome.
+// tool has the section. It says so when nothing ran, and otherwise that the
+// findings may predate the changes: a failed call may have changed the site
+// partway. The texts can hold site data and the model's parameters, so every
+// line stays indented under the outcome.
 func (p *printer) changes(actions []domain.Action) {
 	p.heading("Changes")
-	if !slices.ContainsFunc(actions, func(a domain.Action) bool { return a.Outcome != domain.ActionDenied }) {
+	ran := slices.ContainsFunc(actions, func(a domain.Action) bool { return a.Outcome != domain.ActionDenied })
+	if !ran {
 		p.line("  No changes were made.")
 	}
 	for _, a := range actions {
@@ -164,6 +171,9 @@ func (p *printer) changes(actions []domain.Action) {
 		if a.Reason != "" {
 			p.labeled(changeColumn, "Reason: ", a.Reason)
 		}
+	}
+	if ran {
+		p.block("  ", 2, changesNote)
 	}
 }
 
