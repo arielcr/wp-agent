@@ -111,4 +111,38 @@ plugin_fields=()
 for v in "${phar_versions[@]}"; do
   capture_version "wpcli-${v%.*}" php "/tmp/wp-cli-$v.phar"
 done
+
+# update_plugin, with the image's WP-CLI: the update of akismet, the demo's old
+# plugin, then what "plugin get" reads, then a failed update (acme-forms' is
+# blocked, so WP-CLI refuses it). Akismet then goes back to the version the
+# seed pins, with the command update_plugin gives for that, and what the update
+# leaves behind is removed: the empty directory of WordPress's temporary
+# backups and WP-CLI's download of the new version. Update data is refreshed,
+# as by the lists above. The commands run as the site's user and group, as the
+# demo's own commands do: "-u 33" alone would give the files it writes group 0.
+capture_update() {
+  local d="$out/wpcli-3.0" common=(--path="$site" --no-color --context=cli) json=(--format=json)
+  local backups="$site/wp-content/upgrade-temp-backup" cache=/tmp/.wp-cli/cache/plugin had_backups cached
+  had_backups=$(docker exec "$cli" sh -c "[ -e $backups ] && echo yes || echo no")
+  cached=$(docker exec "$cli" sh -c "ls $cache 2>/dev/null || true")
+  [ "$(run_wp 33:33 "$site" wp plugin get akismet --field=version "${common[@]}" --skip-plugins --skip-themes)" = 5.0 ] ||
+    { echo "akismet isn't at 5.0, as the seed leaves it: run demo/seed.sh" >&2; exit 1; }
+  restore() {
+    run_wp 33:33 "$site" wp plugin install akismet --version=5.0 --force "${common[@]}" >/dev/null
+    [ "$had_backups" = yes ] || docker exec "$cli" sh -c "rmdir $backups/plugins $backups 2>/dev/null || true"
+    local f
+    for f in $(docker exec "$cli" sh -c "ls $cache 2>/dev/null || true"); do
+      grep -qxF "$f" <<<"$cached" || docker exec "$cli" rm -f "$cache/$f"
+    done
+  }
+  trap 'restore; cleanup' EXIT
+  run_wp 33:33 "$site" wp plugin update akismet "${json[@]}" "${common[@]}" >"$d/plugin_update.json"
+  run_wp 33:33 "$site" wp plugin get akismet "${json[@]}" "${common[@]}" --skip-plugins --skip-themes >"$d/plugin_get.json"
+  result 33:33 "$site" wp plugin update acme-forms "${json[@]}" "${common[@]}" >"$d/error_plugin_update.txt"
+  restore
+  trap cleanup EXIT
+  [ "$(run_wp 33:33 "$site" wp plugin get akismet --field=version "${common[@]}" --skip-plugins --skip-themes)" = 5.0 ] ||
+    { echo "akismet could not be put back at 5.0" >&2; exit 1; }
+}
+capture_update
 echo "Fixtures written to ${out#"$root"/}"

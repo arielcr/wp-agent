@@ -139,8 +139,9 @@ func (s *Set) Investigation() []agent.Tool {
 }
 
 // Mutating returns the tools that can change the site. Only ask offers them,
-// and only when --approval allows it. There are none yet.
-func (s *Set) Mutating() []agent.Tool { return nil }
+// and only when --approval allows it: audit never does. Each call returns new
+// tools, which keep what they showed for approval.
+func (s *Set) Mutating() []agent.Tool { return []agent.Tool{s.updatePlugin()} }
 
 // cliInfoData is the part of "wp cli info" the audit uses.
 type cliInfoData struct {

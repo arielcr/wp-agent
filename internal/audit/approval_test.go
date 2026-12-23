@@ -12,6 +12,7 @@ import (
 	"github.com/arielcr/wp-agent/internal/agent"
 	"github.com/arielcr/wp-agent/internal/domain"
 	"github.com/arielcr/wp-agent/internal/rules"
+	"github.com/arielcr/wp-agent/internal/tools"
 )
 
 var approvals = []domain.Approval{domain.ApprovalReadOnly, domain.ApprovalConfirm, domain.ApprovalAuto}
@@ -58,6 +59,29 @@ func TestAuditNeverOffersMutatingTools(t *testing.T) {
 			assert.Empty(t, confirmer.asked)
 			assert.Empty(t, report.Actions)
 			assert.False(t, report.MutatingOffered)
+		})
+	}
+}
+
+// TestAuditNeverOffersUpdatePlugin: the real update_plugin, from the tools of
+// a site, is never in an audit's tool list, in any approval mode, and a call
+// of it is an unknown tool.
+func TestAuditNeverOffersUpdatePlugin(t *testing.T) {
+	for _, approval := range approvals {
+		t.Run(approval.String(), func(t *testing.T) {
+			set := tools.New(tools.Env{})
+			model := script(t, calls("update_plugin", `{"plugin":"akismet"}`), submit(validReport))
+
+			report := New(Config{
+				Baseline: asTools(oldPHPBaseline()), Investigation: set.Investigation(), Rules: rules.All(clock), Model: model, Now: clock,
+				Approval: approval, Confirmer: &fakeConfirmer{answers: []bool{true}}, Mutating: set.Mutating(),
+			}).Audit(t.Context())
+
+			require.Len(t, model.requests, 2)
+			assert.NotContains(t, toolNames(model.requests[0]), "update_plugin")
+			kind, _ := errorOf(t, model.firstResults()[0])
+			assert.Equal(t, domain.KindUnknownTool, kind)
+			assert.Empty(t, report.Actions)
 		})
 	}
 }

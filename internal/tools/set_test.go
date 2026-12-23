@@ -623,8 +623,8 @@ func TestToolListsKeepTheirPermissions(t *testing.T) {
 	for _, tool := range slices.Concat(s.Baseline(), s.Investigation()) {
 		assert.Equal(t, domain.PermissionReadOnly, tool.Permission(), tool.Name())
 	}
+	require.NotEmpty(t, s.Mutating())
 	for _, tool := range s.Mutating() {
 		assert.Equal(t, domain.PermissionMutating, tool.Permission(), tool.Name())
 	}
-	assert.Empty(t, s.Mutating(), "update_plugin comes in the next task")
 }

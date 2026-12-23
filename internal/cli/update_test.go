@@ -1,0 +1,136 @@
+package cli
+
+import (
+	"bytes"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/arielcr/wp-agent/internal/domain"
+	"github.com/arielcr/wp-agent/internal/tools"
+)
+
+// askUpdates is an ask of the stub site with the real update_plugin, Task 27's
+// terminal confirmer and these answers on standard input.
+func askUpdates(t *testing.T, s *stubSite, stdin ...string) askRun {
+	t.Helper()
+	deps := askDeps{
+		wire: wire, mutating: (*tools.Set).Mutating, stdin: typed(stdin...),
+		interactive: true, stderrTerminal: true,
+	}
+	opts := askOptions{config: s.config, approval: approvalFlag(domain.ApprovalConfirm), failOn: failOnFlag(domain.SeverityCritical)}
+	var stdout, stderr bytes.Buffer
+	err := runAsk(t.Context(), opts, "Update akismet and hello.", deps, &stdout, &stderr)
+	t.Logf("stderr:\n%s\nstdout:\n%s", stderr.String(), stdout.String())
+	return askRun{err: err, stdout: stdout.String(), stderr: stderr.String()}
+}
+
+// akismetAction is what the prompt and the report say that the update of the
+// demo's akismet would do.
+const akismetAction = "Update the plugin akismet from 5.0 to 5.7.2. No backup is made. " +
+	"To go back: wp plugin install akismet --version=5.0 --force (works only for plugins from WordPress.org)."
+
+// TestAskConfirmUpdatesAPlugin runs update_plugin through the whole ask:
+// the recorder's wrapper, the loop's approval and the terminal's question,
+// against the stub site, which answers with output captured from the demo.
+// The question names the site, the plugin and both versions, and says that no
+// backup is made. A plugin without an update is refused before any question.
+func TestAskConfirmUpdatesAPlugin(t *testing.T) {
+	s := newStubSite(t)
+	api := newFakeClaude(t,
+		toolUse(1, "update_plugin", `{"plugin":"akismet"}`),
+		toolUse(2, "update_plugin", `{"plugin":"hello"}`),
+		toolUse(3, "submit_report", `{"summary":"akismet is updated, and hello has no update."}`),
+	)
+
+	r := askUpdates(t, s, "y")
+
+	require.NoError(t, r.err)
+	s.requireClosed()
+	assert.Contains(t, offered(api), "update_plugin")
+	assert.Equal(t, 1, strings.Count(r.stderr, "Run it? Only y or yes runs it [y/N]: "), "hello is refused without a question")
+	assert.Regexp(t, `\nwp-agent asks before a tool changes the site\. This call hasn't run yet\.\n`+
+		`  Site        acme \(ssh example-host, /var/www/html, http://127\.0\.0\.1:\d+\)\n`+
+		`  Tool        update_plugin\n`, r.stderr)
+	assert.Contains(t, r.stderr, "\n  Action      "+akismetAction+"\n  Parameters  plugin: akismet\nRun it?")
+	assert.Equal(t, 1, strings.Count(s.wpCalls(), "plugin update"), "only the confirmed update ran")
+	assert.Contains(t, s.wpCalls(), "--context=cli plugin update akismet --format=json\n")
+
+	result := string(api.request(1).Messages[2].Content[0])
+	assert.Contains(t, result, "Updated akismet from 5.0 to 5.7.2.")
+	assert.Contains(t, result, "Home page: 200, as before the update.")
+	refused := string(api.request(2).Messages[4].Content[0])
+	assert.Contains(t, refused, "invalid_params")
+	assert.Contains(t, refused, "hello 1.7.2 has no update to install")
+
+	assert.Contains(t, r.stdout, "\nChanges\n"+
+		`  PERFORMED  update_plugin {"plugin":"akismet"}`+"\n"+
+		"             Update the plugin akismet from 5.0 to 5.7.2.\n"+
+		"             No backup is made. To go back: wp plugin install akismet --version=5.0 --force (works\n"+
+		"             only for plugins from WordPress.org).\n"+
+		"             Result: akismet 5.0 → 5.7.2; home page 200\n"+
+		`  DENIED     update_plugin {"plugin":"hello"}`+"\n"+
+		"             Reason: invalid parameters: hello 1.7.2 has no update to install\n"+
+		"  The findings below come from what each tool read the first time it ran, which may be before these\n"+
+		"  changes.\n\nFindings from the rules\n")
+}
+
+// TestAskConfirmDeclinedUpdateRunsNothing: a no runs nothing.
+func TestAskConfirmDeclinedUpdateRunsNothing(t *testing.T) {
+	s := newStubSite(t)
+	newFakeClaude(t,
+		toolUse(1, "update_plugin", `{"plugin":"akismet"}`),
+		toolUse(2, "submit_report", `{"summary":"The user declined the update."}`),
+	)
+
+	r := askUpdates(t, s, "n")
+
+	require.NoError(t, r.err)
+	assert.Contains(t, r.stderr, "\n  Action      "+akismetAction+"\n")
+	assert.NotContains(t, s.wpCalls(), "plugin update")
+	assert.NotContains(t, s.wpCalls(), "plugin get")
+	assert.Contains(t, r.stdout, "\nChanges\n  No changes were made.\n"+
+		`  DENIED     update_plugin {"plugin":"akismet"}`+"\n")
+	assert.Contains(t, r.stdout, "             Reason: the user declined it\n")
+}
+
+// TestAskOffersUpdatePluginOnlyWhenApprovalAllows: ask offers the real tool
+// with confirm and auto, and not with read-only.
+func TestAskOffersUpdatePluginOnlyWhenApprovalAllows(t *testing.T) {
+	s := newStubSite(t)
+	for _, tt := range []struct {
+		approval string
+		offered  bool
+	}{{"read-only", false}, {"confirm", true}, {"auto", true}} {
+		t.Run(tt.approval, func(t *testing.T) {
+			api := newFakeClaude(t, toolUse(1, "submit_report", `{"summary":"Nothing to do."}`))
+
+			code, _, stderr := runCLI(t.Context(), "ask", "--approval", tt.approval, "--config", s.config, "Is it fine?")
+
+			require.Equal(t, 0, code, stderr)
+			assert.Equal(t, tt.offered, strings.Contains(strings.Join(offered(api), " "), "update_plugin"))
+		})
+	}
+}
+
+// TestAuditNeverOffersUpdatePlugin: audit never offers the tool that changes
+// the site, in any approval mode, to the model that investigates.
+func TestAuditNeverOffersUpdatePlugin(t *testing.T) {
+	s := newStubSite(t)
+	for _, approval := range []string{"read-only", "confirm", "auto"} {
+		t.Run(approval, func(t *testing.T) {
+			api := newFakeClaude(t, toolUse(1, "submit_report", `{"summary":"Done.","explanations":[]}`))
+
+			code, _, stderr := runCLI(t.Context(), "audit", "--approval", approval, "--config", s.config)
+
+			require.Equal(t, 1, code, stderr)
+			require.Positive(t, api.count(), "the model investigated")
+			names := offered(api)
+			assert.NotEmpty(t, names)
+			assert.NotContains(t, names, "update_plugin")
+			assert.NotContains(t, s.wpCalls(), "plugin update")
+		})
+	}
+}

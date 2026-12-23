@@ -58,6 +58,8 @@ case "$*" in
   *"--transients"*) cat "$f/option_list_transients.json" ;;
   *"option list"*) cat "$f/option_list.json" ;;
   *"cron event list"*) cat "$f/cron_event_list.json" ;;
+  *"plugin update"*) cat "$f/plugin_update.json" ;;
+  *"plugin get"*) cat "$f/plugin_get.json" ;;
   *) echo "unexpected: $*" >&2; exit 1 ;;
 esac
 `
@@ -112,6 +114,15 @@ func (s *stubSite) write(name, content string) string {
 	path := filepath.Join(s.dir, name)
 	require.NoError(s.t, os.WriteFile(path, []byte(content), 0o600)) //nolint:gosec // The path is in the test's own temp directory.
 	return path
+}
+
+// wpCalls lists the WP-CLI command lines that the site ran, one per line.
+func (s *stubSite) wpCalls() string {
+	b, err := os.ReadFile(filepath.Join(s.dir, "wp-calls"))
+	if err != nil {
+		return ""
+	}
+	return string(b)
 }
 
 // calls lists the connections opened and closed, such as "open close".
