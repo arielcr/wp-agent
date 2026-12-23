@@ -285,11 +285,12 @@ func TestE2EUpdatePluginDemoOverSSH(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { putBackSSHDownloads(t, cacheBefore) })
 
-	at := &atQuestion{answer: "y\n", check: func() groups { return groupsOf(t, tmp, pidFile) }}
+	at := &atQuestion{answer: "y\n", check: func() (groups, error) { return groupsOf(t.Context(), tmp, pidFile) }}
 	updateDemo(t, "ssh", "ssh wp-agent-demo", at)
 
 	g := at.seen
 	require.True(t, at.asked, "the question was asked")
+	require.NoError(t, at.err)
 	t.Logf("at the question: the test's group %d, the master %d in group %d, the proxy %d (%s) in group %d",
 		g.test, g.master, g.masterGroup, g.proxy, g.proxyArgs, g.proxyGroup)
 	require.Positive(t, g.master)
@@ -318,48 +319,63 @@ type groups struct {
 
 // groupsOf finds the master of the one connection in tmp, with "ssh -O check",
 // and the proxy by the process ID that it wrote, and reads their groups. It
-// signals nothing.
-func groupsOf(t *testing.T, tmp, pidFile string) groups {
-	t.Helper()
+// signals nothing. It runs while the question waits, on the goroutine that
+// reads the answer, so it returns its error rather than end the test.
+func groupsOf(ctx context.Context, tmp, pidFile string) (groups, error) {
 	g := groups{test: syscall.Getpgrp()}
 	sockets, err := filepath.Glob(filepath.Join(tmp, "w-*", "s"))
-	require.NoError(t, err)
-	require.Len(t, sockets, 1, "one control socket")
+	switch {
+	case err != nil:
+		return g, err
+	case len(sockets) != 1:
+		return g, fmt.Errorf("want one control socket in %s, found %q", tmp, sockets)
+	}
 	var stderr bytes.Buffer
-	check := exec.CommandContext(t.Context(), "ssh", "-O", "check", "-o", "ControlPath="+sockets[0], "--", "wp-agent-demo") //nolint:gosec // A fixed program; the socket is in the test's own directory.
+	check := exec.CommandContext(ctx, "ssh", "-O", "check", "-o", "ControlPath="+sockets[0], "--", "wp-agent-demo") //nolint:gosec // A fixed program; the socket is in the test's own directory.
 	check.Stderr = &stderr
-	require.NoError(t, check.Run(), stderr.String())
+	if err := check.Run(); err != nil {
+		return g, fmt.Errorf("ssh -O check: %w: %s", err, stderr.String())
+	}
 	m := regexp.MustCompile(`Master running \(pid=(\d+)\)`).FindStringSubmatch(stderr.String())
-	require.NotNil(t, m, stderr.String())
+	if m == nil {
+		return g, fmt.Errorf("no master in %q", stderr.String())
+	}
 	g.master, _ = strconv.Atoi(m[1])
-	g.masterGroup, err = syscall.Getpgid(g.master)
-	require.NoError(t, err)
-
+	if g.masterGroup, err = syscall.Getpgid(g.master); err != nil {
+		return g, fmt.Errorf("the master's group: %w", err)
+	}
 	b, err := os.ReadFile(pidFile) //nolint:gosec // The test's own file.
-	require.NoError(t, err)
-	g.proxy, err = strconv.Atoi(strings.TrimSpace(string(b)))
-	require.NoError(t, err)
-	g.proxyGroup, err = syscall.Getpgid(g.proxy)
-	require.NoError(t, err)
-	args, err := exec.CommandContext(t.Context(), "ps", "-o", "args=", "-p", strconv.Itoa(g.proxy)).Output() //nolint:gosec // A fixed program and a process ID.
-	require.NoError(t, err)
+	if err != nil {
+		return g, err
+	}
+	if g.proxy, err = strconv.Atoi(strings.TrimSpace(string(b))); err != nil {
+		return g, err
+	}
+	if g.proxyGroup, err = syscall.Getpgid(g.proxy); err != nil {
+		return g, fmt.Errorf("the proxy's group: %w", err)
+	}
+	args, err := exec.CommandContext(ctx, "ps", "-o", "args=", "-p", strconv.Itoa(g.proxy)).Output() //nolint:gosec // A fixed program and a process ID.
+	if err != nil {
+		return g, fmt.Errorf("the proxy's command line: %w", err)
+	}
 	g.proxyArgs = strings.TrimSpace(string(args))
-	return g
+	return g, nil
 }
 
 // atQuestion is standard input that runs check when the question is first
 // read for, while the run waits for the answer, and then gives the answer.
 type atQuestion struct {
 	answer string
-	check  func() groups
+	check  func() (groups, error)
 	asked  bool
 	seen   groups
+	err    error
 }
 
 func (a *atQuestion) Read(p []byte) (int, error) {
 	if !a.asked {
 		a.asked = true
-		a.seen = a.check()
+		a.seen, a.err = a.check()
 	}
 	if a.answer == "" {
 		return 0, io.EOF
