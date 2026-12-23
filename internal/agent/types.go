@@ -179,9 +179,11 @@ type ToolEvent struct {
 	// Description is what a mutating call would do, as the approval saw it:
 	// empty when the approval stopped it before asking the tool.
 	Description string
-	// Denied is why the approval stopped a mutating call before it ran, for
-	// the user, such as "the user declined it". It is empty when the call
-	// ran. Err is then the error the model got.
+	// Denied is why a mutating call did nothing, for the user: the approval
+	// stopped it, such as "the user declined it", the tool refused its
+	// parameters ("invalid parameters: ..."), or the tool refused the call
+	// itself. It is empty when the call ran, whether it worked or failed. Err
+	// is the error the model got.
 	Denied string
 }
 

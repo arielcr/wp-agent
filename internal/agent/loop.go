@@ -205,7 +205,7 @@ func (l *Loop) toolTurn(ctx context.Context, r *run, calls []ToolCall) bool {
 		toolCtx, cancel = context.WithDeadline(ctx, r.toolDeadline)
 		defer cancel()
 	}
-	turn := l.runCalls(toolCtx, r.out.Iterations, calls)
+	turn := l.runCalls(toolCtx, r.out.Iterations, r.final, calls)
 	switch {
 	case turn.done:
 		r.out.Done = true
@@ -250,10 +250,11 @@ type turnResult struct {
 // gets a result. When the run's time is up or it is interrupted partway, the
 // rest still run with the ended context: a tool that honors it fails at once,
 // and submit_report, which ignores it, can still end the run with its report.
-func (l *Loop) runCalls(toolCtx context.Context, iteration int, calls []ToolCall) turnResult {
+// final is true on the turn after the last-step notice.
+func (l *Loop) runCalls(toolCtx context.Context, iteration int, final bool, calls []ToolCall) turnResult {
 	turn := turnResult{results: make([]ToolResult, 0, len(calls))}
 	for _, call := range calls {
-		c := l.runCall(toolCtx, iteration, call)
+		c := l.runCall(toolCtx, iteration, final, call)
 		turn.results = append(turn.results, c.result)
 		turn.done = turn.done || c.done
 		turn.connLost = turn.connLost || c.connLost
@@ -271,14 +272,14 @@ type callOutcome struct {
 }
 
 // runCall executes one call and reports it to the logger and OnTool.
-func (l *Loop) runCall(ctx context.Context, iteration int, call ToolCall) callOutcome {
+func (l *Loop) runCall(ctx context.Context, iteration int, final bool, call ToolCall) callOutcome {
 	params := call.Params
 	if len(params) == 0 {
 		params = json.RawMessage(`{}`)
 	}
 	event := ToolEvent{Iteration: iteration, Name: call.Name, Params: params}
 	start := time.Now()
-	res, err := l.execute(ctx, &event)
+	res, err := l.execute(ctx, final, &event)
 	elapsed := time.Since(start)
 
 	out := ToolResult{CallID: call.ID, Content: res.Content}
@@ -311,22 +312,39 @@ func (l *Loop) runCall(ctx context.Context, iteration int, call ToolCall) callOu
 
 // execute finds and runs the tool that e names, with e's parameters. A
 // mutating tool runs only once approve allows it, and e records what the
-// approval saw.
-func (l *Loop) execute(ctx context.Context, e *ToolEvent) (Result, error) {
+// approval saw and, when the call did nothing, why. final is true on the turn
+// after the last-step notice.
+func (l *Loop) execute(ctx context.Context, final bool, e *ToolEvent) (Result, error) {
 	tool, ok := l.tools[e.Name]
 	if !ok {
 		return Result{}, &domain.ToolError{Kind: domain.KindUnknownTool, Message: fmt.Sprintf("unknown tool %q", e.Name)}
 	}
-	if tool.Permission() == domain.PermissionMutating {
-		e.Mutating = true
-		var err error
-		if e.Description, err = l.approve(ctx, tool, e.Params); err != nil {
-			// Never empty: an empty Denied means the call ran.
-			e.Denied = cmp.Or(strings.TrimPrefix(err.Error(), deniedPrefix), "it was not approved")
-			return Result{}, err
-		}
+	if tool.Permission() != domain.PermissionMutating {
+		return Execute(ctx, l.log, tool, e.Params)
 	}
-	return Execute(ctx, l.log, tool, e.Params)
+	e.Mutating = true
+	var err error
+	if e.Description, err = l.approve(ctx, final, tool, e.Params); err != nil {
+		e.Denied = notRun(err)
+		return Result{}, err
+	}
+	res, err := Execute(ctx, l.log, tool, e.Params)
+	e.Denied = notRun(err)
+	return res, err
+}
+
+// notRun says why a mutating call did nothing, from its error: the approval
+// denied it, the tool refused its parameters, or the tool itself refused it.
+// It is "" for a call that ran, whether it worked or failed: a failed one may
+// have changed the site partway. A reason is never empty.
+func notRun(err error) string {
+	switch domain.KindOf(err) {
+	case domain.KindDenied:
+		return cmp.Or(strings.TrimPrefix(err.Error(), deniedPrefix), "it was not approved")
+	case domain.KindInvalidParams:
+		return "invalid parameters: " + err.Error()
+	}
+	return ""
 }
 
 // errorContent renders err as the compact JSON the model receives.
@@ -359,7 +377,9 @@ type describer interface {
 // would do. It returns a denied error, saying why, unless the call may run.
 //
 // Once ctx has ended, every mutating call is denied, in every mode, auto
-// included. ctx is checked first, so nothing is asked of the tool or the user
+// included, and so is one on the final turn, after the last-step notice: the
+// model must submit then, and the last call keeps what is left of the time.
+// ctx is checked first, so nothing is asked of the tool or the user
 // after Ctrl-C or the timeout, again right before the prompt, and again after
 // the answer, which is right before the call runs: a yes given as the run ends
 // still denies. After Ctrl-C the loop finishes its turn with the ended
@@ -367,13 +387,20 @@ type describer interface {
 //
 // The call is described in every mode, so the report says what it did. A
 // description that fails, panics or is empty denies the call: nobody can
-// approve what they can't see.
-func (l *Loop) approve(ctx context.Context, tool Tool, params json.RawMessage) (string, error) {
+// approve what they can't see. Invalid parameters reach the model as such, so
+// it can correct the call.
+func (l *Loop) approve(ctx context.Context, final bool, tool Tool, params json.RawMessage) (string, error) {
 	if err := ended(ctx); err != nil {
 		return "", err
 	}
+	if final {
+		return "", denied("the run is ending", nil)
+	}
 	description, err := l.describe(ctx, tool, params)
-	if err != nil {
+	switch {
+	case domain.KindOf(err) == domain.KindInvalidParams:
+		return "", err
+	case err != nil:
 		return "", denied("describing it failed", err)
 	}
 	if l.cfg.Approval == domain.ApprovalConfirm {

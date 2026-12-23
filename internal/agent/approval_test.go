@@ -220,14 +220,14 @@ func TestDescribeFillsTheActionDescription(t *testing.T) {
 }
 
 func TestDescribeThatFailsDeniesTheCall(t *testing.T) {
-	invalid := &domain.ToolError{Kind: domain.KindInvalidParams, Message: "acme has no update"}
+	failed := &domain.ToolError{Kind: domain.KindFailed, Message: "WP-CLI could not read the updates"}
 	tests := []struct {
 		name       string
 		text       string
 		err        error
 		wantDenied string
 	}{
-		{"an error", "ignored", invalid, "describing it failed: acme has no update"},
+		{"an error", "ignored", failed, "describing it failed: WP-CLI could not read the updates"},
 		{"no text", " \n", nil, "describing it failed: the tool said nothing about what it would do"},
 	}
 	for _, tt := range tests {
@@ -337,4 +337,107 @@ func TestToolEventsOfReadOnlyCalls(t *testing.T) {
 		assert.Empty(t, e.Description, name)
 		assert.Empty(t, e.Denied, "a tool's own refusal is not the approval's")
 	}
+}
+
+// TestMutatingCallOnTheFinalTurnIsDenied: after the last-step notice the model
+// must submit, and the last call keeps the time that is left, so a change then
+// is denied, in every mode, before anything is asked.
+func TestMutatingCallOnTheFinalTurnIsDenied(t *testing.T) {
+	for _, approval := range []domain.Approval{domain.ApprovalConfirm, domain.ApprovalAuto} {
+		t.Run(approval.String(), func(t *testing.T) {
+			mutating := newDescribingTool("Update acme.", nil)
+			confirmer := &fakeConfirmer{answer: true}
+			onTool, events := recordedEvents()
+			model := &scriptedModel{t: t, responses: []Response{
+				callResponse(call("1", "list_plugins")),
+				callResponse(ToolCall{ID: "2", Name: "update_plugin", Params: json.RawMessage(`{"plugin":"acme"}`)}),
+			}}
+			l := newLoopWith(t, Config{
+				Model: model, Tools: []Tool{&fakeTool{name: "list_plugins"}, mutating}, Approval: approval, Confirmer: confirmer,
+				Limits: Limits{MaxIterations: 2}, OnTool: onTool,
+			})
+
+			out := l.Run(t.Context(), "sys", "ask")
+
+			msgs := model.requests[1].Messages
+			require.Contains(t, msgs[len(msgs)-1].Results[0].Content, LastStepNotice, "the second turn is the final one")
+			assert.Empty(t, mutating.params)
+			assert.Zero(t, mutating.described, "nothing is asked of the tool")
+			assert.Empty(t, confirmer.actions, "nothing is asked of the user")
+			e := eventOf(t, *events, "update_plugin")
+			assert.Equal(t, "the run is ending", e.Denied)
+			assert.EqualError(t, e.Err, "this action was not run: the run is ending")
+			assert.Equal(t, "iteration limit", out.Reason)
+		})
+	}
+}
+
+// TestInvalidParametersReachTheModelAsSuch: a call whose parameters the tool
+// refuses, in Describe or in Execute, did nothing. The model gets
+// invalid_params, so it can correct the call, and the event says it didn't
+// run.
+func TestInvalidParametersReachTheModelAsSuch(t *testing.T) {
+	invalid := &domain.ToolError{Kind: domain.KindInvalidParams, Message: "the plugin acme is not installed"}
+	tests := []struct {
+		name string
+		tool func() *describingTool
+	}{
+		{"in Describe", func() *describingTool { return newDescribingTool("", invalid) }},
+		{"in Execute", func() *describingTool {
+			d := newDescribingTool("Update acme.", nil)
+			d.err = invalid
+			return d
+		}},
+	}
+	for _, tt := range tests {
+		for _, approval := range []domain.Approval{domain.ApprovalConfirm, domain.ApprovalAuto} {
+			t.Run(tt.name+", "+approval.String(), func(t *testing.T) {
+				mutating := tt.tool()
+				onTool, events := recordedEvents()
+				model := &scriptedModel{t: t, responses: []Response{callResponse(call("1", "update_plugin")), textResponse("end")}}
+				l := newLoopWith(t, Config{
+					Model: model, Tools: []Tool{mutating}, Approval: approval, Confirmer: &fakeConfirmer{answer: true}, OnTool: onTool,
+				})
+
+				l.Run(t.Context(), "sys", "ask")
+
+				e := eventOf(t, *events, "update_plugin")
+				assert.Equal(t, domain.KindInvalidParams, domain.KindOf(e.Err), "the model can correct the call")
+				assert.Equal(t, "invalid parameters: the plugin acme is not installed", e.Denied)
+				results := model.requests[1].Messages[2].Results
+				assert.Contains(t, results[0].Content, `"kind":"invalid_params"`)
+				assert.Contains(t, results[0].Content, "the plugin acme is not installed")
+			})
+		}
+	}
+}
+
+// TestToolsOwnRefusalIsNotRun: a mutating tool that refuses with kind
+// denied did nothing either.
+func TestToolsOwnRefusalIsNotRun(t *testing.T) {
+	mutating := newDescribingTool("Update acme.", nil)
+	mutating.err = &domain.ToolError{Kind: domain.KindDenied, Message: "the plugin is pinned"}
+	onTool, events := recordedEvents()
+	model := &scriptedModel{t: t, responses: []Response{callResponse(call("1", "update_plugin")), textResponse("end")}}
+	l := newLoopWith(t, Config{Model: model, Tools: []Tool{mutating}, Approval: domain.ApprovalAuto, OnTool: onTool})
+
+	l.Run(t.Context(), "sys", "ask")
+
+	assert.Equal(t, "the plugin is pinned", eventOf(t, *events, "update_plugin").Denied)
+}
+
+// TestFailureOfAMutatingToolIsNotADenial: a tool that ran and failed may have
+// changed the site partway, so the event doesn't call it denied.
+func TestFailureOfAMutatingToolIsNotADenial(t *testing.T) {
+	mutating := newDescribingTool("Update acme.", nil)
+	mutating.err = &domain.ToolError{Kind: domain.KindFailed, Message: "the update stopped halfway"}
+	onTool, events := recordedEvents()
+	model := &scriptedModel{t: t, responses: []Response{callResponse(call("1", "update_plugin")), textResponse("end")}}
+	l := newLoopWith(t, Config{Model: model, Tools: []Tool{mutating}, Approval: domain.ApprovalAuto, OnTool: onTool})
+
+	l.Run(t.Context(), "sys", "ask")
+
+	e := eventOf(t, *events, "update_plugin")
+	assert.Empty(t, e.Denied)
+	assert.Equal(t, domain.KindFailed, domain.KindOf(e.Err))
 }

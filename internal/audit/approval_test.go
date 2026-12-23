@@ -165,7 +165,7 @@ func TestAskRecordsEveryOutcome(t *testing.T) {
 			want:    domain.Action{Tool: "update_plugin", Description: "Update acme.", Params: `{}`, Outcome: domain.ActionFailed, Reason: "the update failed: password=[redacted]"},
 		},
 		{
-			name: "Describe fails", approval: domain.ApprovalConfirm,
+			name: "Describe refuses the parameters", approval: domain.ApprovalConfirm,
 			tool: func() *changingTool {
 				c := newChangingTool("")
 				c.err = &domain.ToolError{Kind: domain.KindInvalidParams, Message: "acme is not installed, token=" + secret}
@@ -174,7 +174,33 @@ func TestAskRecordsEveryOutcome(t *testing.T) {
 			confirm: &fakeConfirmer{answers: []bool{true}},
 			want: domain.Action{
 				Tool: "update_plugin", Params: `{}`, Outcome: domain.ActionDenied,
-				Reason: "describing it failed: acme is not installed, token=[redacted]",
+				Reason: "invalid parameters: acme is not installed, token=[redacted]",
+			},
+		},
+		{
+			name: "Describe fails", approval: domain.ApprovalConfirm,
+			tool: func() *changingTool {
+				c := newChangingTool("")
+				c.err = &domain.ToolError{Kind: domain.KindTimeout, Message: "WP-CLI timed out"}
+				return c
+			},
+			confirm: &fakeConfirmer{answers: []bool{true}},
+			want: domain.Action{
+				Tool: "update_plugin", Params: `{}`, Outcome: domain.ActionDenied,
+				Reason: "describing it failed: WP-CLI timed out",
+			},
+		},
+		{
+			name: "the tool refuses the parameters", approval: domain.ApprovalAuto,
+			tool: func() *changingTool {
+				c := newChangingTool("Update acme.")
+				c.fakeTool.err = &domain.ToolError{Kind: domain.KindInvalidParams, Message: "acme has no update"}
+				return c
+			},
+			confirm: &fakeConfirmer{},
+			want: domain.Action{
+				Tool: "update_plugin", Description: "Update acme.", Params: `{}`, Outcome: domain.ActionDenied,
+				Reason: "invalid parameters: acme has no update",
 			},
 		},
 		{
