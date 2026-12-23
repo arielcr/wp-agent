@@ -1,7 +1,14 @@
 .PHONY: build test lint integration demo-up demo-ssh-up demo-down demo-gif capture-fixtures release-check snapshot
 
-# Keep in step with the version in .github/workflows/.
-GORELEASER = go run github.com/goreleaser/goreleaser/v2@v2.20.7
+# Keep in step with the version in .github/workflows/. GoReleaser is installed
+# into bin/ and run from there, so a snapshot builds wp-agent with the Go on
+# your PATH, as the release workflow does, and not with the Go that GoReleaser
+# itself needs.
+GORELEASER_VERSION = v2.20.7
+GORELEASER = bin/goreleaser
+
+bin/goreleaser: Makefile
+	GOBIN=$(CURDIR)/bin go install github.com/goreleaser/goreleaser/v2@$(GORELEASER_VERSION)
 
 build:
 	go build -o bin/wp-agent ./cmd/wp-agent
@@ -36,9 +43,9 @@ capture-fixtures:
 	scripts/capture-fixtures.sh
 
 # Checks .goreleaser.yaml.
-release-check:
+release-check: bin/goreleaser
 	$(GORELEASER) check
 
 # Builds a release into dist/ without publishing anything.
-snapshot:
+snapshot: bin/goreleaser
 	$(GORELEASER) release --snapshot --clean
