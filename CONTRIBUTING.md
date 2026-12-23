@@ -112,12 +112,20 @@ WP_AGENT_REQUIRE_DEMO=1 make integration
 
 ## Releasing
 
-Only the owner releases. The tap repository `arielcr/homebrew-tap` and the secret below must exist first.
+Only the owner releases. The tap repository `arielcr/homebrew-tap` and the secret below must exist first. The workflow fails at its first step if the secret is empty, but it can't tell whether the tap repository exists or the token can write to it: check both before you tag.
 
 1. In `CHANGELOG.md`, rename `[Unreleased]` to the new version with its date, and add a fresh empty `[Unreleased]` above it.
 2. In `README.md`, remove the "(next release)" tags and the note in Installation that says the latest release predates them.
 3. Run `make lint test release-check snapshot`, commit, then tag and push the tag: `git tag v0.2.0 && git push origin v0.2.0`.
 
 The `HOMEBREW_TAP_GITHUB_TOKEN` repository secret is a fine-grained personal access token limited to the `arielcr/homebrew-tap` repository, with Contents set to read and write. The workflow's own `GITHUB_TOKEN` can't write to another repository.
+
+If the cask push fails, the GitHub release already exists, because GoReleaser publishes it first. Fix the tap or the secret, then re-run the failed job from the Actions tab. The config sets `release.replace_existing_artifacts`, so GoReleaser reuses the release and replaces its assets, and it keeps the release notes. If the re-run still errors because of the release, delete the release and the tag, and tag again:
+
+```sh
+gh release delete v0.2.0 --repo arielcr/wp-agent --cleanup-tag --yes
+git tag -d v0.2.0
+git tag v0.2.0 && git push origin v0.2.0
+```
 
 The Release workflow ([`release.yml`](.github/workflows/release.yml)) runs the tests, then GoReleaser. GoReleaser builds the six binaries, packs the archives with `checksums.txt`, creates the GitHub release with a changelog grouped from the commit types, and commits the cask to the tap. A prerelease tag such as `v0.3.0-rc1` is released on GitHub but leaves the tap alone. When you raise the GoReleaser version, change it in the Makefile and in both workflows.

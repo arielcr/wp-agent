@@ -55,13 +55,23 @@ With Homebrew (next release):
 brew install arielcr/tap/wp-agent
 ```
 
-Or download the archive for your system from the [releases page](https://github.com/arielcr/wp-agent/releases) (next release), check it against `checksums.txt` and unpack it. The archives are named `wp-agent_<version>_<os>_<arch>.tar.gz`, or `.zip` on Windows, and each holds the binary, `LICENSE`, `README.md` and `CHANGELOG.md`. The binary isn't signed. This checks one archive on Linux, and `shasum -a 256 -c` does the same on macOS:
+Or download the archive for your system from the [releases page](https://github.com/arielcr/wp-agent/releases) (next release), check it against `checksums.txt` and unpack it. The archives are named `wp-agent_<version>_<os>_<arch>.tar.gz`, or `.zip` on Windows, and each holds the binary, `LICENSE`, `README.md` and `CHANGELOG.md`. The binary isn't signed. This checks and unpacks one archive on Linux:
 
 ```sh
 sha256sum --ignore-missing -c checksums.txt
 tar -xzf wp-agent_<version>_linux_amd64.tar.gz
 ./wp-agent version
 ```
+
+On macOS, `shasum -a 256 -c` has no `--ignore-missing`, so pick the line of your archive:
+
+```sh
+grep darwin_arm64 checksums.txt | shasum -a 256 -c
+tar -xzf wp-agent_<version>_darwin_arm64.tar.gz
+xattr -d com.apple.quarantine wp-agent
+```
+
+The `xattr` line is needed because the binary is unsigned, and macOS blocks one that you downloaded by hand. Homebrew does it for you.
 
 The latest release predates the features marked (next release), which are listed under Unreleased in the [changelog](CHANGELOG.md#unreleased). Neither the Homebrew formula nor the archives exist before the next release. To use the new features now, build from a clone with `make build`, as in the [quick start](#quick-start).
 
