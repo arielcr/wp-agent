@@ -18,7 +18,7 @@ The model can only call wp-agent's own tools, and each tool checks its parameter
 - **Findings are final before the model starts.** The rules evaluate the checks' facts first. Nothing the model does afterwards changes a finding, its severity or the exit code of `audit`.
 - **Site content is untrusted.** Logs, option names and pages can contain text that reads like instructions. The model gets site data inside a block marked as untrusted, and the two lines wp-agent itself adds to tool results, the one that announces new findings and the last-step notice, are removed from site output so they can't be forged.
 - **Arguments are quoted in one place.** Tools hand over argument lists. Over SSH, one function quotes every argument for a POSIX shell, and it is tested with hostile inputs, a round trip through a real `sh` and a fuzz test. Over Docker there is no shell at all.
-- **No mutating tool exists in v0.1.0.** The planned `update_plugin` tool and its approval modes are on the [roadmap](../README.md#roadmap).
+- **No mutating tool exists.** The planned `update_plugin` tool and its approval modes are on the [roadmap](../README.md#roadmap).
 
 ## What "read-only" means
 
