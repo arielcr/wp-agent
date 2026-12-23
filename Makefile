@@ -1,4 +1,4 @@
-.PHONY: build test lint integration demo-up demo-ssh-up demo-down demo-gif capture-fixtures release-check snapshot
+.PHONY: build test lint integration demo-up demo-ssh-up demo-down demo-gif capture-fixtures release-check snapshot ask-gif approval-gif
 
 # Keep in step with the version in .github/workflows/. GoReleaser is installed
 # into bin/ and run from there, so a snapshot builds wp-agent with the Go on
@@ -38,6 +38,19 @@ demo-down:
 demo-gif:
 	@docker exec wp-agent-demo-cli true 2>/dev/null || { echo "The demo isn't running. Start it with: make demo-up" >&2; exit 1; }
 	vhs docs/demo.tape
+
+# Records docs/ask.gif and docs/approval.gif from their tapes. Each is one real
+# run of the model, so it needs ANTHROPIC_API_KEY and costs a few cents.
+# approval-gif updates the demo's akismet, then restores the demo.
+ask-gif:
+	@docker exec wp-agent-demo-cli true 2>/dev/null || { echo "The demo isn't running. Start it with: make demo-up" >&2; exit 1; }
+	@test -n "$$ANTHROPIC_API_KEY" || { echo "Set ANTHROPIC_API_KEY first: each recording is one real run of the model." >&2; exit 1; }
+	vhs docs/ask.tape
+
+approval-gif:
+	@docker exec wp-agent-demo-cli true 2>/dev/null || { echo "The demo isn't running. Start it with: make demo-up" >&2; exit 1; }
+	@test -n "$$ANTHROPIC_API_KEY" || { echo "Set ANTHROPIC_API_KEY first: each recording is one real run of the model." >&2; exit 1; }
+	vhs docs/approval.tape; demo/seed.sh
 
 capture-fixtures:
 	scripts/capture-fixtures.sh
