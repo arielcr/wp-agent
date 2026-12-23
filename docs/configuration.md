@@ -159,7 +159,7 @@ ssh and docker run with your environment, minus every `ANTHROPIC_*` and `WP_AGEN
 - It opens one shared connection per run (`ControlMaster`) and reuses it for every command. It closes it at the end. A run that is killed can leave that connection open for up to 15 minutes.
 - Every command passes `ForwardAgent=no`, `ClearAllForwardings=yes` and `RemoteCommand=none`, so the host gets no access to your agent or ports, and your configuration can't replace the command.
 - `ssh.host` may contain only ASCII letters and digits, with `. _ - :` in the host and `. _ - + @` in the user, and neither part may start with `-`. Other names need an alias in `~/.ssh/config`.
-- A host reached through `ProxyJump` may prompt when the connection opens.
+- A host reached through `ProxyJump` may prompt when the connection opens. In the next release it can't: the shared connection, and the `ProxyJump` or `ProxyCommand` it starts, run in a process group of their own, out of the terminal's Ctrl-C, so that Ctrl-C can't cut a plugin update's connection. A proxy that asks for a password on the terminal is stopped by the system, as any background process that reads the terminal is, and the connection fails after 15 seconds. Use keys or an agent for the jump host.
 - `--timeout` counts from when the connection is open, so it doesn't include connecting.
 - The account's login shell must be POSIX-compatible, such as sh, bash or zsh. wp-agent tests it when it connects and refuses to go on otherwise, as with fish or csh. A login banner printed on every command is fine: wp-agent reads the output from after it.
 - Connect as the site's owner. wp-agent never passes `--allow-root` to WP-CLI, because it would run the site's code as root.
