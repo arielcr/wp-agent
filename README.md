@@ -193,6 +193,10 @@ Claude answers a question about the site by calling the read-only tools it choos
 | `wp-agent ask --site staging "What do the errors in the error log mean, and which should I fix first?"` | The model picks its tools, such as the error log and a code search |
 | `wp-agent ask --site staging --approval confirm "Update akismet."` | The model may call `update_plugin`, and you confirm each update on the terminal |
 
+![wp-agent ask "Why is the site slow?" against the demo site: nine tool calls appear one by one, then the answer, which traces 2.5 MB of autoloaded options to 1.9 MB of acme_cache_ options that no installed code uses](docs/ask.gif)
+
+<sub>`wp-agent ask` against the [demo site](#quick-start): one real run of the default model. Recorded with [VHS](https://github.com/charmbracelet/vhs) from [`docs/ask.tape`](docs/ask.tape).</sub>
+
 With `--approval confirm`, each update waits for your answer on the terminal. These lines come from two real runs against the demo site. In the first, the answer was `y`:
 
 ```
@@ -230,6 +234,10 @@ Changes
              …
              Reason: the user declined it
 ```
+
+![wp-agent ask --approval confirm "Update akismet to its latest version." against the demo site: the question shows the site, the plugin, both versions and that no backup is made; the answer is y, the update reports akismet 5.0 to 5.7.2 and home page 200, and the report lists it under Changes as performed](docs/approval.gif)
+
+<sub>The same flow, recorded: one real run that really updates the demo's akismet. `make approval-gif` records it from [`docs/approval.tape`](docs/approval.tape) and restores the demo afterwards.</sub>
 
 ### Flags
 
