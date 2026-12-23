@@ -162,7 +162,7 @@ func (t *updatePlugin) Execute(ctx context.Context, raw json.RawMessage) (agent.
 	}
 
 	// Detached from the run, and its program from the terminal's Ctrl-C: they
-	// would cut the update off.
+	// would cut the update off. The checks afterwards are detached too.
 	updateCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), updateTimeout+updateMargin)
 	defer cancel()
 	_, updateErr := t.set.run(updateCtx, Command{Argv: wp.Args(true, "plugin", "update", slug), Timeout: updateTimeout, Detached: true})
@@ -311,9 +311,12 @@ func plainVersion(v string) bool {
 	return err == nil && got == v && len(v) <= maxVersion
 }
 
-// installed reads the version of the plugin that is installed now.
+// installed reads the version of the plugin that is installed now. Its
+// program runs out of the terminal's Ctrl-C, like the update's: the check is
+// read-only and bounded by ctx, and a Ctrl-C would leave the result without
+// the version.
 func (t *updatePlugin) installed(ctx context.Context, wp wpcli.Builder, slug string) (string, error) {
-	out, err := t.set.run(ctx, Command{Argv: wp.Args(false, "plugin", "get", slug)})
+	out, err := t.set.run(ctx, Command{Argv: wp.Args(false, "plugin", "get", slug), Detached: true})
 	if err != nil {
 		return "", err
 	}

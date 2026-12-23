@@ -30,7 +30,8 @@ type Command struct {
 	// group of its own, so a Ctrl-C at the terminal can't cut it off, and it
 	// keeps running if wp-agent is killed, up to its timeout. Only a change
 	// that must not stop halfway sets it, with a context that Ctrl-C doesn't
-	// end: the plugin update.
+	// end, and the read-only checks right after it, which must report on it:
+	// the plugin update and its version check.
 	Detached bool
 }
 
