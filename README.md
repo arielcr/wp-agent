@@ -218,8 +218,9 @@ And a wrapper, `nightly-audit.sh`, that needs `jq` and a `mail` command. It mail
 #!/bin/sh
 # Audit a site every night and send mail when something needs attention.
 # cron's PATH is short. It must cover both wp-agent and jq. `go install` puts wp-agent in
-# $(go env GOPATH)/bin, and Homebrew's jq is in /opt/homebrew/bin on Apple silicon.
-PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin
+# $HOME/go/bin, or in $(go env GOPATH)/bin when GOPATH is set, and Homebrew's jq is in
+# /opt/homebrew/bin on Apple silicon.
+PATH=$HOME/go/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin
 site=staging
 to=ops@example.com
 report=$(mktemp) || exit 1
@@ -237,13 +238,14 @@ case $code in
    fi ;;
 *) mail -s "wp-agent: the audit of $site did not complete (exit $code)" "$to" <"$report" ;;
 esac
+exit "$code"
 ```
 
 Standard output holds the JSON report, or, for a run that ends without one, an error document with the same exit code: see [JSON output](docs/json-output.md). wp-agent never prompts, because it uses `ssh` in batch mode, so from cron the SSH key must work without a prompt: an unencrypted key made for this job, or an agent that cron can reach.
 
 ## Configuration
 
-wp-agent reads the global file, `~/.config/wp-agent/config.yaml` (`$XDG_CONFIG_HOME/wp-agent/config.yaml` when `XDG_CONFIG_HOME` is set), and a project file (next release), `.wp-agent.yaml` in the directory you run it from, when there is one. `--config` names a file that replaces both. The files hold no secrets, and wp-agent refuses one that its group or others can write to, or, unless you named it with `--config`, that neither you nor root owns. A site reached over SSH needs four keys:
+wp-agent reads the global file, `~/.config/wp-agent/config.yaml` (`$XDG_CONFIG_HOME/wp-agent/config.yaml` when `XDG_CONFIG_HOME` is set), and a project file (next release), `.wp-agent.yaml` in the directory you run it from, when there is one. `--config` names a file that replaces both. The files hold no secrets, and wp-agent refuses one that its group or others can write to, or, unless you named it with `--config`, that neither you nor root owns (next release). A site reached over SSH needs four keys:
 
 ```yaml
 sites:
@@ -266,7 +268,7 @@ sites:
 
 [`config.example.yaml`](config.example.yaml) is commented line by line and includes the demo site.
 
-Flags come first, then the environment variables (next release) `WP_AGENT_MODEL`, `WP_AGENT_EFFORT`, `WP_AGENT_SITE`, `WP_AGENT_MAX_ITERATIONS` and `WP_AGENT_TIMEOUT`, then the project file, then the global file, then the defaults. Sites merge by name. wp-agent looks for `.wp-agent.yaml` in the working directory only, never in its parents.
+Flags come first, then the environment variables (next release) `WP_AGENT_MODEL`, `WP_AGENT_EFFORT`, `WP_AGENT_SITE`, `WP_AGENT_MAX_ITERATIONS` and `WP_AGENT_TIMEOUT`, then the project file (next release), then the global file, then the defaults. Sites merge by name. wp-agent looks for `.wp-agent.yaml` in the working directory only, never in its parents.
 
 The project file (next release) can come from a cloned repository, so wp-agent treats it as untrusted:
 
