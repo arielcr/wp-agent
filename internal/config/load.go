@@ -160,8 +160,8 @@ type source struct {
 
 // Load reads, checks and merges the configuration. The WP_AGENT_ variables
 // come first, then the project file, then the global file, then the defaults.
-// Sites merge by name: a project site replaces the global site of the same
-// name entirely.
+// The project file may add sites but not define one the global file already
+// has: loadProject refuses that.
 //
 // The project file can come from a cloned repository, so it may not set
 // wp_path, error_log or http_auth, and may lower a limit but not raise it.

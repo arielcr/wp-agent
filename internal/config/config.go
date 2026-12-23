@@ -101,8 +101,7 @@ func (s Site) notesError(err error) error {
 		s.Name, s.Notes, s.dir, err)
 }
 
-// FromProject reports whether the project file defines the site. It replaces
-// a global site of the same name entirely.
+// FromProject reports whether the project file defines the site.
 func (s Site) FromProject() bool { return s.project }
 
 // SSH is the SSH transport. Host is an alias from ~/.ssh/config or user@host.
