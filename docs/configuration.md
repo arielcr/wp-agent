@@ -53,7 +53,7 @@ Sites merge by name: the sites of both files are all available. A project file m
 
 An empty variable counts as unset. An invalid value stops the run with exit code 2 and an error that names the variable, such as `WP_AGENT_TIMEOUT is "soon", but it must be a duration greater than 0, such as 90s or 10m`. The values are checked the way the files' values are, and `WP_AGENT_SITE` is checked when it picks the site. The variables apply with `--config` too.
 
-The approval mode (next release) has neither a key nor a variable: only `--approval` sets it. `approval:` in any config file, at the top or in a site, and `WP_AGENT_APPROVAL` set to any value, stop the run with exit code 2, because a file or a variable must not let the model change a site without asking. See [Tools that change the site](safety.md#tools-that-change-the-site).
+The approval mode has neither a key nor a variable: only `--approval` sets it. `approval:` in any config file, at the top or in a site, and `WP_AGENT_APPROVAL` set to any value, stop the run with exit code 2, because a file or a variable must not let the model change a site without asking. See [Tools that change the site](safety.md#tools-that-change-the-site).
 
 ## The project file
 
@@ -73,7 +73,7 @@ A project file lets a repository carry the sites it is deployed to, so `wp-agent
   It prints nothing when the project file chose neither, or when a flag or `WP_AGENT_MODEL` replaced its model.
 - **A project site still decides where the audit goes.** Its `path` decides which WordPress install's PHP runs on the server, and so which log `read_error_log` reads, because that install's `wp-config.php` sets the content directory and the debug log. Its `url` receives the HTTP checks, and every path the model asks `http_check` for. That is why the line above shows the transport, the host or container, the path and the URL: check them when a repository you cloned brings a project file.
 - **Its notes stay in its directory,** like the global file's: `notes` is relative to the project file and must stay inside its directory.
-- **Its sites can't be changed without asking (next release).** `ask --approval auto` with a site that the project file adds is a config error, exit code 2, that says to use `--approval confirm` for a site from `./.wp-agent.yaml`. A cloned repository plus no confirmation would let that repository have a site changed without you being asked. `confirm` works, and so does `auto` with a site of your global file. See [Tools that change the site](safety.md#tools-that-change-the-site).
+- **Its sites can't be changed without asking.** `ask --approval auto` with a site that the project file adds is a config error, exit code 2, that says to use `--approval confirm` for a site from `./.wp-agent.yaml`. A cloned repository plus no confirmation would let that repository have a site changed without you being asked. `confirm` works, and so does `auto` with a site of your global file. See [Tools that change the site](safety.md#tools-that-change-the-site).
 - **It gets the same file checks as the global file,** below.
 
 ## What wp-agent checks before it reads a file
@@ -159,7 +159,7 @@ ssh and docker run with your environment, minus every `ANTHROPIC_*` and `WP_AGEN
 - It opens one shared connection per run (`ControlMaster`) and reuses it for every command. It closes it at the end. A run that is killed can leave that connection open for up to 15 minutes.
 - Every command passes `ForwardAgent=no`, `ClearAllForwardings=yes` and `RemoteCommand=none`, so the host gets no access to your agent or ports, and your configuration can't replace the command.
 - `ssh.host` may contain only ASCII letters and digits, with `. _ - :` in the host and `. _ - + @` in the user, and neither part may start with `-`. Other names need an alias in `~/.ssh/config`.
-- A host reached through `ProxyJump` may prompt when the connection opens. In the next release it can't: the shared connection, and the `ProxyJump` or `ProxyCommand` it starts, run in a process group of their own, out of the terminal's Ctrl-C, so that Ctrl-C can't cut a plugin update's connection. A proxy that asks for a password on the terminal is stopped by the system, as any background process that reads the terminal is, and the connection fails after 15 seconds. Use keys or an agent for the jump host.
+- A host reached through `ProxyJump` may prompt when the connection opens. It can't: the shared connection, and the `ProxyJump` or `ProxyCommand` it starts, run in a process group of their own, out of the terminal's Ctrl-C, so that Ctrl-C can't cut a plugin update's connection. A proxy that asks for a password on the terminal is stopped by the system, as any background process that reads the terminal is, and the connection fails after 15 seconds. Use keys or an agent for the jump host.
 - `--timeout` counts from when the connection is open, so it doesn't include connecting.
 - The account's login shell must be POSIX-compatible, such as sh, bash or zsh. wp-agent tests it when it connects and refuses to go on otherwise, as with fish or csh. A login banner printed on every command is fine: wp-agent reads the output from after it.
 - Connect as the site's owner. wp-agent never passes `--allow-root` to WP-CLI, because it would run the site's code as root.

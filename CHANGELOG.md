@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-23
+
 ### Added
 
 - Approval modes for tools that change the site, with `--approval read-only|confirm|auto` on `ask` and `audit`. `read-only`, the default, offers the model no such tool. `confirm` offers them and asks on the terminal before each call: the question goes to standard error and shows the site (with its host or container, WordPress path and URL), the tool, what the call would do, as the tool describes it, and its parameters, each cleaned and capped. Only `y` or `yes`, in any case, runs the call; an empty answer, anything else, a line over 64 bytes, the end of the input, a read error and Ctrl-C deny it. What was typed before a question is dropped first, so a `y` typed while an earlier change ran never answers the next question; if the terminal's pending input can't be dropped, the call is denied. `auto` runs them without asking, and standard error says so once at the start. Anything else after `--approval` is a usage error.
@@ -77,6 +79,7 @@ First public version.
 
 - Approval modes and `update_plugin`.
 
-[Unreleased]: https://github.com/arielcr/wp-agent/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/arielcr/wp-agent/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/arielcr/wp-agent/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/arielcr/wp-agent/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/arielcr/wp-agent/releases/tag/v0.1.0

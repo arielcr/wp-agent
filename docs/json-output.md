@@ -237,8 +237,8 @@ The output of `wp-agent audit --no-llm --output json` against the [demo site](..
 | `checks` | number | How many checks ran. In an `ask` it is the number of tool calls. |
 | `planned_checks` | number | How many checks the run planned. Less `checks` than `planned_checks` means it stopped early. |
 | `summary` | string | The model's summary (audit) or answer (ask). `""` when there is no investigation, or the model gave none. **Written by the model.** |
-| `mutating_offered` | boolean | `true` when the run offered the model a tool that can change the site: only an `ask` with `--approval confirm` or `auto` does. The text report has a "Changes" section then. Not in v0.2.0. |
-| `actions` | list | Every call of a tool that can change the site, and what came of it, in order. Always `[]` in an `audit`, which never offers such a tool. Not in v0.2.0. |
+| `mutating_offered` | boolean | `true` when the run offered the model a tool that can change the site: only an `ask` with `--approval confirm` or `auto` does. The text report has a "Changes" section then. Added in v0.3.0. |
+| `actions` | list | Every call of a tool that can change the site, and what came of it, in order. Always `[]` in an `audit`, which never offers such a tool. Added in v0.3.0. |
 | `findings` | list | What the rules found, in the order of the text report. Always from rules: see below. |
 | `explanations` | list | The model's account of the cause of a finding. **Written by the model.** |
 | `observations` | list | Things the model noticed that no rule covers. They never affect severity or the exit code. **Written by the model.** |
@@ -248,7 +248,7 @@ The output of `wp-agent audit --no-llm --output json` against the [demo site](..
 
 #### `actions[]`
 
-An `ask` run with `--approval confirm` or `auto` (next release) offers the model tools that can change the site, and `mutating_offered` is `true`. Each call of one is listed here, whether it ran or not. wp-agent records it from what the tool did, never from the model's text. The text report lists the same calls under "Changes".
+An `ask` run with `--approval confirm` or `auto` offers the model tools that can change the site, and `mutating_offered` is `true`. Each call of one is listed here, whether it ran or not. wp-agent records it from what the tool did, never from the model's text. The text report lists the same calls under "Changes".
 
 | Field | Type | Meaning |
 |---|---|---|
