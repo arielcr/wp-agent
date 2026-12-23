@@ -63,10 +63,13 @@ A project file lets a repository carry the sites it is deployed to, so `wp-agent
 - **Standard error says what it chose.** When the project file defines the site in use, or names the model of a run that uses one, wp-agent prints one line before it connects:
 
   ```text
-  Using site staging and model claude-sonnet-5-5 from ./.wp-agent.yaml
+  Using site staging (ssh deploy@example.com, /var/www/html, https://example.com) and model claude-sonnet-5-5 from ./.wp-agent.yaml
   ```
 
+  The parentheses show where the audit goes: the transport and the SSH host or the container, the WordPress path, and the URL.
+
   It prints nothing when the project file chose neither, or when a flag or `WP_AGENT_MODEL` replaced its model.
+- **A project site still decides where the audit goes.** Its `path` decides which WordPress install's PHP runs on the server, and so which log `read_error_log` reads, because that install's `wp-config.php` sets the content directory and the debug log. Its `url` receives the HTTP checks, and every path the model asks `http_check` for. That is why the line above shows the transport, the host or container, the path and the URL: check them when a repository you cloned brings a project file.
 - **Its notes stay in its directory,** like the global file's: `notes` is relative to the project file and must stay inside its directory.
 - **It gets the same file checks as the global file,** below.
 

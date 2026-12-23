@@ -13,6 +13,7 @@ import (
 	"github.com/arielcr/wp-agent/internal/audit"
 	"github.com/arielcr/wp-agent/internal/config"
 	"github.com/arielcr/wp-agent/internal/domain"
+	"github.com/arielcr/wp-agent/internal/sanitize"
 	"github.com/arielcr/wp-agent/internal/tools"
 )
 
@@ -120,7 +121,7 @@ func loadConfig(explicit string) (config.Config, error) {
 func projectNotice(site config.Site, model string, modelFromProject bool) string {
 	var chosen []string
 	if site.FromProject() {
-		chosen = append(chosen, "site "+site.Name)
+		chosen = append(chosen, "site "+site.Name+" ("+siteTarget(site)+")")
 	}
 	if modelFromProject {
 		chosen = append(chosen, "model "+model)
@@ -129,6 +130,22 @@ func projectNotice(site config.Site, model string, modelFromProject bool) string
 		return ""
 	}
 	return "Using " + strings.Join(chosen, " and ") + " from ./" + config.ProjectFile
+}
+
+// siteTarget is where a site sends the audit: the transport and the host or
+// container, the WordPress path and the URL. The path decides which WordPress
+// install runs on the server, and the URL receives the HTTP checks, so a
+// project file that changes them has to show it. The values come from an
+// untrusted file, so they are cleaned like any other text from outside.
+func siteTarget(site config.Site) string {
+	via := site.Transport
+	switch site.Transport {
+	case config.TransportSSH:
+		via += " " + site.SSH.Host
+	case config.TransportDocker:
+		via += " " + site.Docker.Container
+	}
+	return sanitize.KeepHosts(via + ", " + site.Path + ", " + site.URL)
 }
 
 // close closes the connection and prints why when that fails. It doesn't need

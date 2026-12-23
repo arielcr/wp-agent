@@ -80,13 +80,13 @@ func TestProjectNotice(t *testing.T) {
 			"the site", globalStaging, projectStaging,
 			auditOptions{noLLM: true},
 			nil,
-			"Using site staging from ./.wp-agent.yaml\n",
+			"Using site staging (docker acme-cli, /var/www/html, https://acme-staging.example.com) from ./.wp-agent.yaml\n",
 		},
 		{
 			"the site, named with --site", globalStaging, projectStaging,
 			auditOptions{noLLM: true, site: "staging"},
 			nil,
-			"Using site staging from ./.wp-agent.yaml\n",
+			"Using site staging (docker acme-cli, /var/www/html, https://acme-staging.example.com) from ./.wp-agent.yaml\n",
 		},
 		{
 			"the model", globalStaging, projectModel,
@@ -98,7 +98,7 @@ func TestProjectNotice(t *testing.T) {
 			"both", "", projectStaging + projectModel,
 			auditOptions{},
 			nil,
-			"Using site staging and model claude-opus-5-5 from ./.wp-agent.yaml\n",
+			"Using site staging (docker acme-cli, /var/www/html, https://acme-staging.example.com) and model claude-opus-5-5 from ./.wp-agent.yaml\n",
 		},
 		{"neither", globalStaging, "model:\n  effort: low\nlimits:\n  max_iterations: 5\n", auditOptions{}, nil, ""},
 		{"a project site that isn't in use", globalStaging, projectOther, auditOptions{noLLM: true, site: "staging"}, nil, ""},
@@ -123,6 +123,15 @@ func TestProjectNotice(t *testing.T) {
 		})
 	}
 
+	t.Run("the line names an ssh host, and cleans what the file wrote", func(t *testing.T) {
+		inProject(t, "", "sites:\n  staging:\n    url: \"https://acme.example.com/\\u202eblog\"\n    transport: ssh\n    ssh: {host: deploy@example.com}\n    path: /var/www/html\n")
+		var stderr bytes.Buffer
+
+		err := runAudit(t.Context(), auditOptions{noLLM: true}, unreachable, &bytes.Buffer{}, &stderr)
+
+		require.Error(t, err)
+		assert.Equal(t, "Using site staging (ssh deploy@example.com, /var/www/html, https://acme.example.com/blog) from ./.wp-agent.yaml\n", stderr.String())
+	})
 	t.Run("ask says it too", func(t *testing.T) {
 		newFakeClaude(t)
 		inProject(t, globalStaging, projectStaging+projectModel)
@@ -131,7 +140,7 @@ func TestProjectNotice(t *testing.T) {
 		err := runAsk(t.Context(), askOptions{}, "Why is the site slow?", unreachable, &bytes.Buffer{}, &stderr)
 
 		require.Error(t, err)
-		assert.Equal(t, "Using site staging and model claude-opus-5-5 from ./.wp-agent.yaml\n", stderr.String())
+		assert.Equal(t, "Using site staging (docker acme-cli, /var/www/html, https://acme-staging.example.com) and model claude-opus-5-5 from ./.wp-agent.yaml\n", stderr.String())
 	})
 	t.Run("--config leaves the project file out", func(t *testing.T) {
 		inProject(t, "", projectStaging)
