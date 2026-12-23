@@ -138,6 +138,13 @@ func projectNotice(site config.Site, model string, modelFromProject bool) string
 // project file that changes them has to show it. The values come from an
 // untrusted file, so they are cleaned like any other text from outside.
 func siteTarget(site config.Site) string {
+	return sanitize.KeepHosts(siteWhere(site) + ", " + site.URL)
+}
+
+// siteWhere is how a run reaches a site: the transport and the host or
+// container, then the WordPress path, such as "ssh deploy@example.com,
+// /var/www/html". It is not cleaned: whatever shows it cleans it.
+func siteWhere(site config.Site) string {
 	via := site.Transport
 	switch site.Transport {
 	case config.TransportSSH:
@@ -145,7 +152,7 @@ func siteTarget(site config.Site) string {
 	case config.TransportDocker:
 		via += " " + site.Docker.Container
 	}
-	return sanitize.KeepHosts(via + ", " + site.Path + ", " + site.URL)
+	return via + ", " + site.Path
 }
 
 // close closes the connection and prints why when that fails. It doesn't need

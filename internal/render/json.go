@@ -29,6 +29,7 @@ type jsonReport struct {
 	Checks        int                `json:"checks"`
 	PlannedChecks int                `json:"planned_checks"`
 	Summary       string             `json:"summary"`
+	Actions       []jsonAction       `json:"actions"`
 	Findings      []jsonFinding      `json:"findings"`
 	Explanations  []jsonExplanation  `json:"explanations"`
 	Observations  []jsonObservation  `json:"observations"`
@@ -40,6 +41,15 @@ type jsonReport struct {
 type jsonSite struct {
 	Name string `json:"name"`
 	URL  string `json:"url"`
+}
+
+type jsonAction struct {
+	Tool        string `json:"tool"`
+	Description string `json:"description"`
+	Params      string `json:"params"`
+	Outcome     string `json:"outcome"`
+	Reason      string `json:"reason"`
+	Summary     string `json:"summary"`
 }
 
 type jsonFinding struct {
@@ -104,7 +114,8 @@ type jsonErrBody struct {
 // JSON writes the report as the JSON document of schema version 1, in the
 // order of the text report. Like Text, it expects sanitized texts: the model's
 // own go in their own fields (summary, explanations, observations,
-// investigation) and never into a finding. The document is written with one
+// investigation) and never into a finding. actions holds every call of a
+// mutating tool, as the tool layer recorded it, and is [] in an audit. The document is written with one
 // call, so a failed write leaves no half of a second document behind.
 func JSON(w io.Writer, r domain.Report) error {
 	doc := jsonReport{
@@ -116,6 +127,7 @@ func JSON(w io.Writer, r domain.Report) error {
 		Checks:        r.Checks,
 		PlannedChecks: r.PlannedChecks,
 		Summary:       r.Summary,
+		Actions:       make([]jsonAction, 0, len(r.Actions)),
 		Findings:      make([]jsonFinding, 0, len(r.Findings)),
 		Explanations:  make([]jsonExplanation, 0, len(r.Explanations)),
 		Observations:  make([]jsonObservation, 0, len(r.Observations)),
@@ -128,6 +140,9 @@ func JSON(w io.Writer, r domain.Report) error {
 			Models:     append([]string{}, r.Investigation.Models...),
 			Usage:      jsonUsage(r.Investigation.Usage),
 		},
+	}
+	for _, a := range r.Actions {
+		doc.Actions = append(doc.Actions, jsonAction(a))
 	}
 	for _, f := range r.Findings {
 		doc.Findings = append(doc.Findings, jsonFinding{

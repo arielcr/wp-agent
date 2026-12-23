@@ -138,7 +138,7 @@ func TestProjectNotice(t *testing.T) {
 		inProject(t, globalStaging, projectStaging+projectModel)
 		var stderr bytes.Buffer
 
-		err := runAsk(t.Context(), askOptions{site: "review"}, "Why is the site slow?", unreachable, &bytes.Buffer{}, &stderr)
+		err := runAsk(t.Context(), askOptions{site: "review"}, "Why is the site slow?", askDeps{wire: unreachable}, &bytes.Buffer{}, &stderr)
 
 		require.Error(t, err)
 		assert.Equal(t, "Using site review (docker acme-cli, /var/www/html, https://acme-staging.example.com) and model claude-opus-5-5 from ./.wp-agent.yaml\n", stderr.String())

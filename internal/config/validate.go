@@ -173,10 +173,15 @@ func (l fileLimits) raisedAbove(global fileLimits, globalPath string) []string {
 // applyEnv applies the WP_AGENT_ variables, which come before the files. An
 // empty variable counts as unset. Every invalid value is reported at once,
 // each naming its variable. WP_AGENT_SITE is checked when a site is picked.
+// WP_AGENT_APPROVAL is refused, whatever its value: only the flag sets the
+// approval mode.
 func (c *Config) applyEnv(env func(string) string) error {
 	var problems []string
 	add := func(format string, args ...any) { problems = append(problems, fmt.Sprintf(format, args...)) }
 
+	if env(envApproval) != "" {
+		add("%s is set, but %s. Unset it, and pass --approval on the command line when a run needs it", envApproval, onlyTheFlag)
+	}
 	if v := env(envModel); v != "" {
 		if ValidModelName(v) {
 			c.Model.Name, c.modelFromProject = v, false

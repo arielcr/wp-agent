@@ -10,6 +10,7 @@
   "checks": 8,
   "planned_checks": 8,
   "summary": "Most of the autoloaded data belongs to a cache plugin that is gone.\n- acme_cache_ options: 1.9 MB, used by no installed code\n- The fatal error comes from acme-forms.",
+  "actions": [],
   "findings": [
     {
       "id": "recent-fatal-errors",

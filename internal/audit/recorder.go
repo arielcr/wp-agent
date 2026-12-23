@@ -1,6 +1,7 @@
 package audit
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/arielcr/wp-agent/internal/agent"
 	"github.com/arielcr/wp-agent/internal/domain"
+	"github.com/arielcr/wp-agent/internal/format"
 	"github.com/arielcr/wp-agent/internal/sanitize"
 	"github.com/arielcr/wp-agent/internal/tools"
 )
@@ -31,6 +33,53 @@ type recorder struct {
 	// what names the run in the reasons that say why it ended: "the audit", or
 	// "the run" for an ask. Empty means "the audit".
 	what string
+	// actions are the calls of mutating tools, in order.
+	actions []domain.Action
+}
+
+// Caps on the texts of an action in the report, in characters.
+const (
+	maxActionText   = 1000 // the description
+	maxActionParams = 500
+	maxActionLine   = 300 // the summary and the reason, each on one line
+	maxActionTool   = 100
+)
+
+// recordAction records a call of a mutating tool and what came of it, for the
+// report. It takes them from the loop's event, which the tool layer filled,
+// never from the model's text: the description comes from the tool's Describe,
+// cleaned by the wrapper, the summary and the error of a failed call from the
+// wrapper too, and the reason of a denial from the approval. Each text is
+// cleaned again here and capped, the model's parameters included.
+func (r *recorder) recordAction(e agent.ToolEvent) {
+	a := domain.Action{
+		Tool:        sanitize.Cut(format.OneLine(e.Name), maxActionTool),
+		Description: sanitize.Cut(strings.TrimSpace(sanitize.Text(e.Description)), maxActionText),
+		Params:      sanitize.Cut(compactJSON(e.Params), maxActionParams),
+	}
+	switch {
+	case e.Denied != "":
+		a.Outcome, a.Reason = domain.ActionDenied, oneLine(e.Denied)
+	case e.Err != nil:
+		a.Outcome, a.Reason = domain.ActionFailed, oneLine(e.Err.Error())
+	default:
+		a.Outcome, a.Summary = domain.ActionPerformed, oneLine(e.Summary)
+	}
+	r.actions = append(r.actions, a)
+}
+
+// oneLine is text of an action cleaned, on one line and capped.
+func oneLine(s string) string {
+	return sanitize.Cut(format.OneLine(sanitize.Text(s)), maxActionLine)
+}
+
+// compactJSON is raw as compact JSON text, or as it is when it isn't JSON.
+func compactJSON(raw json.RawMessage) string {
+	var b bytes.Buffer
+	if json.Compact(&b, raw) == nil {
+		return b.String()
+	}
+	return string(raw)
 }
 
 // describer is an optional method of a tool: it says what a call would do, for

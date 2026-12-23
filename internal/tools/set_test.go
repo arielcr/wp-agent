@@ -614,3 +614,17 @@ func TestProvidesDependsOnTheCall(t *testing.T) {
 		})
 	}
 }
+
+// TestToolListsKeepTheirPermissions: the baseline and the investigation only
+// read, and every tool that Mutating gives can change the site. An audit runs
+// the baseline without asking, so a mutating tool there would run unapproved.
+func TestToolListsKeepTheirPermissions(t *testing.T) {
+	s := testSet(t, newFakeRunner(t))
+	for _, tool := range slices.Concat(s.Baseline(), s.Investigation()) {
+		assert.Equal(t, domain.PermissionReadOnly, tool.Permission(), tool.Name())
+	}
+	for _, tool := range s.Mutating() {
+		assert.Equal(t, domain.PermissionMutating, tool.Permission(), tool.Name())
+	}
+	assert.Empty(t, s.Mutating(), "update_plugin comes in the next task")
+}

@@ -17,6 +17,7 @@ import (
 	"github.com/arielcr/wp-agent/internal/render"
 	"github.com/arielcr/wp-agent/internal/rules"
 	"github.com/arielcr/wp-agent/internal/sanitize"
+	"github.com/arielcr/wp-agent/internal/tools"
 )
 
 // askOptions are the flags of the ask command.
@@ -29,7 +30,19 @@ type askOptions struct {
 	verbose        bool
 	output         outputFlag
 	// failOn is accepted so a command line shared with audit works, and ignored.
-	failOn failOnFlag
+	failOn   failOnFlag
+	approval approvalFlag
+}
+
+// askDeps are what ask needs from outside, which tests replace: the tools of
+// the site, and the terminal it may ask on.
+type askDeps struct {
+	wire wireFunc
+	// mutating returns the tools of set that can change the site.
+	mutating func(set *tools.Set) []agent.Tool
+	stdin    io.Reader
+	// interactive is whether the run may ask the user: see isInteractive.
+	interactive bool
 }
 
 // maxQuestionChars is the longest question ask takes, in characters. The model
@@ -49,6 +62,10 @@ calls gave facts for are listed as not evaluated, with the tool that would. The
 report goes to standard output, as text or with --output json as JSON, and the
 progress to standard error.
 
+With --approval confirm or auto, ask also offers the tools that change the
+site: confirm asks you on standard error before each call, and the report lists
+every call and what came of it. Only --approval sets this.
+
 Exit codes:
   0  the model answered, whatever the findings (--fail-on is ignored)
   2  usage or configuration error, such as no Claude API credentials
@@ -59,7 +76,8 @@ Exit codes:
 			if err := checkModelFlags(cmd.Flags().Changed, opts.timeout, opts.maxIterations, opts.model); err != nil {
 				return err
 			}
-			return runAsk(cmd.Context(), opts, args[0], wire, cmd.OutOrStdout(), cmd.ErrOrStderr())
+			deps := askDeps{wire: wire, mutating: (*tools.Set).Mutating, stdin: cmd.InOrStdin(), interactive: isInteractive(cmd)}
+			return runAsk(cmd.Context(), opts, args[0], deps, cmd.OutOrStdout(), cmd.ErrOrStderr())
 		},
 	}
 	f := cmd.Flags()
@@ -69,7 +87,9 @@ Exit codes:
 	f.IntVar(&opts.maxIterations, "max-iterations", 0, "most model turns, at least 2 (default: WP_AGENT_MAX_ITERATIONS, then limits.max_iterations in the configuration)")
 	f.Var(&opts.failOn, "fail-on", "accepted and ignored, so a command line can be shared with audit: ask's exit code depends only on whether there is an answer")
 	f.BoolVar(&opts.strictReadOnly, "strict-read-only", false, "don't refresh update data and don't load plugins or the theme")
-	f.DurationVar(&opts.timeout, "timeout", 0, "time limit, counted from when the connection is open, such as 90s or 10m (default: WP_AGENT_TIMEOUT, then limits.timeout in the configuration)")
+	f.DurationVar(&opts.timeout, "timeout", 0, "time limit, counted from when the connection is open, including the time you take to answer a confirmation, "+
+		"such as 90s or 10m (default: WP_AGENT_TIMEOUT, then limits.timeout in the configuration)")
+	f.Var(&opts.approval, "approval", askApprovalHelp)
 	f.BoolVar(&opts.verbose, "verbose", false, "log what happens to standard error")
 	addOutputFlag(cmd, &opts.output)
 	return cmd
@@ -83,9 +103,11 @@ func frozenRules(now func() time.Time) []rules.Rule {
 	return rules.All(func() time.Time { return start })
 }
 
-// runAsk answers one question about one site. Every error it returns is an
-// *exitError.
-func runAsk(ctx context.Context, opts askOptions, question string, wire wireFunc, stdout, stderr io.Writer) error {
+// runAsk answers one question about one site. The tools that change the site
+// are offered only when --approval allows it, and with confirm each call is
+// asked about on the terminal, or denied when the run can't ask. Every error
+// it returns is an *exitError.
+func runAsk(ctx context.Context, opts askOptions, question string, deps askDeps, stdout, stderr io.Writer) error {
 	// Cleaned first, as the run cleans it: a question of characters that
 	// cleaning removes, such as zero-width spaces, is empty.
 	if strings.TrimSpace(sanitize.Text(question)) == "" {
@@ -94,13 +116,24 @@ func runAsk(ctx context.Context, opts askOptions, question string, wire wireFunc
 	if n := utf8.RuneCountInString(question); n > maxQuestionChars {
 		return usageError(fmt.Errorf("the question has %d characters, over the limit of %d: shorten it", n, maxQuestionChars))
 	}
-	s, err := newSession(ctx, opts.sessionOptions(), wire, stderr)
+	approval := domain.Approval(opts.approval)
+	if approval == domain.ApprovalConfirm && !deps.interactive {
+		_, _ = fmt.Fprintln(stderr, nonInteractiveNotice)
+	}
+	s, err := newSession(ctx, opts.sessionOptions(), deps.wire, stderr)
 	if err != nil {
 		return err
 	}
 	defer s.close()
 
 	cfg := s.auditConfig()
+	cfg.Approval = approval
+	if approval != domain.ApprovalReadOnly {
+		cfg.Mutating = deps.mutating(s.set)
+	}
+	if approval == domain.ApprovalConfirm {
+		cfg.Confirmer = confirmer(deps.interactive, deps.stdin, stderr, cfg.Site, siteWhere(s.site))
+	}
 	cfg.OnTool = func(e agent.ToolEvent) { s.progress(render.Call(e, s.color)) }
 	asker := audit.New(cfg)
 	s.progress(render.Investigating(s.color))

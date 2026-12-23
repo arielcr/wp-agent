@@ -56,6 +56,39 @@ func (d *describingTool) Describe(context.Context, json.RawMessage) (string, err
 	return d.text, d.err
 }
 
+// changingTool is a describingTool that can change the site.
+type changingTool struct{ describingTool }
+
+func (*changingTool) Permission() domain.Permission { return domain.PermissionMutating }
+
+// newChangingTool returns a mutating fake named update_plugin whose Describe
+// gives text.
+func newChangingTool(text string) *changingTool {
+	return &changingTool{describingTool{
+		fakeTool: fakeTool{name: "update_plugin", result: agent.Result{Content: "Updated.", Summary: "acme 1.3.0 is installed"}},
+		text:     text,
+	}}
+}
+
+// fakeConfirmer answers with the answers in order, and records what it was
+// asked. It answers no once they run out.
+type fakeConfirmer struct {
+	answers []bool
+	err     error
+	asked   []agent.Action
+}
+
+func (f *fakeConfirmer) Confirm(_ context.Context, a agent.Action) (bool, error) {
+	f.asked = append(f.asked, a)
+	if f.err != nil {
+		return false, f.err
+	}
+	if len(f.asked) > len(f.answers) {
+		return false, nil
+	}
+	return f.answers[len(f.asked)-1], nil
+}
+
 // goodBaseline returns fakes with the names of the real baseline tools, each
 // giving all its facts.
 func goodBaseline() []*fakeTool {

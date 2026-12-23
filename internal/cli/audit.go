@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
@@ -29,6 +30,9 @@ type auditOptions struct {
 	strictReadOnly bool
 	verbose        bool
 	output         outputFlag
+	// approval is accepted so a command line shared with ask works, and
+	// ignored: audit never offers a mutating tool.
+	approval approvalFlag
 }
 
 // checkModelFlags checks the flags that audit and ask share: changed says
@@ -79,6 +83,7 @@ Exit codes:
 	f.Var(&opts.failOn, "fail-on", "lowest severity that makes the exit code 1: info, warning, critical or none")
 	f.BoolVar(&opts.strictReadOnly, "strict-read-only", false, "don't refresh update data and don't load plugins or the theme")
 	f.DurationVar(&opts.timeout, "timeout", 0, "time limit, counted from when the connection is open, such as 90s or 10m (default: WP_AGENT_TIMEOUT, then limits.timeout in the configuration)")
+	f.Var(&opts.approval, "approval", auditApprovalHelp)
 	f.BoolVar(&opts.verbose, "verbose", false, "log what happens to standard error")
 	addOutputFlag(cmd, &opts.output)
 	return cmd
@@ -90,8 +95,13 @@ const configFlagHelp = "configuration file, read instead of ~/.config/wp-agent/c
 // wireFunc is wire's type. Tests give runAudit one that makes fakes.
 type wireFunc func(site config.Site, strictReadOnly bool) (connection, *tools.Set, error)
 
-// runAudit audits one site. Every error it returns is an *exitError.
+// runAudit audits one site. It never gives the audit a mutating tool, a
+// confirmer or an approval mode, whatever --approval says. Every error it
+// returns is an *exitError.
 func runAudit(ctx context.Context, opts auditOptions, wire wireFunc, stdout, stderr io.Writer) error {
+	if a := domain.Approval(opts.approval); a != domain.ApprovalReadOnly {
+		_, _ = fmt.Fprintln(stderr, auditApprovalNotice(a))
+	}
 	s, err := newSession(ctx, opts.sessionOptions(), wire, stderr)
 	if err != nil {
 		return err

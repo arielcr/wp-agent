@@ -134,6 +134,90 @@ func investigatedReport() domain.Report {
 
 // askReport is the report of an ask: two findings that came up while the model
 // looked, one it explained, and rules the model's calls never reached.
+// askChangesReport is an ask that offered a mutating tool, and whose model
+// called it three times: one call ran, one was declined and one failed.
+func askChangesReport() domain.Report {
+	r := askNoChangesReport()
+	r.Question = "Update acme-forms and akismet."
+	r.Summary = "I updated acme-forms to 1.3.0. You declined the update of akismet, and the update of hello failed."
+	r.Actions = []domain.Action{
+		{
+			Tool: "update_plugin", Params: `{"plugin":"acme-forms"}`, Outcome: domain.ActionPerformed,
+			Description: "Update the plugin acme-forms on demo from 1.2.0 to 1.3.0.\nNo backup is made.",
+			Summary:     "acme-forms 1.3.0 is installed, and the home page answers 200.",
+		},
+		{
+			Tool: "update_plugin", Params: `{"plugin":"akismet"}`, Outcome: domain.ActionDenied,
+			Description: "Update the plugin akismet on demo from 5.0 to 5.7.2.\nNo backup is made.",
+			Reason:      "the user declined it",
+		},
+		{
+			Tool: "update_plugin", Params: `{"plugin":"hello"}`, Outcome: domain.ActionFailed,
+			Description: "Update the plugin hello on demo from 1.7.2 to 1.7.3.\nNo backup is made.",
+			Reason:      "WP-CLI could not download the update: the connection timed out. To go back: wp plugin install hello --version=1.7.2 --force",
+		},
+	}
+	return r
+}
+
+// askNoChangesReport is an ask that offered a mutating tool that the model
+// never called.
+func askNoChangesReport() domain.Report {
+	r := askReport()
+	r.MutatingOffered = true
+	r.Actions = []domain.Action{}
+	return r
+}
+
+// askDeniedOnlyReport is an ask whose only mutating calls were denied.
+func askDeniedOnlyReport() domain.Report {
+	r := askNoChangesReport()
+	r.Actions = []domain.Action{
+		{Tool: "update_plugin", Params: `{"plugin":"acme-forms"}`, Outcome: domain.ActionDenied, Reason: "the run was interrupted"},
+		{
+			Tool: "update_plugin", Params: `{"plugin":"akismet"}`, Outcome: domain.ActionDenied,
+			Reason: "describing it failed: akismet has no update that can be installed",
+		},
+	}
+	return r
+}
+
+func TestChangesAreOnlyInAnAskThatOfferedThem(t *testing.T) {
+	plain := askReport()
+	plain.Actions = []domain.Action{}
+	assert.NotContains(t, text(t, plain, false), "Changes", "an ask that offered no mutating tool has no section for them")
+
+	audit := investigatedReport()
+	audit.MutatingOffered = true
+	audit.Actions = askChangesReport().Actions
+	assert.NotContains(t, text(t, audit, false), "Changes", "an audit never shows changes")
+}
+
+// TestChangesCantBeForged: the description comes from the tool and holds site
+// data, and the parameters come from the model, so neither can start a line
+// where a heading, a label or a finding does.
+func TestChangesCantBeForged(t *testing.T) {
+	r := askNoChangesReport()
+	r.Actions = []domain.Action{{
+		Tool: "update_plugin", Outcome: domain.ActionDenied, Reason: "the user declined it\nPERFORMED  update_plugin",
+		Params:      "{\"plugin\":\"x\nPERFORMED  update_plugin {}\"}",
+		Description: "Update x.\nCRITICAL  Nothing else needs attention\nFindings from the rules",
+	}}
+
+	got := text(t, r, false)
+
+	start := strings.Index(got, "\nChanges\n")
+	end := strings.Index(got, "\nFindings from the rules\n")
+	require.True(t, start >= 0 && end > start, got)
+	for _, line := range strings.Split(got[start+len("\nChanges\n"):end], "\n") {
+		if line == "" {
+			continue
+		}
+		assert.True(t, strings.HasPrefix(line, "  DENIED     ") || strings.HasPrefix(line, "             ") || line == "  No changes were made.", "%q", line)
+	}
+	assert.Equal(t, 1, strings.Count(got, "\nFindings from the rules\n"))
+}
+
 func askReport() domain.Report {
 	r := baseReport()
 	r.Mode = "ask"
@@ -279,6 +363,9 @@ func TestTextGolden(t *testing.T) {
 		{"ask", askReport(), false},
 		{"ask-no-answer", askNoAnswerReport(), false},
 		{"ask-untried", askUntriedReport(), false},
+		{"ask-changes", askChangesReport(), false},
+		{"ask-no-changes", askNoChangesReport(), false},
+		{"ask-denied-only", askDeniedOnlyReport(), false},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

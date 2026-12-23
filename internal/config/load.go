@@ -18,6 +18,7 @@ import (
 	"github.com/goccy/go-yaml"
 	"github.com/goccy/go-yaml/ast"
 	"github.com/goccy/go-yaml/lexer"
+	"github.com/goccy/go-yaml/parser"
 	"github.com/goccy/go-yaml/token"
 )
 
@@ -36,6 +37,8 @@ const (
 	envSite          = "WP_AGENT_SITE"
 	envMaxIterations = "WP_AGENT_MAX_ITERATIONS"
 	envTimeout       = "WP_AGENT_TIMEOUT"
+	// envApproval is refused: only the --approval flag sets the approval mode.
+	envApproval = "WP_AGENT_APPROVAL"
 )
 
 // Defaults, used for every key the files leave out. The effort is high
@@ -436,11 +439,15 @@ func checkDirMode(dir string) error {
 }
 
 // parse decodes the YAML strictly: an unknown key is an error, and so is a
-// second document.
+// second document. An approval key is an error that says only the flag sets
+// it.
 func parse(path string, data []byte) (file, error) {
 	src, line := oneDocument(string(bytes.TrimPrefix(data, []byte("\xEF\xBB\xBF"))))
 	if line > 0 {
 		return file{}, fmt.Errorf("%s:%d: the file has more than one YAML document, and a config file holds one. Merge them, or remove all but one", path, line)
+	}
+	if err := refuseApproval(path, src); err != nil {
+		return file{}, err
 	}
 	dec := yaml.NewDecoder(strings.NewReader(src), yaml.Strict())
 
@@ -604,4 +611,76 @@ func (s fileSite) site(name, dir string, project bool) Site {
 		site.HTTPAuth = &HTTPAuth{UsernameEnv: s.HTTPAuth.UsernameEnv, PasswordEnv: s.HTTPAuth.PasswordEnv}
 	}
 	return site
+}
+
+// onlyTheFlag says who sets the approval mode. A project file can come from a
+// cloned repository, and a variable from a shell profile or a CI job, and auto
+// lets the model change a site without asking, so neither may set it.
+const onlyTheFlag = "only the --approval flag sets the approval mode, never a config file or an environment variable"
+
+// refuseApproval returns an error for the first approval key of src, at the
+// top of the document or in a site, whatever its value, even none: the
+// decoder would call it an unknown field, which doesn't say why. src is one
+// document, as oneDocument returns it. A document that doesn't parse is left
+// to the decoder, which says where.
+func refuseApproval(path, src string) error {
+	f, err := parser.ParseBytes([]byte(src), 0)
+	if err != nil {
+		return nil
+	}
+	for _, doc := range f.Docs {
+		for _, kv := range mappingValues(doc.Body) {
+			switch keyName(kv.Key) {
+			case "approval":
+				return approvalKeyError(path, kv, "")
+			case "sites":
+				for _, site := range mappingValues(kv.Value) {
+					for _, skv := range mappingValues(site.Value) {
+						if keyName(skv.Key) == "approval" {
+							return approvalKeyError(path, skv, keyName(site.Key))
+						}
+					}
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// approvalKeyError is the error for an approval key, at its line. site names
+// the site it is in, or is empty at the top of the document.
+func approvalKeyError(path string, kv *ast.MappingValueNode, site string) error {
+	where := ""
+	if site != "" {
+		where = fmt.Sprintf("site %q: ", site)
+	}
+	msg := where + "approval is not a config key: " + onlyTheFlag + ". Remove it, and pass --approval on the command line when a run needs it"
+	if tok := kv.Key.GetToken(); tok != nil && tok.Position != nil {
+		return fmt.Errorf("%s:%d: %s", path, tok.Position.Line, msg)
+	}
+	return fmt.Errorf("%s: %s", path, msg)
+}
+
+// mappingValues returns the entries of a mapping, or nil for any other node.
+// An anchor or a tag on the mapping doesn't hide it.
+func mappingValues(n ast.Node) []*ast.MappingValueNode {
+	switch m := n.(type) {
+	case *ast.MappingNode:
+		return m.Values
+	case *ast.MappingValueNode:
+		return []*ast.MappingValueNode{m}
+	case *ast.AnchorNode:
+		return mappingValues(m.Value)
+	case *ast.TagNode:
+		return mappingValues(m.Value)
+	}
+	return nil
+}
+
+// keyName is the text of a mapping key, without the quotes of a quoted one.
+func keyName(k ast.MapKeyNode) string {
+	if s, ok := k.(*ast.StringNode); ok {
+		return s.Value
+	}
+	return k.String()
 }

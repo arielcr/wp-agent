@@ -23,6 +23,8 @@ const (
 	// ruleWidth is the least width of the first column under "Not evaluated":
 	// a rule, or a tool that rules need.
 	ruleWidth = 19
+	// changeColumn is where the text of a change starts, after its outcome.
+	changeColumn = 13
 )
 
 // Text writes the report for a person to read, wrapped at 100 columns. Color
@@ -44,6 +46,9 @@ func Text(w io.Writer, r domain.Report, color bool) error {
 	}
 	if r.Mode == "ask" {
 		p.answer(r)
+		if r.MutatingOffered {
+			p.changes(r.Actions)
+		}
 		p.heading("Findings from the rules")
 		if len(r.Findings) == 0 {
 			p.line("  None: no rule found a problem in what the tools read.")
@@ -129,6 +134,37 @@ func (p *printer) answer(r domain.Report) {
 		return
 	}
 	p.paragraphs(2, r.Summary)
+}
+
+var outcomeStyles = map[string]style{
+	domain.ActionPerformed: bold,
+	domain.ActionFailed:    red,
+	domain.ActionDenied:    dim,
+}
+
+// changes lists every call of a mutating tool and what came of it, as the tool
+// layer recorded it: the tool and its parameters, what it would do, and its
+// result or why it failed or was denied. Only an ask that offered a mutating
+// tool has the section, and it says so when nothing ran. The texts can hold
+// site data and the model's parameters, so every line stays indented under
+// the outcome.
+func (p *printer) changes(actions []domain.Action) {
+	p.heading("Changes")
+	if !slices.ContainsFunc(actions, func(a domain.Action) bool { return a.Outcome != domain.ActionDenied }) {
+		p.line("  No changes were made.")
+	}
+	for _, a := range actions {
+		label := strings.ToUpper(a.Outcome)
+		left := "  " + p.paint(outcomeStyles[a.Outcome], label) + pad(label, changeColumn-2)
+		p.block(left, changeColumn, format.OneLine(a.Tool+" "+a.Params))
+		p.paragraphs(changeColumn, a.Description)
+		if a.Summary != "" {
+			p.labeled(changeColumn, "Result: ", a.Summary)
+		}
+		if a.Reason != "" {
+			p.labeled(changeColumn, "Reason: ", a.Reason)
+		}
+	}
 }
 
 // countFindings is "12 findings: 1 critical, 4 warnings, 7 info".

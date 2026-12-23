@@ -138,6 +138,10 @@ func (s *Set) Investigation() []agent.Tool {
 	return []agent.Tool{s.listAutoloadedOptions(), s.findInCode()}
 }
 
+// Mutating returns the tools that can change the site. Only ask offers them,
+// and only when --approval allows it. There are none yet.
+func (s *Set) Mutating() []agent.Tool { return nil }
+
 // cliInfoData is the part of "wp cli info" the audit uses.
 type cliInfoData struct {
 	WPCLIVersion string `json:"wp_cli_version"`

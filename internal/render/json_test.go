@@ -33,6 +33,7 @@ func TestJSONGolden(t *testing.T) {
 		{"audit-incomplete", incompleteReport()},
 		{"ask", askReport()},
 		{"ask-no-answer", askNoAnswerReport()},
+		{"ask-changes", askChangesReport()},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -53,13 +54,13 @@ func TestJSONGolden(t *testing.T) {
 // promises, and the type of each.
 func TestJSONContract(t *testing.T) {
 	for name, r := range map[string]domain.Report{
-		"audit": investigatedReport(), "empty": baseReport(), "ask": askReport(),
+		"audit": investigatedReport(), "empty": baseReport(), "ask": askReport(), "changes": askChangesReport(),
 	} {
 		t.Run(name, func(t *testing.T) {
 			var doc map[string]any
 			require.NoError(t, json.Unmarshal([]byte(jsonOf(t, r)), &doc))
 
-			assert.Len(t, doc, 14, "the top-level keys")
+			assert.Len(t, doc, 15, "the top-level keys")
 			assert.EqualValues(t, 1, doc["schema_version"])
 			for _, k := range []string{"mode", "generated_at", "question", "summary"} {
 				assert.IsType(t, "", doc[k], k)
@@ -67,7 +68,7 @@ func TestJSONContract(t *testing.T) {
 			for _, k := range []string{"checks", "planned_checks"} {
 				assert.IsType(t, float64(0), doc[k], k)
 			}
-			for _, k := range []string{"findings", "explanations", "observations", "not_evaluated", "notices"} {
+			for _, k := range []string{"findings", "explanations", "observations", "not_evaluated", "notices", "actions"} {
 				assert.IsType(t, []any{}, doc[k], "%s is a list, never null", k)
 			}
 			site := requireObject(t, doc["site"])
@@ -112,6 +113,14 @@ func TestJSONContract(t *testing.T) {
 				for _, k := range []string{"title", "detail", "evidence"} {
 					assert.IsType(t, "", o[k], k)
 				}
+			}
+			for _, a := range doc["actions"].([]any) {
+				a := requireObject(t, a)
+				assert.Len(t, a, 6)
+				for _, k := range []string{"tool", "description", "params", "outcome", "reason", "summary"} {
+					assert.IsType(t, "", a[k], k)
+				}
+				assert.Contains(t, []any{"performed", "failed", "denied"}, a["outcome"])
 			}
 			for _, s := range doc["not_evaluated"].([]any) {
 				s := requireObject(t, s)

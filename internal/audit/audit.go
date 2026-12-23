@@ -6,6 +6,7 @@ package audit
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"slices"
 	"strconv"
@@ -28,6 +29,13 @@ type Config struct {
 	// their names, to say which tool a skipped rule needs.
 	Investigation []agent.Tool
 	Rules         []rules.Rule
+	// Mutating tools can change the site. Approval decides what an ask does
+	// with them: it doesn't offer them (read-only), each call needs the
+	// Confirmer's yes (confirm), or they run without asking (auto). Audit
+	// ignores all three: it never offers a mutating tool, in any mode.
+	Mutating  []agent.Tool
+	Approval  domain.Approval
+	Confirmer agent.Confirmer
 	// Model investigates the findings. Nil means rules only.
 	Model agent.Model
 	// Notes is what the user wrote about the site, for the model.
@@ -105,6 +113,7 @@ func (a *Auditor) audit(ctx context.Context, rec *recorder) domain.Report {
 		NotEvaluated:  skipped,
 		Notices:       append([]string{}, rec.facts.Notices...),
 		Investigation: domain.Investigation{Status: "skipped", Reason: "no model was used"},
+		Actions:       []domain.Action{},
 	}
 	cleanNotices(report.Notices)
 	if a.cfg.OnBaseline != nil {
@@ -133,7 +142,8 @@ type baselineRun struct {
 
 // runBaseline runs the baseline tools in order. A failed tool doesn't stop the
 // rest, unless the connection was lost or ctx ended: then no other tool can
-// work, and their facts are marked as failed.
+// work, and their facts are marked as failed. A tool that isn't read-only
+// never runs.
 func (a *Auditor) runBaseline(ctx context.Context, rec *recorder) baselineRun {
 	var run baselineRun
 	var stopped string
@@ -144,6 +154,15 @@ func (a *Auditor) runBaseline(ctx context.Context, rec *recorder) baselineRun {
 		if stopped != "" {
 			reason := "not run: " + stopped
 			rec.markFailed(t.Name(), json.RawMessage(baselineParams), reason)
+			run.checks = append(run.checks, check{name: t.Name(), failure: reason})
+			continue
+		}
+		if t.Permission() != domain.PermissionReadOnly {
+			// An audit only reads, so a tool that can change the site never
+			// runs in it. One in the baseline is a bug, and the report says so.
+			reason := "not run: it can change the site, and an audit only reads"
+			rec.facts.Merge(domain.Facts{Notices: []string{sanitize.Text(fmt.Sprintf(
+				"The %s tool can change the site, so the audit didn't run it. Please report it as a bug.", t.Name()))}})
 			run.checks = append(run.checks, check{name: t.Name(), failure: reason})
 			continue
 		}

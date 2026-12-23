@@ -41,6 +41,30 @@ type SiteRef struct {
 	URL  string `json:"url"`
 }
 
+// Outcomes of a mutating call.
+const (
+	ActionPerformed = "performed"
+	ActionFailed    = "failed"
+	ActionDenied    = "denied"
+)
+
+// Action is one call of a tool that can change the site, and what came of it,
+// as the tool layer saw it: never as the model told it.
+type Action struct {
+	Tool string `json:"tool"`
+	// Description is what the call would do, as the tool described it. It is
+	// empty when the call was denied before the tool was asked.
+	Description string `json:"description"`
+	// Params are the parameters of the call, as compact JSON text.
+	Params string `json:"params"`
+	// Outcome is ActionPerformed, ActionFailed or ActionDenied.
+	Outcome string `json:"outcome"`
+	// Reason says why a call failed or was denied.
+	Reason string `json:"reason"`
+	// Summary is the tool's one line about a performed call.
+	Summary string `json:"summary"`
+}
+
 // Report is the result of one audit or ask run.
 type Report struct {
 	Mode        string    `json:"mode"`
@@ -58,4 +82,9 @@ type Report struct {
 	NotEvaluated  []Skipped     `json:"not_evaluated"`
 	Notices       []string      `json:"notices"`
 	Investigation Investigation `json:"investigation"`
+	// Actions are the calls of mutating tools, in order.
+	Actions []Action `json:"actions"`
+	// MutatingOffered is whether the run offered the model a mutating tool.
+	// Only an ask with an approval mode other than read-only does.
+	MutatingOffered bool `json:"mutating_offered"`
 }
