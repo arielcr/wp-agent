@@ -73,6 +73,7 @@ A project file lets a repository carry the sites it is deployed to, so `wp-agent
   It prints nothing when the project file chose neither, or when a flag or `WP_AGENT_MODEL` replaced its model.
 - **A project site still decides where the audit goes.** Its `path` decides which WordPress install's PHP runs on the server, and so which log `read_error_log` reads, because that install's `wp-config.php` sets the content directory and the debug log. Its `url` receives the HTTP checks, and every path the model asks `http_check` for. That is why the line above shows the transport, the host or container, the path and the URL: check them when a repository you cloned brings a project file.
 - **Its notes stay in its directory,** like the global file's: `notes` is relative to the project file and must stay inside its directory.
+- **Its sites can't be changed without asking (next release).** `ask --approval auto` with a site that the project file adds is a config error, exit code 2, that says to use `--approval confirm` for a site from `./.wp-agent.yaml`. A cloned repository plus no confirmation would let that repository have a site changed without you being asked. `confirm` works, and so does `auto` with a site of your global file. See [Tools that change the site](safety.md#tools-that-change-the-site).
 - **It gets the same file checks as the global file,** below.
 
 ## What wp-agent checks before it reads a file

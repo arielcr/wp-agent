@@ -68,7 +68,8 @@ progress to standard error.
 With --approval confirm or auto, ask also offers the tools that change the
 site: confirm asks you on standard error before each call, and the report lists
 every call and what came of it. Only --approval sets this, and
---strict-read-only can't be combined with confirm or auto.
+--strict-read-only can't be combined with confirm or auto. auto is refused
+for a site that ./.wp-agent.yaml adds: use confirm for it.
 
 Exit codes:
   0  the model answered, whatever the findings (--fail-on is ignored)
@@ -129,9 +130,6 @@ func runAsk(ctx context.Context, opts askOptions, question string, deps askDeps,
 		return usageError(fmt.Errorf("--strict-read-only can't be combined with --approval %s: "+
 			"a run that promises not to write can't offer a tool that changes the site. Leave out one of them", approval))
 	}
-	if line := approvalNotice(approval, deps.interactive, deps.stderrTerminal); line != "" {
-		_, _ = fmt.Fprintln(stderr, line)
-	}
 	if approval != domain.ApprovalReadOnly {
 		// ctx ends with the first Ctrl-C, after which a plugin update still
 		// runs to its end.
@@ -147,7 +145,9 @@ func runAsk(ctx context.Context, opts askOptions, question string, deps askDeps,
 			}
 		}()
 	}
-	s, err := newSession(ctx, opts.sessionOptions(), deps.wire, stderr)
+	session := opts.sessionOptions()
+	session.notice = approvalNotice(approval, deps.interactive, deps.stderrTerminal)
+	s, err := newSession(ctx, session, deps.wire, stderr)
 	if err != nil {
 		return err
 	}
@@ -181,6 +181,6 @@ func runAsk(ctx context.Context, opts askOptions, question string, deps askDeps,
 func (o askOptions) sessionOptions() sessionOptions {
 	return sessionOptions{
 		config: o.config, site: o.site, timeout: o.timeout, model: o.model, maxIterations: o.maxIterations,
-		strictReadOnly: o.strictReadOnly, verbose: o.verbose, useModel: true,
+		strictReadOnly: o.strictReadOnly, verbose: o.verbose, useModel: true, approval: domain.Approval(o.approval),
 	}
 }

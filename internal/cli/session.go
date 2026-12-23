@@ -30,6 +30,12 @@ type sessionOptions struct {
 	// credentialsHint is what the error for missing credentials adds: how to
 	// run without them, when the command can.
 	credentialsHint string
+	// approval is the run's approval mode. auto is refused for a site that
+	// the project file adds.
+	approval domain.Approval
+	// notice is a line to print once the site is known and accepted, before
+	// the project file's line: what the approval mode does in this run.
+	notice string
 }
 
 // session is a run of audit or ask between its setup and its report: the site,
@@ -60,6 +66,12 @@ func newSession(ctx context.Context, opts sessionOptions, wire wireFunc, stderr 
 	site, err := cfg.Site(opts.site)
 	if err != nil {
 		return nil, configError(err)
+	}
+	if opts.approval == domain.ApprovalAuto && site.FromProject() {
+		return nil, configError(autoFromProject(site))
+	}
+	if opts.notice != "" {
+		_, _ = fmt.Fprintln(stderr, opts.notice)
 	}
 	if opts.model != "" {
 		cfg.Model.Name = opts.model
@@ -104,6 +116,18 @@ func newSession(ctx context.Context, opts sessionOptions, wire wireFunc, stderr 
 	}
 	opened = true
 	return s, nil
+}
+
+// autoFromProject is the error of --approval auto with a site that the
+// project file adds. The file can come from a cloned repository, and auto asks
+// nothing, so together they would let that repository have the site changed
+// without anyone asking: the model also reads the file's notes and the site's
+// content, and either can talk it into a change.
+func autoFromProject(site config.Site) error {
+	return fmt.Errorf("--approval auto can't be used with site %s, which ./%s adds: use --approval confirm for a site from ./%s. "+
+		"That file can come from a cloned repository, and auto asks you nothing, so together they could have the site changed without you being asked. "+
+		"To let auto change the site, define it in your global config instead",
+		sanitize.KeepHosts(site.Name), config.ProjectFile, config.ProjectFile)
 }
 
 // loadConfig loads the file of --config, or the global file and the project

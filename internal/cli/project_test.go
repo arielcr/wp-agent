@@ -12,7 +12,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/arielcr/wp-agent/internal/agent"
 	"github.com/arielcr/wp-agent/internal/config"
+	"github.com/arielcr/wp-agent/internal/domain"
 	"github.com/arielcr/wp-agent/internal/tools"
 )
 
@@ -302,4 +304,68 @@ func TestEnvironmentUsageErrors(t *testing.T) {
 			assert.Empty(t, s.calls(), "nothing may connect before the usage is right")
 		})
 	}
+}
+
+// TestAskAutoRefusesASiteFromTheProjectFile: a project file can come from a
+// cloned repository, and auto asks nothing, so the two together would let
+// that repository have a site changed without anyone asking. ask refuses it
+// with a config error before anything connects, and says to use confirm.
+// confirm, and auto with a site of the global file, still work.
+func TestAskAutoRefusesASiteFromTheProjectFile(t *testing.T) {
+	const refused = "--approval auto can't be used with site review, which ./.wp-agent.yaml adds: " +
+		"use --approval confirm for a site from ./.wp-agent.yaml"
+	tests := []struct {
+		name     string
+		approval domain.Approval
+		site     string
+		refused  bool
+	}{
+		{"auto, the project's site", domain.ApprovalAuto, "review", true},
+		{"auto, the only site, from the project", domain.ApprovalAuto, "", true},
+		{"confirm, the project's site", domain.ApprovalConfirm, "review", false},
+		{"auto, the global file's site", domain.ApprovalAuto, "staging", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			newFakeClaude(t)
+			global := globalStaging
+			if tt.site == "" {
+				global = ""
+			}
+			inProject(t, global, projectStaging)
+			opened := 0
+			wire := func(config.Site, bool) (connection, *tools.Set, error) {
+				opened++
+				return unreachable(config.Site{}, false)
+			}
+			deps := askDeps{wire: wire, mutating: func(*tools.Set) []agent.Tool { return nil }, stdin: typed(), interactive: true, stderrTerminal: true}
+			opts := askOptions{site: tt.site, approval: approvalFlag(tt.approval)}
+			var stderr bytes.Buffer
+
+			err := runAsk(t.Context(), opts, "Update akismet.", deps, &bytes.Buffer{}, &stderr)
+
+			var exit *exitError
+			require.True(t, errors.As(err, &exit), "%v", err)
+			if !tt.refused {
+				assert.Equal(t, kindConnection, exit.kind, "the run went on to connect: %v", err)
+				return
+			}
+			assert.Equal(t, kindConfig, exit.kind)
+			assert.Equal(t, exitUsage, exit.code)
+			assert.Contains(t, err.Error(), refused)
+			assert.Contains(t, err.Error(), "a cloned repository")
+			assert.Zero(t, opened, "nothing is set up to connect")
+			assert.NotContains(t, stderr.String(), autoNotice, "no notice of a run that doesn't start")
+		})
+	}
+	t.Run("--output json", func(t *testing.T) {
+		newFakeClaude(t)
+		inProject(t, "", projectStaging)
+
+		code, stdout, _ := runCLI(t.Context(), "ask", "--approval", "auto", "--output", "json", "Update akismet.")
+
+		assert.Equal(t, 2, code)
+		doc := requireErrorDoc(t, stdout, kindConfig, 2)
+		assert.Contains(t, doc["error"].(map[string]any)["message"], refused)
+	})
 }

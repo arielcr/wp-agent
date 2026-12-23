@@ -413,7 +413,7 @@ No changes to content, configuration or code. Two documented exceptions:
 - Every tool declares `ReadOnly` or `Mutating`.
 - `--approval read-only` (default): mutating tools aren't offered to the model.
 - `--approval confirm`: they are offered, and each call needs a yes in the terminal.
-- `--approval auto`: no confirmation. Only the flag can set it, never a config file. **(call)**
+- `--approval auto`: no confirmation. Only the flag can set it, never a config file. **(call)** It is a config error with a site that the project file adds, because an untrusted file plus no confirmation would let a cloned repository change a site unasked: the error says to use `--approval confirm` for a site from `./.wp-agent.yaml`.
 - Non-interactive runs (the flag, or no terminal) can't confirm, so `confirm` means denied there.
 - `audit` never offers mutating tools, in any mode. **(call)**
 
