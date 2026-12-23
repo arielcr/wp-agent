@@ -12,7 +12,8 @@ wp-agent audit --site staging --no-llm --output json | jq '.findings[] | select(
 - Progress and logs go to standard error as text, with or without `--output json`.
 - The exit code is the one of the text report. See [exit codes](../README.md#exit-codes). The JSON never changes it. A script that wants the verdict can read `$?`, or the document.
 - Every text in the document went through the same masking as the text report: secrets, tokens and email addresses are `[redacted]` or `[email]`.
-- If standard output closes early, such as `wp-agent audit --output json | head -1`, the run still closes its connection and ends with exit code 3.
+- If the write to standard output fails (a closed pipe, a full disk), the run still closes its connection and ends with exit code 3.
+- A command line that doesn't parse, such as `wp-agent audit --bogus --output json`, also gets the error document, with kind `usage`, as long as `--output json` is there before a `--`. Only `json` counts: `--output xml` is a plain text error.
 
 ## Compatibility promise
 
@@ -26,6 +27,8 @@ Within `"schema_version": 1`:
 Removing or renaming a field, or changing a type or meaning, raises `schema_version`.
 
 ## Report document
+
+This example is illustrative: it is cut down, and holds the model's fields too.
 
 ```json
 {
@@ -76,6 +79,140 @@ Removing or renaming a field, or changing a type or meaning, raises `schema_vers
     "iterations": 6,
     "models": ["claude-sonnet-5-5"],
     "usage": { "input": 38000, "output": 3200, "cache_read": 112000, "cache_write": 9000 }
+  }
+}
+```
+
+### A real example
+
+The output of `wp-agent audit --no-llm --output json` against the [demo site](../README.md#quick-start), which has only fictional data. The Quick start has the setup. Without a model, `summary` is empty and `investigation.status` is `skipped`.
+
+```json
+{
+  "schema_version": 1,
+  "mode": "audit",
+  "site": {
+    "name": "demo",
+    "url": "http://localhost:8080"
+  },
+  "generated_at": "2026-12-23T00:59:45Z",
+  "question": "",
+  "checks": 8,
+  "planned_checks": 8,
+  "summary": "",
+  "findings": [
+    {
+      "id": "recent-fatal-errors",
+      "rule_id": "recent-fatal-errors",
+      "severity": "critical",
+      "title": "Fatal error last seen 2 days ago",
+      "detail": "The log holds 1 fatal error (1 different). Latest of each:\n- 2026-12-20 21:43 UTC, 1 time: PHP Fatal error:  Uncaught Error: Call to undefined function acme_forms_render_field() in /var/www/html/wp-content/plugins/acme-forms/includes/render.php:42",
+      "recommendation": "The file named in the message belongs to a plugin or theme. Fix the cause first: update or replace that plugin or theme, and deactivate it meanwhile if it breaks the site."
+    },
+    {
+      "id": "plugin-updates",
+      "rule_id": "plugin-updates",
+      "severity": "warning",
+      "title": "1 plugin has an update available",
+      "detail": "Current to new version: akismet 5.0 to 5.7.2.",
+      "recommendation": "Back up the site, then update the plugins and check the site afterwards. Updates often carry security fixes."
+    },
+    {
+      "id": "blocked-update/acme-forms",
+      "rule_id": "blocked-update",
+      "severity": "warning",
+      "title": "Update for plugin acme-forms is blocked",
+      "detail": "The plugin acme-forms has an update that needs PHP 8.4, which this site doesn't meet.",
+      "recommendation": "Ask the host for PHP 8.4 or later, then update the plugin. Until then it stays on its current version and misses the fixes."
+    },
+    {
+      "id": "public-error-log",
+      "rule_id": "public-error-log",
+      "severity": "warning",
+      "title": "The error log can be read over HTTP",
+      "detail": "Anyone can fetch the error log at http://localhost:8080/wp-content/debug.log (the file /var/www/html/wp-content/debug.log). It shows file paths, plugin names and error details.",
+      "recommendation": "Block web access to the file in the web server's configuration, or move the log outside the web root (point WP_DEBUG_LOG to a path there). Don't just delete it: it is the record of the site's errors."
+    },
+    {
+      "id": "autoload-size",
+      "rule_id": "autoload-size",
+      "severity": "warning",
+      "title": "Autoloaded options are 2.5 MB",
+      "detail": "WordPress loads autoloaded options on every request. They add up to 2.5 MB, over the 800 kB that Site Health warns about. The largest: acme_cache_01 (100 kB), acme_cache_02 (100 kB), acme_cache_03 (100 kB).",
+      "recommendation": "Find which plugin owns the largest options (the name usually starts with its prefix) and clean them up or set them not to autoload. Back up the database first."
+    },
+    {
+      "id": "cache-overlap",
+      "rule_id": "cache-overlap",
+      "severity": "warning",
+      "title": "2 page-cache plugins are active",
+      "detail": "These page-cache plugins are all active: cache-enabler, wp-super-cache. They write to the same files and filters, so they can serve stale or broken pages.",
+      "recommendation": "Keep one and deactivate the others, then clear the cache and test the site."
+    },
+    {
+      "id": "page-cache-miss",
+      "rule_id": "page-cache-miss",
+      "severity": "info",
+      "title": "No page cache is visible from outside",
+      "detail": "The home page has no cache header that reports a hit or a miss. A cache that adds no header can't be seen from outside, so this may only mean that it doesn't say.",
+      "recommendation": "If a cache plugin is active, check in its settings that page caching is turned on, then test it with the plugin's own tools."
+    },
+    {
+      "id": "leftover-tables/woocommerce",
+      "rule_id": "leftover-tables",
+      "severity": "info",
+      "title": "WooCommerce is not installed: 1 table left behind (32.8 kB)",
+      "detail": "Tables that belong to WooCommerce: wp_woocommerce_sessions.",
+      "recommendation": "Make a backup first. Check that nothing else uses the data (another plugin, the theme or an integration) before removing it. If the plugin may come back, keep it."
+    },
+    {
+      "id": "leftover-options/woocommerce",
+      "rule_id": "leftover-options",
+      "severity": "info",
+      "title": "WooCommerce is not installed: 1 autoloaded option left behind (5 B)",
+      "detail": "Autoloaded options that belong to WooCommerce: woocommerce_db_version.",
+      "recommendation": "Make a backup first. Check that nothing else uses the data (another plugin, the theme or an integration) before removing it. If the plugin may come back, keep it."
+    },
+    {
+      "id": "orphaned-cron/woocommerce",
+      "rule_id": "orphaned-cron",
+      "severity": "info",
+      "title": "WooCommerce is not installed: 1 cron hook left scheduled",
+      "detail": "Scheduled hooks that belong to WooCommerce: woocommerce_cleanup_sessions. Nothing runs them, and WP-Cron keeps them in the queue.",
+      "recommendation": "Make a backup first. Check that nothing else uses the data (another plugin, the theme or an integration) before removing it. If the plugin may come back, keep it."
+    },
+    {
+      "id": "inactive-plugins",
+      "rule_id": "inactive-plugins",
+      "severity": "info",
+      "title": "2 plugins installed but inactive",
+      "detail": "Inactive plugins: akismet, hello.",
+      "recommendation": "Delete the ones you don't need: their files stay on the server, and a vulnerable plugin can be attacked even when it is inactive. Back up the site first."
+    },
+    {
+      "id": "security-headers",
+      "rule_id": "security-headers",
+      "severity": "info",
+      "title": "3 security headers missing",
+      "detail": "The home page response does not send: X-Content-Type-Options, X-Frame-Options, Referrer-Policy.",
+      "recommendation": "Add them in the web server's configuration or with a plugin."
+    }
+  ],
+  "explanations": [],
+  "observations": [],
+  "not_evaluated": [],
+  "notices": [],
+  "investigation": {
+    "status": "skipped",
+    "reason": "no model was used",
+    "iterations": 0,
+    "models": [],
+    "usage": {
+      "input": 0,
+      "output": 0,
+      "cache_read": 0,
+      "cache_write": 0
+    }
   }
 }
 ```
