@@ -4,6 +4,17 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+
+- Approval modes for tools that change the site, with `--approval read-only|confirm|auto` on `ask` and `audit`. `read-only`, the default, offers the model no such tool. `confirm` offers them and asks on the terminal before each call: the question goes to standard error and shows the site (with its host or container, WordPress path and URL), the tool, what the call would do, as the tool describes it, and its parameters, each cleaned and capped. Only `y` or `yes`, in any case, runs the call; an empty answer, anything else, the end of the input, a read error and Ctrl-C deny it. `auto` runs them without asking. No such tool exists yet: `update_plugin` comes next. Anything else after `--approval` is a usage error.
+- Only the flag sets the approval mode. `approval:` in any config file, global or project, and `WP_AGENT_APPROVAL` set to any value are config errors (exit code 2, kind `config`).
+- After Ctrl-C or the timeout, every call of a tool that can change the site is denied, in every mode, `auto` included: no question is asked then, and a yes given as the run ends still denies. The time spent waiting for an answer counts towards `--timeout`, and its help says so.
+- With `--approval confirm` and no terminal (`--non-interactive`, or standard input isn't one), the tools are still offered and every call is denied with the reason "cannot ask for approval in a non-interactive run". Standard error says so once at the start.
+- `audit` never offers a tool that changes the site, in any mode, and never runs one among its checks. It accepts `--approval`, so a command line can be shared with `ask`, and says once on standard error that the flag changes nothing there.
+- The `ask` report lists every call of a tool that can change the site in a "Changes" section, when one was offered: performed, failed or denied, with the reason, and the tool's one-line result for a performed call. It says "No changes were made" when none ran. The JSON report has the same calls in a new `actions` list (`tool`, `description`, `params`, `outcome`, `reason`, `summary`), always `[]` in an audit, under the compatibility promise of schema version 1: see [docs/json-output.md](docs/json-output.md#actions). Both come from what the tools did, never from the model's text.
+- A tool can say what a call would do, with an optional `Describe` method that the question and the report show. A description that fails, panics or says nothing denies the call.
+- When tools that change the site are offered, the `ask` system prompt says to call one only when the question asks for that change, and that each call needs the user's approval.
+
 ## [0.2.0] - 2026-12-22
 
 ### Added

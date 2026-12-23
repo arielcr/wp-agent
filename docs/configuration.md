@@ -53,6 +53,8 @@ Sites merge by name: the sites of both files are all available. A project file m
 
 An empty variable counts as unset. An invalid value stops the run with exit code 2 and an error that names the variable, such as `WP_AGENT_TIMEOUT is "soon", but it must be a duration greater than 0, such as 90s or 10m`. The values are checked the way the files' values are, and `WP_AGENT_SITE` is checked when it picks the site. The variables apply with `--config` too.
 
+The approval mode has neither a key nor a variable: only `--approval` sets it. `approval:` in any config file, at the top or in a site, and `WP_AGENT_APPROVAL` set to any value, stop the run with exit code 2, because a file or a variable must not let the model change a site without asking. See [Tools that change the site](safety.md#tools-that-change-the-site).
+
 ## The project file
 
 A project file lets a repository carry the sites it is deployed to, so `wp-agent audit` works in that directory. A cloned repository can bring one too, so wp-agent treats it as untrusted:
@@ -101,7 +103,7 @@ The default effort is `high` because at `medium` the model tended to submit its 
 |---|---|---|
 | `max_iterations` | `20` | Most model turns, a whole number of at least 2: one to investigate and one to submit the report. `WP_AGENT_MAX_ITERATIONS` and `--max-iterations` override it |
 | `max_tokens` | `200000` | Tokens the model may use, a whole number of at least 1024: input, output and cache writes, but not cache reads. See [Cost](safety.md#cost) for how it is checked |
-| `timeout` | `10m` | Total time, as a duration such as `90s` or `10m`. It counts from when the connection is open, so the checks are included. The investigation needs at least 1 minute of it after the checks, or it is skipped. `WP_AGENT_TIMEOUT` and `--timeout` override it |
+| `timeout` | `10m` | Total time, as a duration such as `90s` or `10m`. It counts from when the connection is open, so the checks are included, and so is the time you take to answer a confirmation in `ask`. The investigation needs at least 1 minute of it after the checks, or it is skipped. `WP_AGENT_TIMEOUT` and `--timeout` override it |
 
 `max_tokens` must be at least 1024 because each model call needs room for 1,024 tokens of output, so with less no call is made. `timeout` must be greater than 0. A project file may set lower limits than the global file, never higher ones: see [The project file](#the-project-file).
 

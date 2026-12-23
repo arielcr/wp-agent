@@ -467,6 +467,8 @@ A project config can come from a cloned repository, so it is treated as untruste
 
 Last milestone. It takes one plugin slug, which must be in the installed list and have an installable update. The confirmation shows the site, the plugin and both versions. Afterwards the tool checks the installed version and the home page, and gives the command that would restore the previous version. It makes no backup, and the prompt says so.
 
+The report lists every call of a mutating tool and its outcome, performed, failed or denied with the reason, as the tool layer recorded it, never from the model's text.
+
 ## 9. Quality
 
 - **Tests:** table-driven with testify.

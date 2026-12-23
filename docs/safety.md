@@ -18,7 +18,25 @@ The model can only call wp-agent's own tools, and each tool checks its parameter
 - **Findings are final before the model starts.** The rules evaluate the checks' facts first. Nothing the model does afterwards changes a finding, its severity or the exit code of `audit`.
 - **Site content is untrusted.** Logs, option names and pages can contain text that reads like instructions. The model gets site data inside a block marked as untrusted, and the two lines wp-agent itself adds to tool results, the one that announces new findings and the last-step notice, are removed from site output so they can't be forged.
 - **Arguments are quoted in one place.** Tools hand over argument lists. Over SSH, one function quotes every argument for a POSIX shell, and it is tested with hostile inputs, a round trip through a real `sh` and a fuzz test. Over Docker there is no shell at all.
-- **No mutating tool exists.** The planned `update_plugin` tool and its approval modes are on the [roadmap](../README.md#roadmap).
+- **No tool that changes the site exists yet.** The approval modes below are in place for the first one, `update_plugin`, which is on the [roadmap](../README.md#roadmap).
+
+## Tools that change the site
+
+Every tool declares whether it only reads or can change the site. `--approval` decides what happens to the ones that can change it:
+
+| Mode | What happens |
+|---|---|
+| `read-only` (default) | They aren't offered to the model at all. |
+| `confirm` | They are offered, and each call waits for your answer on the terminal. Only `y` or `yes`, in any case, runs it. An empty answer, anything else, the end of the input, a read error and Ctrl-C deny it. |
+| `auto` | They are offered and run without asking. |
+
+- **Only the flag sets the mode.** `approval:` in any config file, global or project, and `WP_AGENT_APPROVAL` set to any value, stop the run with exit code 2 (kind `config`), because a cloned repository or a shell profile must not be able to let the model change a site without asking.
+- **`audit` never offers them,** in any mode. It accepts `--approval`, so a command line can be shared with `ask`, and says once on standard error that it changes nothing there. Its checks never run a tool that can change the site either.
+- **The question shows what you approve.** It goes to standard error, never to standard output, which holds the report. It names the site, with its host or container, WordPress path and URL, the tool, what the call would do, as the tool itself describes it, and the parameters. Every value is cleaned of control characters and escape sequences, masked like any other output and capped, so a long parameter can't push the question off the screen. A tool that can't describe the call, or says nothing, has the call denied.
+- **Without a terminal, `confirm` denies every call.** With `--non-interactive`, or when standard input isn't a terminal, the tools are still offered, every call is denied with the reason "cannot ask for approval in a non-interactive run", and standard error says so once at the start.
+- **Nothing runs once the run has ended.** After Ctrl-C or the timeout, wp-agent finishes the turn the model was in, and every call in it that could change the site is denied, in every mode, `auto` included. No question appears then, and a yes given as the run ends still denies. The time you take to answer counts towards `--timeout`.
+- **The report lists every call.** In `ask`, a "Changes" section lists each call of a tool that can change the site: performed, failed or denied, with the reason, and the tool's own one-line result for one that ran. It says "No changes were made" when none ran. It comes from what the tools did, never from the model's text. In JSON it is the `actions` list: see [JSON output](json-output.md#actions).
+- **The model is told to use them only when asked.** When they are offered, the system prompt says to call one only when your question asks for that change, and that each call needs your approval.
 
 ## What "read-only" means
 

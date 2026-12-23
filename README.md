@@ -73,6 +73,8 @@ xattr -dr com.apple.quarantine wp-agent
 
 The `xattr` line is needed because the binary is unsigned, and macOS blocks one that you downloaded by hand. The command also succeeds when the file isn't quarantined. Homebrew does it for you.
 
+The latest release, v0.2.0, predates the features marked (next release), which are listed under Unreleased in the [changelog](CHANGELOG.md#unreleased). To use them now, build from a clone with `make build`, as in the [quick start](#quick-start).
+
 To audit a site, you also need:
 
 - the system `ssh` client, OpenSSH 7.6 or later, or Docker for a site in a local container;
@@ -202,6 +204,7 @@ Claude answers a question about the site by calling the read-only tools it choos
 
 | Flag | Description |
 |---|---|
+| `--approval mode` | (next release) what the model may do with tools that change the site: `read-only` (default) offers none, `confirm` asks you before each call, `auto` runs them without asking. Only this flag sets it, never a config file or an environment variable. `audit` accepts it and never offers such a tool. See [Safety](#safety) |
 | `--config string` | configuration file, read instead of ~/.config/wp-agent/config.yaml and ./.wp-agent.yaml |
 | `-h, --help` | help for audit or ask |
 | `--max-iterations int` | most model turns, at least 2 (default: WP_AGENT_MAX_ITERATIONS, then limits.max_iterations in the configuration) |
@@ -210,7 +213,7 @@ Claude answers a question about the site by calling the read-only tools it choos
 | `--output format` | report format on standard output: `text` (default), or `json` for scripts and CI. See [JSON output](docs/json-output.md). Progress always goes to standard error as text |
 | `--site string` | site to audit or ask about (default: WP_AGENT_SITE); not needed when the configuration has only one |
 | `--strict-read-only` | don't refresh update data and don't load plugins or the theme |
-| `--timeout duration` | time limit, counted from when the connection is open, such as 90s or 10m (default: WP_AGENT_TIMEOUT, then limits.timeout in the configuration) |
+| `--timeout duration` | time limit, counted from when the connection is open, including the time you take to answer a confirmation (next release), such as 90s or 10m (default: WP_AGENT_TIMEOUT, then limits.timeout in the configuration) |
 | `--verbose` | log what happens to standard error |
 
 Only `audit` uses these two:
@@ -348,6 +351,8 @@ flowchart TD
 
 `--strict-read-only` keeps both to a minimum: no update refresh, no plugins or theme loaded, and no core update check, because WP-CLI can't run it without a refresh. The report says what that left out. WordPress and its must-use plugins still load, and the HTTP checks are ordinary page views.
 
+**Changes need your approval (next release).** No tool that changes the site exists yet: the first, `update_plugin`, is on the [roadmap](#roadmap). Only `ask` offers such tools, and only with `--approval confirm`, which asks on the terminal before each call and shows the site, the tool, what the call would do and its parameters, or `--approval auto`, which runs them without asking. Only `y` or `yes` confirms. Without a terminal, `confirm` denies every call. Only the flag sets the mode: `approval:` in a config file and `WP_AGENT_APPROVAL` are errors. `audit` never offers these tools. After Ctrl-C or the timeout, every such call is denied, even one you said yes to as the run ended. The report lists every call and what came of it, under "Changes".
+
 **What is sent to the LLM provider.** With `--no-llm`, nothing is sent to anyone. Otherwise Anthropic receives the site's name and URL, the sanitized output of the checks and of every tool the model calls, the findings, your site notes and your question. Secrets, tokens and email addresses are masked first, `find_in_code` returns file names and line numbers but never code, and `list_autoloaded_options` returns names and sizes but never values. Sanitizing is pattern-based: if a site's logs hold something that can't go to a third party, use `--no-llm`.
 
 **Cost.** On the demo site, with `claude-sonnet-5-5` at effort `high` and December 2026 prices, an audit cost about $0.05 and a question about $0.04. The sample run above used 13,420 billable tokens plus 17,301 read from the cache: about $0.056. A real site has more to read, so its cost will vary. The `limits` in the config bound every run.
@@ -378,7 +383,7 @@ Only the rules' findings count. A failed or incomplete investigation never chang
 
 None of this exists yet. Planned next:
 
-- **A first mutating tool:** `update_plugin` in `ask`, behind approval modes (`--approval read-only|confirm|auto`), with a confirmation that shows the site, the plugin and both versions.
+- **A first mutating tool:** `update_plugin` in `ask`, behind the approval modes of `--approval` (next release), with a confirmation that shows the site, the plugin, both versions and that no backup is made.
 
 Later, outside the current design: an MCP server mode, Gemini and OpenAI adapters, multisite networks, file integrity checks, and moving the default model to `claude-sonnet-5-6`. Until then the default stays `claude-sonnet-5-5`.
 

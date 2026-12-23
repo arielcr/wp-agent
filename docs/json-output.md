@@ -23,7 +23,7 @@ wp-agent audit --site staging --no-llm --output json | jq '.findings[] | select(
 Within `"schema_version": 1`:
 
 - New fields may be added to any object, so parse leniently and ignore the keys you don't know.
-- A field with a closed set of values (`mode`, `severity`, `investigation.status`) keeps its set. `error.kind` and `missing[].kind` can gain values, so don't fail on one you don't know.
+- A field with a closed set of values (`mode`, `severity`, `investigation.status`, `actions[].outcome`) keeps its set. `error.kind` and `missing[].kind` can gain values, so don't fail on one you don't know.
 - A field is never removed or renamed, its type never changes, and its meaning never changes.
 - Lists are always lists, never `null`. Text fields are always strings, `""` when empty.
 
@@ -43,6 +43,7 @@ This example is cut down: it leaves fields out. It shows the fields the model fi
   "checks": 8,
   "planned_checks": 8,
   "summary": "Most of the autoloaded data belongs to a cache plugin that is gone.",
+  "actions": [],
   "findings": [
     {
       "id": "autoload-size",
@@ -103,6 +104,7 @@ The output of `wp-agent audit --no-llm --output json` against the [demo site](..
   "checks": 8,
   "planned_checks": 8,
   "summary": "",
+  "actions": [],
   "findings": [
     {
       "id": "recent-fatal-errors",
@@ -233,12 +235,47 @@ The output of `wp-agent audit --no-llm --output json` against the [demo site](..
 | `checks` | number | How many checks ran. In an `ask` it is the number of tool calls. |
 | `planned_checks` | number | How many checks the run planned. Less `checks` than `planned_checks` means it stopped early. |
 | `summary` | string | The model's summary (audit) or answer (ask). `""` when there is no investigation, or the model gave none. **Written by the model.** |
+| `actions` | list | Every call of a tool that can change the site, and what came of it, in order. Always `[]` in an `audit`, which never offers such a tool. Not in v0.2.0. |
 | `findings` | list | What the rules found, in the order of the text report. Always from rules: see below. |
 | `explanations` | list | The model's account of the cause of a finding. **Written by the model.** |
 | `observations` | list | Things the model noticed that no rule covers. They never affect severity or the exit code. **Written by the model.** |
 | `not_evaluated` | list | Rules that were not evaluated, with why. A rule is never skipped silently. |
 | `notices` | list of strings | Things about the run that the reader should know, such as a multisite network where only the main site was audited. |
 | `investigation` | object | How the model's investigation went. |
+
+#### `actions[]`
+
+An `ask` run with `--approval confirm` or `auto` offers the model tools that can change the site. Each call of one is listed here, whether it ran or not. wp-agent records it from what the tool did, never from the model's text. The text report lists the same calls under "Changes".
+
+| Field | Type | Meaning |
+|---|---|---|
+| `tool` | string | The tool, such as `update_plugin`. |
+| `description` | string | What the call would do, as the tool described it in the question you were asked. `""` when the call was denied before the tool was asked, such as after Ctrl-C. |
+| `params` | string | The parameters the model gave, as compact JSON text, masked and capped at 500 characters. It is a string, not an object, because masking and the cap can change the text. |
+| `outcome` | string | `"performed"`: the tool ran and succeeded. `"failed"`: the tool ran and returned an error, so the site may have changed partway. `"denied"`: it never ran. |
+| `reason` | string | Why it failed or was denied, such as `"the user declined it"`, `"cannot ask for approval in a non-interactive run"` or `"the run was interrupted"`. `""` when it was performed. |
+| `summary` | string | The tool's one-line result of a performed call. `""` otherwise. |
+
+```json
+"actions": [
+  {
+    "tool": "update_plugin",
+    "description": "Update the plugin acme-forms on demo from 1.2.0 to 1.3.0.\nNo backup is made.",
+    "params": "{\"plugin\":\"acme-forms\"}",
+    "outcome": "performed",
+    "reason": "",
+    "summary": "acme-forms 1.3.0 is installed, and the home page answers 200."
+  },
+  {
+    "tool": "update_plugin",
+    "description": "Update the plugin akismet on demo from 5.0 to 5.7.2.\nNo backup is made.",
+    "params": "{\"plugin\":\"akismet\"}",
+    "outcome": "denied",
+    "reason": "the user declined it",
+    "summary": ""
+  }
+]
+```
 
 #### `findings[]`
 
