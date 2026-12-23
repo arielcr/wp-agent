@@ -74,7 +74,7 @@ Exit codes:
 	f.StringVar(&opts.site, "site", "", "site to audit (default: WP_AGENT_SITE); not needed when the configuration has only one")
 	f.StringVar(&opts.config, "config", "", configFlagHelp)
 	f.BoolVar(&opts.noLLM, "no-llm", false, "only run the checks, without a model or an API key")
-	f.StringVar(&opts.model, "model", "", "Claude model that investigates, such as claude-opus-5-5 (default: WP_AGENT_MODEL, then model.name in the configuration)")
+	f.StringVar(&opts.model, "model", "", "Claude model that investigates (default: WP_AGENT_MODEL, then model.name in the configuration)")
 	f.IntVar(&opts.maxIterations, "max-iterations", 0, "most model turns in the investigation, at least 2 (default: WP_AGENT_MAX_ITERATIONS, then limits.max_iterations in the configuration)")
 	f.Var(&opts.failOn, "fail-on", "lowest severity that makes the exit code 1: info, warning, critical or none")
 	f.BoolVar(&opts.strictReadOnly, "strict-read-only", false, "don't refresh update data and don't load plugins or the theme")
